@@ -1,10 +1,19 @@
 # Dot Front · Dünya Cephesi 1936
 
-Adres **`/games/dot-front/world`**. Dot Front menüsündeki dünya modu bağlantısından veya doğrudan bu adresten açılır; sayfayı yenilemek çalışır. Next.js / React / TypeScript içinde, yalnız bu rotada yüklenen istemci bileşeni ve HTML5 Canvas kullanılır. Sefer tek oyunculudur ve tarayıcıda hesaplanır. Mevcut [klasik bot ve oda kodlu Dot Front](dot-front.md), ana sayfa ve diğer oyunlar korunur.
+Dünya modu hem **bota karşı tek oyunculu seferi** hem **oda koduyla iki insan oyuncuyu** destekler. Mevcut [klasik bot ve oda kodlu Dot Front](dot-front.md), ana sayfa ve diğer oyunlar korunur. Next.js / React / TypeScript içinde, ilgili rotada gerektiğinde yüklenen istemci bileşenleri ve HTML5 Canvas kullanılır.
+
+| Mod | Sayfa yolu | Simülasyon |
+| --- | --- | --- |
+| Bota karşı dünya seferi | `/games/dot-front/world` | Oyuncunun tarayıcısı |
+| İki oyunculu dünya seferi | `/games/dot-front/world/online` | Oda sahibinin tarayıcısı; misafir aynı durumu görüntüler |
+
+İki adrese de doğrudan erişilebilir ve sayfa yenilenebilir. Dünya menüsünde modlar arasında bağlantı bulunur; üyelik gerekmez.
 
 ## Harita ve kaynaklar
 
-Harita **92 ülke/yönetim**, **909 şehir kaydı** ve **540 × 330 oyun birimi** içerir. Kontrol ve kara hareketi 0,5 birimlik hücrelerle, **1080 × 660 = 712.800 hücre** üzerinde hesaplanır. Ülke seçimi haritadan, arama alanından veya listeden yapılır; ülke adı, bayrağı ve başkenti gösterilir. Harita tamamıyla açıktır.
+Harita **92 ülke/yönetim**, **909 şehir kaydı** ve **540 × 330 oyun birimi** içerir. Kontrol ve kara hareketi 0,5 birimlik hücrelerle, **1080 × 660 = 712.800 hücre** üzerinde hesaplanır. Tek oyunculu açılışta ülke haritadan veya ortak **Ülke ara** seçicisinden seçilir; çevrim içi lobide aynı seçici kullanılır. Arama boşken **92 ülkenin tamamı** kaydırılabilir düğmeler olarak görünür; yalnız kısa bir sonuç dilimi gösterilmez. Türkçe karakterli/karaktersiz adlar, ülke kimlikleri ve İngiltere/ABD/SSCB gibi yaygın adlar aranabilir. Yazmak listeyi süzer; seçim ülke düğmesine basarak, tek uygun sonuçta da Enter ile açıkça yapılır. Seçilen ülkenin adı ve bayrağı görünür; harita tamamıyla açıktır.
+
+Yeni sefer düğmesi seçilen ülkeyi açıkça belirtir: **Almanya · 1936 Seferini Başlat** gibi. Kayıt varsa **Kayıtlı ülke** ve **Dünya Seferine Devam Et · [ülke]** ayrı gösterilir; Devam Et o kaydın ülkesini yükler. Aramada başka ülke yazmak mevcut kaydın ülkesini sessizce değiştirmez.
 
 Bu görünüm **yaklaşık bir 1936 oyun uyarlamasıdır**. Güncel kıyı geometrisine tarihsel ülke, koloni ve bağlı yönetim atamaları uygulanmıştır; 909 şehir kaydı gerçek tarihsel il sınırları değildir. Başlangıçta bütün ülkelerin barışta olması da bir oyun kuralıdır. Ayrıntılı kapsam, kaynak ve lisanslar [WORLD-MAP-SOURCES.md](../public/dot-front/WORLD-MAP-SOURCES.md) dosyasında ve oyundaki **Harita kaynakları** bağlantısındadır.
 
@@ -14,19 +23,19 @@ Deniz kara hareketine kapalıdır. **Bu sürümde deniz taşımacılığı veya 
 
 ## Başlangıç, takvim ve diplomasi
 
-Sefer **1 Ocak 1936** tarihinde ve bütün ülkeler barıştayken başlar. Seçilen ülkenin başlangıç ordusu sahip olduğu şehir sayısına göre 3–25, diğer ülkelerinki 2–7 birlik arasında belirlenir; birlikler ülkenin gerçek kontrolündeki kara üzerinde, sınır boyunca oluşturulur. Hafif ve zırhlı ordular birlikte kullanılır. Tam güçlü her birlik noktası 10.000 kişilik oyun gücünü temsil eder; hasar aldıkça gösterilen toplam azalır.
+Sefer **1 Ocak 1936** tarihinde ve bütün ülkeler barıştayken başlar. Tek oyunculu modda seçilen ülkenin başlangıç ordusu sahip olduğu şehir sayısına göre 3–25, yapay zekâ ülkelerinki 2–7 birlik arasında belirlenir; birlikler ülkenin gerçek kontrolündeki kara üzerinde, sınır boyunca oluşturulur. Hafif ve zırhlı ordular birlikte kullanılır. Tam güçlü her birlik noktası 10.000 kişilik oyun gücünü temsil eder; hasar aldıkça gösterilen toplam azalır.
 
 Oyuncu bir hedef ülkeyi seçip **Savaş gerekçesi hazırla** düğmesine basar. Hazırlık **30 oyun saniyesi** sürer. Sayaç tamamlandığında savaş kendiliğinden başlamaz; **Savaş ilan et** düğmesine ayrıca basmak gerekir. Savaş ilişkisi oluşmadan tarafsız ülkeye ateş edilmez, toprağı veya şehri ele geçirilmez; kara yolları yalnız kendi ve savaşta olunan ülkelerin kontrol alanlarından geçebilir.
 
 **Bir ay 120 oyun saniyesidir.** Takvim bu süreyi gerçek ay günlerine bölerek ilerletir. Her yeni ay, yaşayan ve aralarında henüz savaş bulunmayan ülkelerden **en fazla 10 ayrı savaş çifti** seçilir. Aynı ülke o ayın yeni savaş dalgasında ikinci bir çiftte kullanılamaz; 10 uygun çift bulunabiliyorsa **20 farklı ülke** katılır. Yeterli çift kalmamışsa sayı azalır. Komşuluk tercih edilir; seçimin rastgelelik durumu kaydedilir.
 
-Otomatik aylık dalgada saldıran ülke oyuncunun ülkesi olamaz. Yapay zekâ oyuncuya savaş ilan edebilir; oyuncu adına gizlice bir savaş ilanı yapılmaz. Oyuncunun kendi başlattığı savaş yine hazırlık ve açık ilan gerektirir. Mevcut savaşlar sonraki ayda silinmez. Haberler paneli savaş ve şehir değişimlerini gösterir.
+Otomatik aylık dalgada saldıran ülke insan oyuncuların yönettiği ülkelerden biri olamaz; çevrim içi modda iki insan ülkesi de bu kural kapsamındadır. Yapay zekâ insan oyunculara savaş ilan edebilir; oyuncular adına gizlice bir savaş ilanı yapılmaz. Oyuncunun kendi başlattığı savaş yine hazırlık ve açık ilan gerektirir. Mevcut savaşlar sonraki ayda silinmez. Haberler paneli savaş ve şehir değişimlerini gösterir.
 
 ## Ordular, üretim ve bütçe
 
 Dünya genelinde bütün ülkelerin toplamı için **600 yaşayan birlik sınırı** vardır; ülke başına 600 değildir. Her kontrol edilen şehir 5 ikmal sağlar. Hafif birlik 1, zırhlı 2, topçu ve uçak ayrı ayrı 3 ikmal kullanır. Üretim hem ülkenin ikmal kapasitesine hem dünya sınırına uyar. Hazır sayaç kapasite açılana kadar bekler; kaçırılan süre birden fazla toplu takviyeye dönüşmez.
 
-**Oyuncu barışta da üretir.** Yapay zekâ ülkelerinin yeni birlik üretimi en az bir savaşa girdiklerinde etkinleşir. Barıştaki ülkelerin gelir ve mevcut birlik bakım hesapları devam eder. Böylece bütün taraflar daha ilk dakikada dünya birim sınırını doldurmaz.
+**İnsan oyuncuların ülkeleri barışta da üretir.** Çevrim içi modda misafir ülke de aynı üretim, gelir ve bakım kurallarına tabidir. Yapay zekâ ülkelerinin yeni birlik üretimi en az bir savaşa girdiklerinde etkinleşir. Barıştaki ülkelerin gelir ve mevcut birlik bakım hesapları devam eder. Böylece bütün taraflar daha ilk dakikada dünya birim sınırını doldurmaz.
 
 | Üretim | Süre | Kapsam |
 | --- | ---: | --- |
@@ -52,7 +61,7 @@ Tamamlanmış bir cep, kendi başlangıç dayanağıyla bağlantısı kesilmiş 
 
 Başlangıçtaki ayrı ülke parçaları kendi dayanaklarına sahiptir. Denizaşırı koloniler, Doğu Prusya veya küçük ada işaretleri sırf ana karaya bağlı olmadıkları için kuşatılmış sayılmaz. Birden fazla farklı ülkenin sınırı veya bağlantısız kuşatıcı taraf, gelişigüzel bir kazanana arazi devrine yol açmaz. Şehir merkezi önceden kuşatan renge boyanmışsa da çevresindeki tamamlanmış cep hesaba katılır; eski üretim ve ele geçirme ilerlemesi temizlenir.
 
-Oyuncunun hem şehri hem yaşayan birliği kalmazsa sefer kaybedilir. Şehirsiz fakat yaşayan ordusu olan ülke mücadeleye devam edebilir. **909 şehrin tamamını kontrol etmek** dünya seferini kazandırır. Sonuç mevcut dünya kaydında saklanır; klasik botun istatistiklerine eklenmez.
+Tek oyunculu modda oyuncunun hem şehri hem yaşayan birliği kalmazsa sefer kaybedilir. Şehirsiz fakat yaşayan ordusu olan ülke mücadeleye devam edebilir. **909 şehrin tamamını kontrol etmek** tek oyunculu dünya seferini kazandırır. Sonuç mevcut dünya kaydında saklanır; klasik botun istatistiklerine eklenmez. İki oyunculu modun sonucu aşağıdaki oda kurallarına göre belirlenir.
 
 ## Kontroller ve arayüz
 
@@ -64,9 +73,39 @@ Fare tekerleği yakınlaştırır. WASD/yön tuşları, orta tuş veya Alt + sü
 
 Üst panel tarih, para, gelir/bakım, ikmal, şehir ve ordu sayısı ile toplam yaşayan/ölen gücü gösterir. Diplomasi ve destek panelleri seçilen ülkeyi, savaşları ve sonraki üretim sürelerini açıklar. Mevcut yerel savaş sesleri ve ses seviyeleri kullanılır; ses kullanıcı etkileşimiyle açılır. Ses tercihleri klasik Dot Front ayar alanını paylaşır; dünya seferi kaydı ayrıdır.
 
-## Kayıt ve yaşam döngüsü
+## Oda koduyla iki oyunculu dünya seferi
 
-Dünya biçimi **sürüm 1**'dir; klasik sürüm 8 ile ayrı bir şemadır:
+`/games/dot-front/world/online` adresinde bir ülke seçip **Oda kur** düğmesine basılır. Diğer oyuncu **altı haneli oda kodunu** ve farklı bir ülkeyi seçerek katılır. İki insan aynı ülkeyi alamaz. Lobide iki tarafın adı, bayrağı ve bağlantı durumu görünür; sefer başlamadan ülke değiştirilebilir. Diğer oyuncunun seçtiği ülke listede görünür fakat seçilemez. İki oyuncu bağlıyken yalnız ev sahibi **İki oyunculu seferi başlat** komutunu verir. Ülke seçimi maç başladıktan sonra değişmez.
+
+Sefer yine 1 Ocak 1936'da, **bütün ülkeler barıştayken** başlar. İki seçili ülke insanlara, kalan 90 ülke yapay zekâya aittir. Her insan ülkesine 25 başlangıç birliği hedeflenir; küçük ülkelerde şehirlerin başlangıç ikmal kapasitesini aşmayacak sayıya indirilir. Her beşinci birlik zırhlıdır. İki tarafın askerleri kendi gerçek kontrolündeki sınır boyunca başlar. Dünya genelindeki 600 birlik sınırı, ekonomi, barışta insan üretimi, destekler ve 30 saniyelik gerekçe/açık savaş ilanı kuralları iki oyuncu için aynıdır.
+
+Her oyuncu yalnız kendi ordusuna tekli/grup hareketi, ayrı şeritli harekât planı ve Saldırı/Savunma/Konumu koru emirleri verir. Kendi adına savaş gerekçesi hazırlar ve savaş ilan eder. Üst panel kendi parasını, gelir/bakımını, ikmalini, şehirlerini, yaşayan ve kaybedilen asker gücünü gösterir. Kamerası, seçimi ve ses tercihi diğer oyuncudan bağımsızdır. Aylık yapay zekâ savaşları insan ülkelerinden birini saldırgan olarak seçmez; iki insan da hedef olabilir.
+
+Oda sahibi tek simülasyon otoritesidir. Misafir ikinci bir savaş döngüsü çalıştırmaz; emir niyetlerini HTTP üzerinden gönderir, ev sahibi bunları doğrulanmış misafir ülkesiyle uygular. Durum ve kalp atışı eşitlemesi normalde **1 saniyede bir** yapılır; yeni komutlar sonraki periyodu beklemeden istek döngüsünü uyandırır. Tek bir düzenli istek zinciri çalışır; yalnız küçük gizlenme bildirimi `keepalive` kullanabilir. Hız seçenekleri 0,5×/1×/2×/3× her iki görünümde aynı sefer hızını belirler.
+
+İki oyuncu da duraklatabilir. Başlatma, devam ettirme ve ortak hız kontrolü ev sahibindedir. Sekme gizlenmesi veya bağlantı hatası yerel görünümü durdurur; sunucu **8 saniye** haber alamadığı oyuncuyu yok sayarak odayı duraklatır. İki taraf yeniden bağlı olsa da otomatik devam edilmez: ev sahibi açıkça devam ettirir. Arka planda geçen süre birikmiş savaşa çevrilmez. Ev sahipliği misafire aktarılmaz; oda oluşturulduktan **2 saat** sonra sona erer.
+
+Lobiden ayrılan misafir yerini ve ülkesini boşaltır; eski erişim belirteci geçersizleşir. Başlamış seferden ayrılmak veya teslim olmak rakibe galibiyet verir. Savaş sırasında insan ülkelerinden birinin hem şehirleri hem yaşayan birlikleri biterse diğer insan kazanır; ikisi aynı adımda tükenirse **beraberlik** olur. Kayıt içindeki `player` daima ev sahibi, `humanCountries` daima `[ev sahibi ülkesi, misafir ülkesi]` sırasındadır. Sonuç tek bir ev sahibi bakışına göre saklanır; misafir ekranındaki kazanma/kaybetme görünümü buna göre ters çevrilir, beraberlik değişmez. İki oyunculu galibiyet için 909 şehrin tamamını almak gerekmez.
+
+### Ağ, kayıt ayrımı ve dağıtım
+
+Dünya odalarının HTTP uçları `/api/dot-front/world/rooms`, `/api/dot-front/world/rooms/join` ve `/api/dot-front/world/rooms/[code]` adreslerindedir. Mevcut `lib/dot-front-room-store.ts` işlem/depolama katmanı ve aynı Redis bağlantısı kullanılır. Yeni WebSocket, sürekli çalışan oyun sunucusu, ayrı Redis hizmeti veya dış yapay zekâ servisi eklenmez. Klasik ve dünya odaları kod alanını paylaşır; **`dot-front-world-1`** oda protokolü ile ayrılır. Yanlış modun uç noktasına verilen kod reddedilir ve öteki odanın verisi değiştirilmez.
+
+Üretimde mevcut `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` veya `KV_REST_API_URL` / `KV_REST_API_TOKEN` çifti yeterlidir; gizli değerler istemciye gönderilmez. Yerel tek sunuculu geliştirmede mevcut dosya deposu kullanılabilir. Ortak depolama kurulumu ve klasik oda davranışı için [Dot Front oda belgesi](dot-front.md#çevrim-içi-odalar) geçerlidir.
+
+Oda erişimi rastgele belirteçle doğrulanır; depoda belirtecin özeti tutulur. Emirde aktör ülke iddiası kabul edilmez: yetki doğrulanmış oda rolünden gelir. Yaşayan yabancı birlik içeren seçim tümüyle reddedilir; ölmüş/kaybolmuş hedefler sırayı kilitlemeden etkisiz kabul edilebilir. Misafir komutlarının sıra numarası ve ev sahibinin onayı, yeniden denemede aynı emrin ikinci kez uygulanmasını önler. Durum paketi sıra numarası ve kontrol sürümüyle kabul edilir; yarışan duraklatma/teslim olma daha geç gelen eski paket tarafından geri alınamaz. Yanıt kaybolduğunda aynı sıra numarasıyla aynı kopya yeniden gönderilir. Host ve guest arayüzleri durum yüklerken aynı oyun nesnesini yerinde günceller; her pakette yeni çizim döngüsü kurulmaz.
+
+Dünya paketi **`dot-front-world-delta-1`** kodlamasını kullanır. 712.800 hücreyi her istekte JSON listesine çevirmek yerine başlangıç atlasından farklı sahiplikler `[başlangıç, adet, sahip]` aralıklarıyla aktarılır. Şehirler sabit ad/koordinatları tekrar taşımadan `[atlas indeksi, sahip indeksi, ele geçiren indeks, ilerleme, üretim]` beşlileriyle kodlanır; ele geçiren için 0 yok anlamındadır. Atlas parmak izi ülke sırasını, şehirlerin sabit bilgilerini ve başlangıç kontrolünü kapsar. Çözme sırasında tam `WorldGame` yeniden kurulur; asker, emir, yol, üretim, para veya zamanlayıcılar kırpılmaz.
+
+Sıkılaştırılmış test örnekleri yaklaşık **95 KB başlangıç**, **370 KB 600 birlikli ve gerçek harekât planlı durum** üretir. Bunlar seri hale getirilmiş örnek büyüklükleridir; sabit ağ hızı veya bütün seferler için paket boyutu garantisi değildir. Durum kodlayıcısının sınırı **960 KiB**, HTTP istek sınırı **1 MiB**, istemcide okunacak yanıt sınırı **2 MiB**'dır. Redis işlemi eski ve yeni oda kaydını birlikte gönderdiğinden sunucu ayrıca kaçış karakterleri dahil toplam **1 MiB** işlem bütçesini ve sonraki duraklatma/ayrılma işlemleri için ayrılan payı denetler; bu nedenle pratikte kabul edilen durum daha küçüktür. Fazla parçalanmış arazi veya aşırı yollar sınırı aşarsa görünür hata ve duraklama oluşur; birimler veya yollar sessizce atılmaz.
+
+Tarayıcıdaki oda kimliği yalnız `sessionStorage` içindeki **`xarmy:dot-front:world-online-session-v1`** anahtarına, `{code, token, role}` olarak yazılır. Ülke bu kayıttan değil güncel odadan alınır. Aynı sekmede yenileme odaya yeniden bağlanabilir; sekme oturumu kaybolduğunda bu bir kalıcı bulut kayıt sistemi değildir. Çevrim içi sefer **`xarmy:dot-front:world-1936` IndexedDB kaydını okumaz veya üzerine yazmaz**; klasik botun Devam Et kaydı ve klasik oda oturumu da ayrı kalır. Çevrim içi menüde tek oyunculu kayıt düğmesi gösterilmez.
+
+Boyut sınırı nedeniyle reddedilen 413 yanıtında misafir reddedilmiş emir zincirini bırakır. Ev sahibi sonraki istekte büyük durumu yeniden göndermek yerine küçük bir bağlantı bildirimiyle son kabul edilmiş duruma döner. Böylece duraklatma ve ayrılma kullanılabilir kalır; ağ/5xx hatalarında ise aynı paketi tekrar gönderme kuralı korunur. Çok uzun veya yoğun seferlerde boyut sınırı hâlâ uygulanır.
+
+## Tek oyunculu kayıt ve yaşam döngüsü
+
+Aşağıdaki yerel kayıt kuralları bota karşı sefere aittir. Dünya biçimi **sürüm 1**'dir; klasik sürüm 8 ile ayrı bir şemadır:
 
 - IndexedDB: **`xarmy:dot-front:world-1936`**, veritabanı sürümü 1.
 - Nesne deposu: `data`; sefer anahtarı: `current`.
@@ -80,7 +119,7 @@ Sefer yaklaşık **15 saniyede bir**, duraklatıldığında ve sekme gizlendiği
 
 ## Kaynak yapısı ve çalıştırma
 
-`app/games/dot-front/world/` altında sayfa/istemci girişi, sözlük ve stiller; `geography.ts` ile yerel atlas; `engine.ts`, `monthly-matching.ts`, `pockets.ts` ile kurallar; `battle.ts`, `input.ts`, `render.ts` ile Canvas yaşam döngüsü; `storage.ts` ve ilgili testler bulunur. Ortak denge, taarruz geometrisi ve ses modülleri Dot Front'tan kullanılır. Dünya sayfası gerektiğinde yüklenir; harita servisi, yeni çalışma zamanı paketi veya yeni oyun sunucusu gerektirmez.
+`app/games/dot-front/world/` altında sayfa/istemci girişi, sözlük ve stiller; `geography.ts` ile yerel atlas; `engine.ts`, `monthly-matching.ts`, `pockets.ts` ile kurallar; `battle.ts`, `input.ts`, `render.ts` ile Canvas yaşam döngüsü; `storage.ts` ve ilgili testler bulunur. Çevrim içi giriş/lobi, `online-session.ts`, `online-types.ts`, `online-protocol.ts` ve `commands.ts` de bu klasördedir; oda işlemleri `lib/dot-front-world-room.ts`, HTTP yolları `app/api/dot-front/world/rooms/` altındadır. Ortak denge, taarruz geometrisi ve ses modülleri Dot Front'tan kullanılır. Dünya sayfası gerektiğinde yüklenir; harita servisi veya yeni çalışma zamanı paketi gerektirmez. Tek oyunculu sefer ilk yüklemeden sonra ağ istemez; oda modu mevcut site API’si ve ortak oda deposuyla düzenli bağlantı ister.
 
 Mevcut Node.js 24 ve npm kilit dosyasıyla:
 
@@ -94,7 +133,7 @@ npm run build
 npm start
 ```
 
-`test:dot-front` dünya alt klasöründeki testleri de tarar ve atlas JSON'unu derler. Atlası kaynak veriden yeniden üretmek gerekirse `python3 scripts/dot-front/generate-world-map.py` çalıştırılır; normal derlemede gerekli değildir. Mevcut Next.js dağıtım akışı, `public/dot-front/WORLD-MAP-SOURCES.md` ve ses lisans dosyalarıyla birlikte kullanılır. Yeni statik ana sayfa veya diğer oyun dosyalarının değiştirilmesi gerekmez.
+`test:dot-front` dünya alt klasöründeki motor, iki insan, komut, paketleme ve istemci oturum testlerini de tarar; atlas JSON'unu derler. `test:dot-front-online`, ortak depo ve klasik odalarla birlikte `lib/dot-front-world-room.test.ts` dosyasını çalıştırır; ortam/fetch taklitleri dosyalar arasında yalıtılır. Atlası kaynak veriden yeniden üretmek gerekirse `python3 scripts/dot-front/generate-world-map.py` çalıştırılır; normal derlemede gerekli değildir. Mevcut Next.js dağıtım akışı, `public/dot-front/WORLD-MAP-SOURCES.md` ve ses lisans dosyalarıyla birlikte kullanılır. Yeni statik ana sayfa veya diğer oyun dosyalarının değiştirilmesi gerekmez.
 
 ## Hesaplama yükünü azaltan düzenlemeler
 
@@ -104,9 +143,40 @@ A* her aramada büyük nesne kümeleri oluşturmak yerine sınırlı, yeniden ku
 
 Haritanın değişmeyen görünümü ekran boyutuyla sınırlı **üç önbellek katmanında** tutulur: zemin, ülke çizgileri/seçimi ve şehir/ülke etiketleri. Kamera, yakınlaştırma veya ilgili görsel bilgi değişince gereken katman yenilenir; yalnız ordular hareket ettiğinde yazılar ve ülke çizgileri yeniden çizilmez. Canlı arazi sahipliği, savaş cephesi, ele geçirme ilerlemesi, birlikler ve atışlar ayrıca güncellenir; önbellek bunları dondurmaz. Ana Canvas piksel oranı dokunmatik cihazlarda en fazla **1**, masaüstünde en fazla **1,5** tutulur. Giriş koordinatları CSS boyutları ve dünya kamerasından hesaplanır.
 
-## Doğrulama kapsamı
+## İki oyunculu güncellemenin doğrulama kapsamı
 
-Güncel oyun/istemci paketi **418/418**, çevrim içi oda/depolama paketi **37/37** test geçti; toplam **455** test ve son iyileştirmeleri içeren Next.js üretim derlemesi başarılıdır. Dünya testleri atlasın 92/909 kimliğini, ada işaretlerini, kara yollarını, tarafsız toprak kısıtını, 30 saniyelik gerekçeyi, aylık ayrı çift seçimini, fiziksel işgali, kuşatmayı, üretim/bütçeyi ve sonuçları kapsar. Dünya motoru/iş yükü grubunun **26**, dünya kaydının **14**, dünya çiziminin **8** testi ve **yedi yeni optimizasyon regresyonu** bu genel sayının içindedir. Yeni regresyonlar ilgili gruplarla örtüşür; bu alt sayılar ayrıca toplamın üstüne eklenmez.
+Yeni otomatik kontroller gerçek test dosyalarına göre ayrılır:
+
+| Dosya/grup | Doğrulanan davranış |
+| --- | --- |
+| `world/humans.test.ts` | İki insanın bağımsız üretimi, asker/emir/diplomasi yetkisi, yapay zekâ saldırgan seçimi ve ortak sonuç |
+| `world/commands.test.ts` | Sınırlı komut dizileri, gizli aktör reddi, yabancı seçimlerin atomik reddi, eski hedeflerin güvenli onayı, misafir harekât şeritleri |
+| `world/online-protocol.test.ts` | Kayıpsız şehir beşlileri ve arazi farkları, atlas kimliği, iki insan/beraberlik, gerçek planlı 600 birlik, sınır aşımı ve bozuk veri reddi |
+| `world/online-session.test.ts` | Ülke değişimi, sabit nesne kimliği, misafir niyeti, sıra/onay ve aynı paketle tekrar deneme, kontrol yarışından geri alma, gizli sekme, zaman aşımı ve temizleme |
+| `lib/dot-front-world-room.test.ts` | 92 ülkenin kabulü, farklı ülke şartı, aynı anda katılma, oda erişimi, iki protokolün ayrılması, CAS/sıra yarışları, bağlantı yokluğu, ayrılma ve sonuç |
+
+28 Kasım 2026 tarihinde son bütünleşik oyun/istemci paketi **477/477**, oda/depolama paketi **61/61** geçti; toplam **538 otomatik test**. Next.js üretim derlemesi, tür ve lint kontrolleri başarılı. Oda/depolama toplamı ortak depoda 11, klasik odalarda 26, dünya odalarında 24 testten oluşur. Son oturum testleri 413 sonrası üç toparlanma yolunu ve sunucuyla aynı altı rakamlı kod/43 karakterli erişim belirteci biçimini de kapsar.
+
+Yerel üretim sunucusunda gerçek Chromium ile ülke seçicinin dört kontrol grubu geçti: **92 düğmenin her biri** seçildi ve başlat düğmesindeki ülke adı doğrulandı; Türkçe/ASCII ve ABD/SSCB araması, Enter, temizleme ve boş sonuçlar denendi; Türkiye seferi başlatılıp Japonya seçiliyken mevcut Türkiye kaydına devam edildi; 390 ve 834 piksel dokunmatik görünümlerde taşma görülmedi.
+
+İki ayrı Chromium oturumundaki **yedi çevrim içi akış grubu** da geçti. Fransa ev sahibi ve Birleşik Krallık dokunmatik misafiri oda kurup katıldı, lobide ülkelerini değiştirdi ve barışta başladı. Misafir gerçek 30 saniyelik gerekçeden sonra savaş ilan etti. Her iki oyuncu tek ordu/grup seçti, ayrı şeritli harekât çizdi ve tek orduyu yeniden yönlendirdi. Misafir sayfayı yenileyince aynı duraklatılmış ülke, savaş, bütçe ve planlara döndü; iki tek oyunculu kayıt korunmuş kaldı. Gizlenme bildirimi ortak savaşı durdurdu ve ev sahibinin açık devam komutunu gerektirdi. 390 piksel sayfa 390 pikselde kaldı; misafir teslim olunca Fransa galibiyet, Birleşik Krallık yenilgi gördü. Yakalanmamış sayfa hatası yoktu; ilgili ekran görüntüleri incelendi.
+
+Gizlenme testi tarayıcıdaki `document.hidden`/`visibilityState` ile gerçek olay işleyicileri üzerinden yapıldı; fiziksel sekme değiştirme ölçümü değildir. Dokunmatik etkileşimler Chromium benzetimidir. **Fiziksel tablet ve Safari testi yapılmadı.** Ayrı yerel HTTP doğrulaması yalnız teste ait odalarda 48 istekle yetki, ülke çakışması, yanlış mod kodu, emir/savaş ilanı onayı, ortak duraklatma ve teslim sonucunu geçti. Aşağıdaki eski test/FPS sonuçları çevrim içi performans ölçümü olarak yorumlanmamalıdır.
+
+## İki oyunculu performans örneği
+
+Yerel üretim sunucusunda, gerçek motorun 180 saniyede oluşturduğu **600 birlik ve 11 savaş** içeren bir oda iki Chromium sayfasında açıldı. 1024 × 768 dokunmatik görünüm/DPR 2, **1× oyun hızı**, kapalı ses ve yaklaşık 10 saniyelik örnekler kullanıldı. Ev sahibi ve misafir ayrı ayrı **4× CPU yavaşlatmasıyla** ölçülürken diğer taraf normal CPU hızındaydı; başka test çalışmadı.
+
+| Ölçülen taraf | Çizim FPS | Uzun görev p95 | En uzun görev |
+| --- | ---: | ---: | ---: |
+| Ev sahibi | 26,03 | 113 ms | 114 ms |
+| Misafir | 28,57 | 84 ms | 84 ms |
+
+Her örnekte birlik sayısı 600 kaldı, sefer ilerledi ve oda duraklamadı. Yakalanmamış sayfa veya konsol hatası görülmedi. Durum örnekleri yaklaşık 171–180 KB idi. Bu ölçüm fiziksel tablet, Safari, İnternet gecikmesi veya 3× hız testi değildir; ortalama çizim 30 FPS altında olduğundan bütün cihazlarda akıcılık garantisi verilmez.
+
+## Önceki tek oyunculu sürümün doğrulaması
+
+İki oyunculu dünya güncellemesinden önceki oyun/istemci paketi **418/418**, çevrim içi oda/depolama paketi **37/37** test geçti; toplam **455** test ve son iyileştirmeleri içeren Next.js üretim derlemesi başarılıdır. Dünya testleri atlasın 92/909 kimliğini, ada işaretlerini, kara yollarını, tarafsız toprak kısıtını, 30 saniyelik gerekçeyi, aylık ayrı çift seçimini, fiziksel işgali, kuşatmayı, üretim/bütçeyi ve sonuçları kapsar. Dünya motoru/iş yükü grubunun **26**, dünya kaydının **14**, dünya çiziminin **8** testi ve **yedi yeni optimizasyon regresyonu** bu genel sayının içindedir. Yeni regresyonlar ilgili gruplarla örtüşür; bu alt sayılar ayrıca toplamın üstüne eklenmez.
 
 Optimizasyon öncesi ve sonrası motorlar, 180 oyun saniyelik seferde ve 600 birlikli durumdan sonraki 30 oyun saniyesinde aynı durum ve atış efektlerini üretti. Bu eşdeğerlik karşılaştırması son kıyı erken-eleme bağlantısı eklenmeden önce yapıldı. Son bağlantı ayrıca atlas kıyısının açık kaydı, adalara erişilemezlik ve değiştirilebilir haritaya sonradan geçit ekleme regresyonuyla doğrulandı. Diğer yeni kontroller barışta gereksiz taramaları, ölen savunmacının işgali engellememesini, tarafsız birlik etkisini, A* yol tercihlerini, savaş/işgal değişimlerinde aynı cephe geometrisini ve üç görünüm katmanının doğru yenilenmesini sınar.
 
@@ -116,7 +186,9 @@ Gizli sekme kontrolü gerçek tarayıcıdaki `document.hidden` değeri ve `visib
 
 Son çizim önbelleği ve dokunmatik DPR değişikliğinden sonra üç ek Chromium akışı geçti: savaş/ülke seçimi ve kamera kaydırmada katmanların yenilenmesi; doğal dokunmatik sıkıştırma sonrasında tek ordu seçimi ve üç ayrı şeritli ok çizimi; 390 piksel genişliğe geçince doğru seçim ve taşmayan sayfa. Bu akışlarda tarayıcı hatası görülmedi.
 
-## Dünya performansı ölçümü
+## Önceki tek oyunculu sürümün performans ölçümü
+
+Aşağıdaki ölçüm ağ/oda eşitlemesi eklenmeden önceki tek oyunculu dünya sürümüne aittir; çevrim içi host/guest performansı değildir.
 
 28 Kasım 2026 tarihinde aynı 180 oyun saniyelik Almanya kaydı, 600 birlikle başlayan yaklaşık 10 gerçek saniyelik bağımsız örneklerde ölçüldü. Chromium 1024 × 768 dokunmatik görünüm, cihaz DPR 2 ve 4× işlemci yavaşlatması kullandı; ses açıktı. Canvas dokunmatik sınırı nedeniyle 724 × 492 CSS/bellek pikselinde çizildi. Ölçüm sırasında başka tarayıcı veya test çalışmadı.
 

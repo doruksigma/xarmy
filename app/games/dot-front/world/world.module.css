@@ -14,13 +14,47 @@
 .shell .back { padding: 0; background: transparent; border: 0; color: var(--muted); text-align: left; }
 .eyebrow { margin: 22px 0 4px; font-size: .73rem; letter-spacing: .15em; color: var(--gold); font-weight: 700; }
 .intro { max-width: 75ch; line-height: 1.6; color: var(--muted); margin: 0 0 22px; }
-.setup { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 18px; align-items: start; }
+.setup { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
+.setupMap { min-width: 0; grid-column: 1; grid-row: 1; }
+.setup > .countrySetup { grid-column: 2; grid-row: 1; }
+.navigation { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.navigation > button:not(.back) { font-size: .83rem; }
 .preview { min-width: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #13242c; }
 .preview canvas { display: block; width: 100%; height: clamp(320px, 58vh, 620px); touch-action: none; }
 .mapTools { display: flex; gap: 7px; flex-wrap: wrap; padding: 10px; }
 .mapTools button { font-size: .8rem; }
 .countrySetup { display: flex; flex-direction: column; gap: 11px; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: #15252c; }
 .countrySetup p { margin: 0; font-size: .83rem; color: var(--muted); line-height: 1.5; }
+.countryPicker { min-width: 0; display: grid; gap: 7px; }
+.countrySearch { display: flex; align-items: center; gap: 6px; }
+.countrySearch input { min-width: 0; width: 100%; font-size: .85rem; }
+.countrySearch button { flex: none; padding: 7px; font-size: .75rem; }
+.countryPicker .pickerHint { color: var(--muted); font-size: .73rem; line-height: 1.4; margin: 0; }
+.countryPicker .countryCount { font-size: .75rem; color: var(--gold); margin: 0; }
+.countryGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 6px; max-height: 310px; overflow-y: auto; overscroll-behavior: contain; padding: 3px; margin: -3px; scrollbar-color: #6b858e #14252c; }
+.countryGrid button { display: flex; align-items: center; gap: 7px; text-align: left; min-height: 52px; padding: 8px; font-size: .8rem; line-height: 1.3; }
+.choiceFlag { flex: none; min-width: 23px; text-align: center; font-size: .94rem; }
+.choiceName { min-width: 0; overflow-wrap: anywhere; }
+.choiceName small { display: block; color: var(--gold); font-size: .66rem; margin-top: 3px; }
+.countryGrid .noCountries { grid-column: 1 / -1; padding: 16px 8px; font-size: .82rem; line-height: 1.5; }
+.savedCampaign { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.savedCampaign button { font-size: .85rem; }
+.onlineLobby { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.onlineAccess { display: grid; gap: 16px; }
+.onlineCard { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: #15252c; }
+.onlineCard h2, .onlineCard p { margin: 0; }
+.onlineCard p, .onlineRules { font-size: .84rem; color: var(--muted); line-height: 1.6; }
+.onlineCard > button { align-self: start; }
+.onlineCode { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.onlineCode label { flex: 1; min-width: 150px; }
+.onlineCode input { width: 100%; font-size: 1.4rem; font-weight: 700; letter-spacing: .15em; font-variant-numeric: tabular-nums; }
+.onlinePlayers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.onlinePlayers > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #102028; overflow-wrap: anywhere; }
+.onlinePlayers span, .onlinePlayers small { color: var(--muted); font-size: .78rem; }
+.onlinePlayers strong { font-size: 1.05rem; color: var(--gold); }
+.onlineRules { margin-top: 18px; max-width: 90ch; }
+.onlineRules p { margin: 8px 0; }
+.onlineFeedback { max-width: 1384px; margin: 12px auto 0; padding: 12px 18px; border-radius: 8px; background: #493722; color: #ffe2a1; font-size: .85rem; line-height: 1.5; }
 .countryIdentity { display: flex; align-items: center; gap: 12px; min-width: 0; margin: 3px 0; }
 .countryIdentity > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .countryIdentity strong { font-size: 1.1rem; }
@@ -91,15 +125,17 @@
 .wide { position: fixed; inset: 0; z-index: 90; }
 .arena:fullscreen .stage, .wide .stage { height: max(380px, calc(100dvh - 260px)); }
 @media (max-width: 1050px) {
-  .setup { grid-template-columns: minmax(0, 1fr) 270px; }
+  .setup { grid-template-columns: minmax(0, 1fr) 320px; }
   .board { grid-template-columns: minmax(0, 1fr) 230px; }
   .hud { grid-template-columns: minmax(0, 1fr) auto; }
   .date { grid-column: 1; grid-row: 2; flex-direction: row; align-items: center; gap: 12px; }
   .scoreboard { grid-column: 2; grid-row: 1 / 3; }
 }
 @media (max-width: 760px) {
-  .setup, .board { grid-template-columns: minmax(0, 1fr); }
+  .setup, .board, .onlineLobby { grid-template-columns: minmax(0, 1fr); }
+  .setup > .countrySetup, .setupMap { grid-column: auto; grid-row: auto; }
   .countrySetup { gap: 9px; }
+  .countryGrid { max-height: 260px; }
   .preview canvas { height: 40dvh; min-height: 280px; }
   .diplomacy { border-left: 0; border-top: 1px solid var(--line); max-height: none; }
   .diplomacy label { max-width: 100%; }

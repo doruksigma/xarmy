@@ -1,9 +1,19 @@
 import { CITY_PRODUCTION, SUPPORT_INTERVALS } from "../config";
 
 export const worldCopy = {
+  soloMode: "Bota karşı · Ülkeni seç", onlineMode: "Online Dünya Seferi", onlineRoom: "Oda kodu",
+  onlineLeave: "Odadan ayrıl · Teslim ol", onlineConnected: "Bağlı", onlineReconnecting: "Yeniden bağlanılıyor; sefer duraklatıldı.",
+  onlineError: "Oda işlemi tamamlanamadı.", onlineWaitHost: "Devam etmek için oda sahibini bekle. İki oyuncu da bağlı olmalı.",
+  onlinePersistence: "Online sefer odayla eşitlenir. Sayfayı yenileyince bu sekmenin oturumuyla geri bağlanabilirsin. Bot kaydın ayrıdır.",
   title: "Dünya Cephesi · 1936", eyebrow: "DOT FRONT / DÜNYA MODU",
-  description: "Ülkeni seç, savaş gerekçeni hazırla ve ordularına bir harekât çiz. Gerçek dünya coğrafyasında değişen sınırlarla tek oyunculu bir sefer.",
+  description: "92 ülkeden istediğini seç, savaş gerekçeni hazırla ve ordularına bir harekât çiz. Bota karşı oyna veya oda koduyla Online Dünya Seferi'ne katıl.",
   choose: "Ülkeni seç", search: "Ülke ara", country: "Ülke", start: "1936 Seferini Başlat", continue: "Dünya Seferine Devam Et",
+  searchPlaceholder: "Türkiye, İngiltere, ABD…", clearSearch: "Temizle", countryCount: "ülke",
+  pickHint: "Oynamak istediğin ülkenin adına dokun. Tek arama sonucunu Enter ile de seçebilirsin.",
+  countryList: "Oynanabilir ülkeler", countrySelected: "Seçili", countryUnavailable: "Diğer oyuncu seçti",
+  noCountries: "Bu aramayla ülke bulunamadı. Aramayı temizleyerek bütün ülkeleri görebilirsin.",
+  chosenCountry: "Oynayacağın ülke", savedCountry: "Kayıtlı ülke", newCampaign: "Yeni sefer / ülke seçimi",
+  diplomacyCountry: "İlişkileri görüntülenen ülke",
   opening: "92 ülke · 909 şehir · Başlangıçta bütün ülkeler barışta",
   calendar: "1 ay = 120 oyun saniyesi", peaceIntro: "Savaştan önce 30 oyun saniyesi gerekçe hazırla. Hazır olduğunda savaş ilanını sen verirsin.",
   aiIntro: "Her yeni ay yapay zekâ ülkeleri arasında en fazla 10 yeni savaş başlar.",
@@ -26,6 +36,6 @@ export const worldCopy = {
   support: "Otomatik destek", artillery: "Topçu", aircraft: "Uçak", light: "Hafif", heavy: "Zırhlı", next: "Sonraki", readySupport: "Hazır / bekliyor",
   supportRules: `Şehirler ${CITY_PRODUCTION} oyun saniyesinde ordu üretir. Ülke başına ${SUPPORT_INTERVALS.artillery} saniyede 1 topçu ve ${SUPPORT_INTERVALS.aircraft} saniyede 1 uçak arka şehirlerden gelir; yeterli ikmal gerekir. Topçu bir salvoda patlama alanındaki en fazla 5 düşman kara ordusunu yok eder. Uçaklar otomatik bombalar ve uçuş sırasında güç kaybeder.`,
   events: "Dünyadan haberler", noEvents: "Dünya barışla başlıyor.", help: "Kontroller ve kurallar", flag: "Bayrak", city: "Seçili şehir", ownedBy: "Kontrol eden", sendHere: "Buraya gönder",
-  won: "Sefer kazanıldı", lost: "Sefer sona erdi", result: "Sefer sonucu", menu: "Ülke seçimine dön", returnGame: "Oyuna dön",
+  won: "Sefer kazanıldı", lost: "Sefer sona erdi", drawResult: "Sefer berabere bitti", result: "Sefer sonucu", menu: "Ülke seçimine dön", returnGame: "Oyuna dön",
   autoSave: "15 saniyede bir otomatik kayıt · Sekme gizlenince duraklatma", months: ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"],
 };

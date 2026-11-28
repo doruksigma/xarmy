@@ -86,6 +86,21 @@ test("world saves keep the 92 countries and 909 cities in a separate typed-array
   assert.equal(db.closed, 3);
 });
 
+test("optional human countries preserve legacy saves and round-trip two-human authority and draw results", async context => {
+  const db = database(); replaceGlobal(context, "indexedDB", db.factory);
+  const legacy = fixture(); assert.equal(Object.hasOwn(legacy, "humanCountries"), false); assert.ok(validWorld(legacy));
+  const game = createWorldGame("germany", "two-human-save", ["germany", "france"]);
+  assert.ok(validWorld(game)); await saveWorld(game);
+  const restored = await loadWorld(); assert.ok(restored); assert.deepEqual(restored, game);
+  for (let tick = 0; tick < 20; tick++) { stepWorld(game, .1); stepWorld(restored, .1); }
+  assert.deepEqual(restored, game);
+  game.result = "draw"; assert.ok(validWorld(game)); await saveWorld(game); assert.deepEqual(await loadWorld(), game);
+  legacy.result = "draw"; assert.equal(validWorld(legacy), false, "legacy solo campaigns do not acquire an unrelated draw result");
+  for (const malformed of [undefined, null, [], ["germany", "germany"], ["france"], ["germany", "missing"], ["germany", "france", "poland"], new Array(1)]) {
+    const bad = fixture(); Object.assign(bad, { humanCountries: malformed }); assert.equal(validWorld(bad), false);
+  }
+});
+
 test("queued saves snapshot immediately, commit in call order and load the most recent complete state", async context => {
   const db = database({ holdFirstWrite: true }); replaceGlobal(context, "indexedDB", db.factory);
   const game = fixture(); game.countries.germany.money = 123;

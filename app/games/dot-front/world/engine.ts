@@ -54,6 +54,12 @@ export function warBetween(game: WorldGame, a: string, b: string): boolean {
 export function countryAlive(game: WorldGame, id: string): boolean {
   return game.cities.some(city => city.owner === id) || game.units.some(unit => unit.country === id && unit.hp > 0);
 }
+export function isHumanCountry(game: WorldGame, country: string): boolean {
+  return game.humanCountries ? game.humanCountries.includes(country) : country === game.player;
+}
+export function worldHumanCountries(game: WorldGame): readonly string[] {
+  return game.humanCountries ?? [game.player];
+}
 const allowed = (game: WorldGame, country: string): Set<number> => diplomacy(game).access.get(country)!;
 
 function spawn(game: WorldGame, country: string, kind: Kind, origin: Point): WorldUnit | null {
@@ -76,9 +82,13 @@ function spawn(game: WorldGame, country: string, kind: Kind, origin: Point): Wor
   game.units.push(unit); return unit;
 }
 
-export function createWorldGame(player: string, id = `world-${Date.now()}`): WorldGame {
+export function createWorldGame(player: string, id = `world-${Date.now()}`, humanCountries?: readonly string[]): WorldGame {
   if (!metadata.has(player)) throw new Error("Geçersiz ülke");
+  if (humanCountries !== undefined && (!Array.isArray(humanCountries) || humanCountries.length < 1 || humanCountries.length > 2 ||
+    !Array.from(humanCountries).every(country => metadata.has(country)) || new Set(humanCountries).size !== humanCountries.length ||
+    !humanCountries.includes(player))) throw new Error("Geçersiz oyuncu ülkeleri");
   const game: WorldGame = { version: 1, id, player, elapsed: 0, nextId: 1, seed: 19360101,
+    ...(humanCountries ? { humanCountries: [player, ...humanCountries.filter(country => country !== player)] } : {}),
     month: 0, nextAi: 0, territory: initialOwners.slice(), revision: 0,
     countries: Object.fromEntries(countries.map(country => [country.id, { id: country.id, money: STARTING_MONEY,
       shortage: 0, artillery: 0, aircraft: 0, losses: 0 }])),
@@ -98,7 +108,11 @@ export function createWorldGame(player: string, id = `world-${Date.now()}`): Wor
   for (const country of countries) {
     const ownCities = game.cities.filter(city => city.owner === country.id);
     const border = borders.get(countryIndexById.get(country.id)!) ?? ownCities;
-    const count = country.id === player ? Math.min(25, Math.max(3, ownCities.length * 3)) : Math.min(7, Math.max(2, Math.ceil(ownCities.length / 7) + 2));
+    let count = isHumanCountry(game, country.id) ? Math.min(25, Math.max(3, ownCities.length * 3)) : Math.min(7, Math.max(2, Math.ceil(ownCities.length / 7) + 2));
+    if (game.humanCountries?.length === 2 && isHumanCountry(game, country.id)) {
+      count = 25;
+      while (count > 0 && count + Math.floor(count / 5) > ownCities.length * 5) count--;
+    }
     for (let i = 0; i < count && border.length; i++) {
       spawn(game, country.id, i % 5 === 4 ? "heavy" : "light", border[Math.floor((i + .5) * border.length / count)]);
     }
@@ -107,10 +121,10 @@ export function createWorldGame(player: string, id = `world-${Date.now()}`): Wor
   return game;
 }
 
-export function justifyWar(game: WorldGame, target: string): boolean {
-  if (game.result || target === game.player || !metadata.has(target) || !countryAlive(game, target) ||
-    warBetween(game, game.player, target) || game.justifications.some(item => item.from === game.player && item.to === target)) return false;
-  game.justifications.push({ from: game.player, to: target, started: game.elapsed, readyAt: game.elapsed + JUSTIFY_SECONDS });
+export function justifyWar(game: WorldGame, target: string, actingCountry = game.player): boolean {
+  if (game.result || !isHumanCountry(game, actingCountry) || target === actingCountry || !metadata.has(target) || !countryAlive(game, target) ||
+    warBetween(game, actingCountry, target) || game.justifications.some(item => item.from === actingCountry && item.to === target)) return false;
+  game.justifications.push({ from: actingCountry, to: target, started: game.elapsed, readyAt: game.elapsed + JUSTIFY_SECONDS });
   event(game, `${metadata.get(target)!.name} için savaş gerekçesi hazırlanıyor: ${JUSTIFY_SECONDS} oyun saniyesi.`);
   return true;
 }
@@ -122,9 +136,9 @@ function beginWar(game: WorldGame, a: string, b: string): WorldWar | null {
   event(game, `${metadata.get(a)!.name}, ${metadata.get(b)!.name} ülkesine savaş ilan etti.`, "war");
   return war;
 }
-export function declareWar(game: WorldGame, target: string): boolean {
-  if (game.result || !game.justifications.some(item => item.from === game.player && item.to === target && item.readyAt <= game.elapsed + 1e-6)) return false;
-  return Boolean(beginWar(game, game.player, target));
+export function declareWar(game: WorldGame, target: string, actingCountry = game.player): boolean {
+  if (game.result || !isHumanCountry(game, actingCountry) || !game.justifications.some(item => item.from === actingCountry && item.to === target && item.readyAt <= game.elapsed + 1e-6)) return false;
+  return Boolean(beginWar(game, actingCountry, target));
 }
 
 /** One monthly wave has twenty distinct participants; no player orders are forged. */
@@ -139,7 +153,7 @@ export function monthlyWars(game: WorldGame): WorldWar[] {
     }
   }
   const candidates: { a: string; b: string; score: number }[] = [];
-  for (const a of alive) if (a !== game.player) for (const b of alive) {
+  for (const a of alive) if (!isHumanCountry(game, a)) for (const b of alive) {
     if (a === b || warBetween(game, a, b)) continue;
     const ai = countryIndexById.get(a)!, bi = countryIndexById.get(b)!;
     candidates.push({ a, b, score: (neighbors.has(ai < bi ? `${ai}:${bi}` : `${bi}:${ai}`) ? 2 : 0) + random(game) });
@@ -175,21 +189,21 @@ function moveOrder(game: WorldGame, unit: WorldUnit, point: Point, manual = fals
   if (manual) unit.stance = "manual";
   unit.replan = game.elapsed + 3; return true;
 }
-function selected(game: WorldGame, ids: readonly number[]): WorldUnit[] | null {
+function selected(game: WorldGame, ids: readonly number[], actingCountry: string): WorldUnit[] | null {
   const unique = new Set(ids);
-  if (!unique.size || unique.size > MAX_WORLD_UNITS || game.result) return null;
-  const result = game.units.filter(unit => unit.country === game.player && unit.hp > 0 && unique.has(unit.id));
+  if (!isHumanCountry(game, actingCountry) || !unique.size || unique.size > MAX_WORLD_UNITS || game.result) return null;
+  const result = game.units.filter(unit => unit.country === actingCountry && unit.hp > 0 && unique.has(unit.id));
   return result.length === unique.size ? result : null;
 }
-export function issueWorldMove(game: WorldGame, ids: readonly number[], point: Point): boolean {
-  const army = selected(game, ids); if (!army || !finitePoint(point)) return false;
+export function issueWorldMove(game: WorldGame, ids: readonly number[], point: Point, actingCountry = game.player): boolean {
+  const army = selected(game, ids, actingCountry); if (!army || !finitePoint(point)) return false;
   const columns = Math.ceil(Math.sqrt(army.length)); let moved = false;
   army.forEach((unit, index) => { moved = moveOrder(game, unit, bounded({ x: point.x + (index % columns - (columns - 1) / 2) * .7,
     y: point.y + (Math.floor(index / columns) - (Math.ceil(army.length / columns) - 1) / 2) * .7 }), true) || moved; });
   return moved;
 }
-export function issueWorldPlan(game: WorldGame, ids: readonly number[], axis: readonly Point[]): boolean {
-  const army = selected(game, ids); if (!army || axis.length < 1 || axis.length > 128 || !axis.every(finitePoint)) return false;
+export function issueWorldPlan(game: WorldGame, ids: readonly number[], axis: readonly Point[], actingCountry = game.player): boolean {
+  const army = selected(game, ids, actingCountry); if (!army || axis.length < 1 || axis.length > 128 || !Array.from(axis).every(finitePoint)) return false;
   const plan = createBattlePlan(army, axis, { width: WORLD_WIDTH, height: WORLD_HEIGHT }); let moved = false;
   for (const lane of plan.lanes) {
     const unit = army.find(unit => unit.id === lane.id)!;
@@ -212,8 +226,8 @@ function nextPlanSegment(game: WorldGame, unit: WorldUnit): boolean {
   }
   unit.path = []; unit.waypoint = 0; return false;
 }
-export function setWorldStance(game: WorldGame, ids: readonly number[], stance: "attack" | "defend" | "hold"): boolean {
-  const army = selected(game, ids); if (!army || !["attack", "defend", "hold"].includes(stance)) return false;
+export function setWorldStance(game: WorldGame, ids: readonly number[], stance: "attack" | "defend" | "hold", actingCountry = game.player): boolean {
+  const army = selected(game, ids, actingCountry); if (!army || !["attack", "defend", "hold"].includes(stance)) return false;
   for (const unit of army) {
     unit.stance = stance === "hold" ? "manual" : stance;
     unit.order = { mode: "hold" }; unit.path = []; unit.waypoint = 0; unit.nextOrder = game.elapsed;
@@ -400,7 +414,7 @@ function autonomous(game: WorldGame, groups: WorldGroups) {
       const rear = ownCities[0] ?? unit, length = distance(rear, target) || 1;
       goal = nearestLand({ x: target.x + (rear.x - target.x) / length * 9,
         y: target.y + (rear.y - target.y) / length * 9 }, new Set([countryIndexById.get(unit.country)!]), game.territory) ?? undefined;
-    } else if (unit.country !== game.player || unit.stance === "attack") {
+    } else if (!isHumanCountry(game, unit.country) || unit.stance === "attack") {
       let hostileCities = enemyCities.get(unit.country);
       if (!hostileCities) { hostileCities = game.cities.filter(city => foes.has(city.owner)); enemyCities.set(unit.country, hostileCities); }
       const targets = [...hostileCities].sort((a, b) => distance(unit, a) - distance(unit, b));
@@ -432,7 +446,7 @@ function economyAndProduction(game: WorldGame, dt: number, groups: WorldGroups) 
     state.money = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, state.money + net * dt));
     state.shortage = exposed ? state.shortage + exposed : 0;
     if (exposed) for (const unit of army) unit.hp -= units[unit.kind].hp * .005 * Math.min(1, -net / upkeep) * exposed;
-    const active = country.id === game.player || Boolean(relations.get(country.id)?.size);
+    const active = isHumanCountry(game, country.id) || Boolean(relations.get(country.id)?.size);
     if (!land.length || !active) continue;
     let used = army.reduce((sum, unit) => sum + units[unit.kind].supply, 0);
     let rear: WorldCity | undefined;
@@ -475,14 +489,20 @@ export function stepWorld(game: WorldGame, dt: number, flashes: WorldFlash[] = [
   const nearby = game.wars.length ? new Nearby(game.units) : undefined;
   shoot(game, dt, flashes, nearby); removeDead(game); occupation(game, dt, nearby);
   if (Math.floor(game.elapsed - dt + 1e-6) < Math.floor(game.elapsed + 1e-6)) resolveWorldPockets(game);
-  if (!countryAlive(game, game.player)) game.result = "lost";
+  const hostAlive = countryAlive(game, game.player);
+  if (game.humanCountries?.length === 2) {
+    const guest = game.humanCountries.find(country => country !== game.player)!;
+    const guestAlive = countryAlive(game, guest);
+    if (!hostAlive || !guestAlive) game.result = hostAlive ? "won" : guestAlive ? "lost" : "draw";
+  } else if (!hostAlive) game.result = "lost";
   else if (game.cities.every(city => city.owner === game.player)) game.result = "won";
 }
 
 const dateFormat = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-export function summaryWorld(game: WorldGame, selection: ReadonlySet<number> = new Set()) {
-  const army = game.units.filter(unit => unit.country === game.player), chosen = army.filter(unit => selection.has(unit.id));
-  const state = game.countries[game.player], ownCities = game.cities.filter(city => city.owner === game.player);
+export function summaryWorld(game: WorldGame, selection: ReadonlySet<number> = new Set(), viewCountry = game.player) {
+  if (!metadata.has(viewCountry)) throw new Error("Geçersiz ülke");
+  const army = game.units.filter(unit => unit.country === viewCountry), chosen = army.filter(unit => selection.has(unit.id));
+  const state = game.countries[viewCountry], ownCities = game.cities.filter(city => city.owner === viewCountry);
   const people = (unit: WorldUnit) => Math.max(0, Math.min(SOLDIERS_PER_ARMY, Math.ceil(unit.hp / units[unit.kind].hp * SOLDIERS_PER_ARMY)));
   const month = game.month, days = new Date(Date.UTC(1936, month + 1, 0)).getUTCDate();
   const monthProgress = Math.max(0, game.elapsed - month * MONTH_SECONDS);
@@ -490,10 +510,12 @@ export function summaryWorld(game: WorldGame, selection: ReadonlySet<number> = n
   return { time: Math.floor(game.elapsed), date: dateFormat.format(new Date(Date.UTC(1936, month, day))), month,
     monthIn: Math.max(0, Math.ceil(MONTH_SECONDS - monthProgress)), money: state.money,
     income: ownCities.length, upkeep: army.reduce((sum, unit) => sum + UPKEEP[unit.kind], 0), shortage: state.shortage,
-    ...worldLogistics(game, game.player), cityCount: ownCities.length, armyCount: army.length, selectedCount: chosen.length,
+    ...worldLogistics(game, viewCountry), cityCount: ownCities.length, armyCount: army.length, selectedCount: chosen.length,
     selectedSoldiers: chosen.reduce((sum, unit) => sum + people(unit), 0), soldiers: army.reduce((sum, unit) => sum + people(unit), 0),
     fallen: state.losses * SOLDIERS_PER_ARMY + army.reduce((sum, unit) => sum + SOLDIERS_PER_ARMY - people(unit), 0),
     artillery: army.filter(unit => unit.kind === "artillery").length, aircraft: army.filter(unit => unit.kind === "aircraft").length,
     aircraftIn: Math.ceil(SUPPORT_INTERVALS.aircraft - state.aircraft), artilleryIn: Math.ceil(SUPPORT_INTERVALS.artillery - state.artillery),
-    wars: game.wars.flatMap(war => war.a === game.player ? [war.b] : war.b === game.player ? [war.a] : []), result: game.result };
+    wars: game.wars.flatMap(war => war.a === viewCountry ? [war.b] : war.b === viewCountry ? [war.a] : []),
+    result: game.humanCountries?.length === 2 && viewCountry !== game.player && isHumanCountry(game, viewCountry)
+      ? game.result === "won" ? "lost" as const : game.result === "lost" ? "won" as const : game.result : game.result };
 }

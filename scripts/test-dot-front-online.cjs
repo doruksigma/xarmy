@@ -4,11 +4,11 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "..");
 const output = mkdtempSync(path.join(root, "node_modules", ".dot-front-online-tests-"));
 const sources = readdirSync(path.join(root, "lib"))
-  .filter(file => /^dot-front-room.*\.test\.ts$/.test(file)).sort().map(file => "lib/" + file);
+  .filter(file => /^dot-front-(?:world-)?room.*\.test\.ts$/.test(file)).sort().map(file => "lib/" + file);
 try {
   const compilation = spawnSync(process.execPath, [require.resolve("typescript/bin/tsc"),
     "--outDir", output, "--rootDir", root, "--module", "commonjs", "--target", "ES2022",
-    "--moduleResolution", "node", "--esModuleInterop", "--skipLibCheck", "--strict", ...sources],
+    "--moduleResolution", "node", "--esModuleInterop", "--resolveJsonModule", "--skipLibCheck", "--strict", ...sources],
     { cwd: root, stdio: "inherit" });
   if (compilation.status !== 0) process.exitCode = compilation.status || 1;
   else {

@@ -2,7 +2,7 @@
 
 Oyun adresi **`/games/dot-front`**. Mevcut Next.js / React / TypeScript uygulamasının istemci bileşeni HTML5 Canvas kullanır. Bot maçı tamamen tarayıcıda hesaplanır. Ayrıca oda koduyla iki kişilik çevrim içi maç açılabilir; bu modda simülasyonu odayı açan kişinin tarayıcısı çalıştırır. Üyelik veya harici yapay zekâ hizmeti gerekmez.
 
-Menüden açılan **Dünya Cephesi · 1936**, `/games/dot-front/world` adresindeki ayrı tek oyunculu seferdir. 92 ülke, 909 şehir, diplomasi ve dünya kaydı için [Dünya modu belgesine](dot-front-world.md) bakın. Klasik bot ve oda kodlu oyun korunur.
+Menüden açılan **Dünya Cephesi · 1936**, `/games/dot-front/world` adresinde bota karşı; `/games/dot-front/world/online` adresinde oda koduyla iki kişi oynanır. 92 ülke, 909 şehir, diplomasi, dünya kaydı ve dünya odaları için [Dünya modu belgesine](dot-front-world.md) bakın. Klasik bot ve oda kodlu oyun korunur.
 
 ## Oynanış
 

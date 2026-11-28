@@ -19,8 +19,10 @@ export type WorldEvent = { id: number; at: number; text: string; kind: "war" | "
 export type WorldFlash = { from: Point; to: Point; kind: Kind; country: string; expires: number };
 export type WorldGame = {
   version: 1; id: string; player: string; elapsed: number; nextId: number; seed: number;
+  /** Absent in legacy solo saves; player always remains the canonical host. */
+  humanCountries?: string[];
   month: number; nextAi: number; territory: Uint16Array; revision: number;
   countries: Record<string, WorldCountry>; cities: WorldCity[]; units: WorldUnit[];
   wars: WorldWar[]; justifications: WorldJustification[]; events: WorldEvent[]; nextEvent: number;
-  result: "won" | "lost" | null;
+  result: "won" | "lost" | "draw" | null;
 };

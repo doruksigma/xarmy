@@ -58,6 +58,75 @@ test("world projection preserves picking under arbitrary camera zoom and viewpor
   }
 });
 
+test("an online guest sees its own country in blue and only its own declared enemies in red without mutating the host snapshot", t => {
+  const env = environment(t), canvas = new Canvas(), mini = new Canvas(), game = campaign();
+  game.player = "germany";
+  game.wars = [{ a: "germany", b: "france", at: 0 }];
+  game.units = [army(1, "turkey", "light", 319, 99), army(2, "germany", "light", 320, 99), army(3, "france", "light", 319, 100)];
+  const turkey = countries.find(country => country.id === "turkey")!, germany = countries.find(country => country.id === "germany")!;
+  const france = countries.find(country => country.id === "france")!;
+  game.cities = cities.filter(city => city.country === "turkey" && city.id !== turkey.capital).slice(0, 2).map((city, index) => ({
+    id: city.id, name: city.name, home: city.country, owner: index ? "germany" : "turkey", x: city.x, y: city.y,
+    terrain: city.terrain, port: city.port, capturing: null, progress: 0, production: 0,
+  }));
+  const foreign = initialOwners.findIndex(owner => owner === countryIndexById.get("france"));
+  const secondForeign = initialOwners.indexOf(countryIndexById.get("france")!, foreign + 1);
+  assert.ok(foreign >= 0 && secondForeign >= 0);
+  game.territory[foreign] = countryIndexById.get("turkey")!;
+  game.territory[secondForeign] = countryIndexById.get("germany")!; game.revision++;
+  const picked = new Set([1]), view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  const renderer = createWorldRenderer(canvas.element(), mini.element(), "turkey"); t.after(() => renderer.dispose());
+  const flash = { kind: "light" as const, country: "turkey", from: { x: 319, y: 99 }, to: { x: 320, y: 99 }, expires: .18 };
+  const paint = () => { canvas.calls = []; mini.calls = []; renderer.paint(game, view, picked, "germany", null, [], [flash]); };
+  const countryFill = (id: string) => {
+    const path = countries.find(country => country.id === id)!.path;
+    return env.canvases[0].calls.filter(call => call.method === "fill" && (call.args[0] as Drawing | undefined)?.svg === path).at(-1)?.fill;
+  };
+  const snapshot = structuredClone(game);
+  paint();
+  assert.deepEqual(canvas.calls.filter(call => call.method === "fill").map(call => call.fill), ["#3700ff", germany.color, france.color]);
+  assert.ok(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#3700ff"), "guest weapon flashes use the same local perspective");
+  assert.equal(countryFill("turkey"), "#698eab"); assert.equal(countryFill("germany"), germany.color); assert.equal(countryFill("france"), france.color);
+  const markers = mini.calls.filter(call => call.method === "fillRect");
+  assert.equal(markers.length, 1, "the host's unrelated war does not reveal extra enemy markers for the guest");
+  assert.equal(markers[0].fill, "#3700ff"); assert.equal(markers[0].args[0], 319 - 1.6);
+  assert.ok(env.canvases[4].calls.some(call => call.method === "fill" && call.fill === "#3700ff"), "guest city markers are blue as well");
+  const upload = env.canvases[1].calls.filter(call => call.method === "putImageData").at(-1)!.args[0] as { data: Uint8ClampedArray };
+  assert.deepEqual([...upload.data.slice(foreign * 4, foreign * 4 + 4)], [105, 142, 171, 255]);
+  assert.deepEqual([...upload.data.slice(secondForeign * 4, secondForeign * 4 + 4)], [123, 137, 146, 255]);
+  const cached = env.canvases.map(surface => surface.calls.length);
+  paint(); assert.deepEqual(env.canvases.map(surface => surface.calls.length), cached, "unchanged guest frames retain all performance caches");
+  assert.deepEqual(game, snapshot); assert.deepEqual([...picked], [1]); assert.equal(game.player, "germany");
+  game.wars.push({ a: "turkey", b: "germany", at: 1 });
+  const warSnapshot = structuredClone(game); paint();
+  assert.deepEqual(canvas.calls.filter(call => call.method === "fill").map(call => call.fill), ["#3700ff", "#ff0000", france.color]);
+  assert.equal(countryFill("germany"), "#b16c60"); assert.equal(countryFill("turkey"), "#698eab");
+  assert.deepEqual(mini.calls.filter(call => call.method === "fillRect").map(call => call.fill), ["#3700ff", "#ff0000"]);
+  assert.deepEqual([...upload.data.slice(secondForeign * 4, secondForeign * 4 + 4)], [177, 108, 96, 255], "captured political cells invalidate to the guest's new hostility palette");
+  assert.deepEqual(game, warSnapshot); assert.equal(game.player, "germany");
+  renderer.paintSelection(view, "turkey");
+  assert.equal(countryFill("turkey"), turkey.color); assert.equal(countryFill("germany"), germany.color,
+    "the setup atlas ignores the optional online viewer and returns to neutral country colors");
+});
+
+test("omitting the viewer preserves the canonical single-player perspective", t => {
+  const env = environment(t), game = campaign(); game.player = "germany";
+  game.wars = [{ a: "germany", b: "france", at: 0 }];
+  game.units = [army(1, "germany", "light", 319, 99), army(2, "turkey", "heavy", 320, 99), army(3, "france", "light", 319, 100)];
+  const implicitCanvas = new Canvas(), explicitCanvas = new Canvas(), implicitMini = new Canvas(), explicitMini = new Canvas();
+  const implicit = createWorldRenderer(implicitCanvas.element(), implicitMini.element());
+  const explicit = createWorldRenderer(explicitCanvas.element(), explicitMini.element(), "germany");
+  t.after(() => { implicit.dispose(); explicit.dispose(); });
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 }), before = structuredClone(game);
+  implicit.paint(game, view, new Set(), null, null, [], []);
+  explicit.paint(game, view, new Set(), null, null, [], []);
+  const fills = (surface: Canvas) => surface.calls.filter(call => call.method === "fill" || call.method === "fillRect").map(call => call.fill);
+  assert.deepEqual(fills(implicitCanvas), fills(explicitCanvas));
+  assert.deepEqual(fills(implicitMini), fills(explicitMini));
+  assert.deepEqual(fills(env.canvases[0]), fills(env.canvases[5]), "the cached political atlas has identical colors with the default viewer");
+  assert.deepEqual(game, before);
+});
+
 test("the political atlas caches country paths and terrain, bounds labels and highlights a real country", t => {
   const env = environment(t), canvas = new Canvas(), mini = new Canvas(); mini.width = 180; mini.height = 110;
   const renderer = createWorldRenderer(canvas.element(), mini.element()); t.after(() => renderer.dispose());

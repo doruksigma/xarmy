@@ -49,7 +49,11 @@ export function validWorld(value: unknown): value is WorldGame {
       !integer(game.seed) || game.seed > 0xffffffff || !integer(game.revision) || !number(game.nextAi) ||
       !integer(game.month) || game.month !== Math.floor((game.elapsed + EPSILON) / MONTH_SECONDS) ||
       !Number.isFinite(Date.UTC(1936, game.month + 1, 0)) ||
-      (game.result !== null && game.result !== "won" && game.result !== "lost")) return false;
+      (game.result !== null && game.result !== "won" && game.result !== "lost" && game.result !== "draw")) return false;
+    if ("humanCountries" in game && (!Object.hasOwn(game, "humanCountries") || !Array.isArray(game.humanCountries) ||
+      game.humanCountries.length < 1 || game.humanCountries.length > 2 || !dense(game.humanCountries, country) ||
+      new Set(game.humanCountries).size !== game.humanCountries.length || !game.humanCountries.includes(game.player))) return false;
+    if (game.result === "draw" && game.humanCountries?.length !== 2) return false;
     if (!(game.territory instanceof Uint16Array) || game.territory.length !== initialOwners.length ||
       !(game.territory.buffer instanceof ArrayBuffer) || game.territory.byteOffset !== 0 ||
       game.territory.buffer.byteLength !== initialOwners.byteLength) return false;
