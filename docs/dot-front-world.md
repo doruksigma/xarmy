@@ -172,7 +172,7 @@ Yerel üretim sunucusunda, gerçek motorun 180 saniyede oluşturduğu **600 birl
 | Ev sahibi | 26,03 | 113 ms | 114 ms |
 | Misafir | 28,57 | 84 ms | 84 ms |
 
-Her örnekte birlik sayısı 600 kaldı, sefer ilerledi ve oda duraklamadı. Yakalanmamış sayfa veya konsol hatası görülmedi. Durum örnekleri yaklaşık 171–180 KB idi. Bu ölçüm fiziksel tablet, Safari, İnternet gecikmesi veya 3× hız testi değildir; ortalama çizim 30 FPS altında olduğundan bütün cihazlarda akıcılık garantisi verilmez.
+Örneklerin başında ve sonunda 600 birlik vardı; arada savaş kayıpları ve üretim sürdü, sefer ilerledi ve oda duraklamadı. Yakalanmamış sayfa veya konsol hatası görülmedi. Durum örnekleri yaklaşık 171–180 KB idi. Ağ izleyicisi dört HTTP 200 yanıtından sonra `ERR_ABORTED` kaydetti; kabul edilen durum sıraları ilerlemeyi sürdürdü, bu kısmi yanıtlar boyut ortalamasına alınmadı. Bu ölçüm fiziksel tablet, Safari, İnternet gecikmesi veya 3× hız testi değildir; ortalama çizim 30 FPS altında olduğundan bütün cihazlarda akıcılık garantisi verilmez.
 
 ## Önceki tek oyunculu sürümün doğrulaması
 
