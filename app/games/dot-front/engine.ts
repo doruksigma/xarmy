@@ -1,4 +1,4 @@
-import { CAPTURE, CITY_PRODUCTION, FRONT_ATTACK_ADVANCE, FRONT_ATTACK_COMMIT_DISTANCE, FRONT_ATTACK_SEARCH, FRONT_INTERVAL, FRONT_REPLAN_DISTANCE, MAX_ROUTE_POINTS, GRACE, HEIGHT, INITIAL_ARMY_SIZE, INITIAL_HEAVY_ARMIES, INITIAL_HEAVY_CITIES, POCKET_DAMAGE, POCKET_FIREPOWER, POCKET_GRACE, POCKET_SPEED, RADIUS, SUPPLY, WIDTH, STARTING_MONEY, SUPPORT_PRODUCTION, ARTILLERY_BLAST_RADIUS, ARTILLERY_TARGET_LIMIT, ARTILLERY_REAR_DISTANCE, AIRCRAFT_BLAST_RADIUS, AIRCRAFT_TARGET_LIMIT, AIRCRAFT_DECAY, dist, units } from "./config";
+import { CAPTURE, CITY_PRODUCTION, FRONT_ATTACK_ADVANCE, FRONT_ATTACK_COMMIT_DISTANCE, FRONT_ATTACK_SEARCH, FRONT_INTERVAL, FRONT_REPLAN_DISTANCE, MAX_ROUTE_POINTS, GRACE, HEIGHT, INITIAL_ARMY_SIZE, INITIAL_HEAVY_ARMIES, INITIAL_HEAVY_CITIES, POCKET_DAMAGE, POCKET_FIREPOWER, POCKET_GRACE, POCKET_SPEED, RADIUS, SUPPLY, WIDTH, STARTING_MONEY, SUPPORT_PRODUCTION, SUPPORT_INTERVALS, ARTILLERY_BLAST_RADIUS, ARTILLERY_TARGET_LIMIT, ARTILLERY_REAR_DISTANCE, AIRCRAFT_BLAST_RADIUS, AIRCRAFT_TARGET_LIMIT, AIRCRAFT_DECAY, GROUND_AIR_DAMAGE, dist, units } from "./config";
 import type { Difficulty, GroundKind, Kind, Owner, Point, Team } from "./config";
 import { clearShot, getMap, nearestOpen, passable, route, tileAt } from "./terrain";
 import type { MapId } from "./terrain";
@@ -6,12 +6,14 @@ import { frontDirection, frontSlots } from "./front";
 import { advanceTerritory, createTerritory, isSupplied, resolveEnclosures, suppliedCells, territoryCell, territoryOwner, TERRITORY_COLS, TERRITORY_ROWS, TERRITORY_SPACING } from "./territory";
 import type { Territory } from "./territory";
 import { advanceEconomy } from "./economy";
+import { createBattlePlan } from "./battle-plan";
+import type { BattlePlanData } from "./battle-plan";
 
 export type Order =
   | { mode: "hold" }
   | { mode: "move"; point: Point }
   | { mode: "attack"; target: number }
-  | { mode: "route"; points: Point[]; next: number };
+  | { mode: "route"; points: Point[]; next: number; plan?: BattlePlanData };
 
 export type Unit = Point & {
   id: number; team: Team; kind: Kind; hp: number; cooldown: number; stance: Stance | "manual"; nextOrder: number;
@@ -27,7 +29,7 @@ export type Result = "won" | "lost" | "draw";
 export type EconomyState = { money: number; shortage: number };
 export type SupportState = { artillery: number; aircraft: number };
 export type Match = {
-  version: 7; id: string; difficulty: Difficulty; map: MapId; elapsed: number; nextId: number; territory: Territory;
+  version: 8; id: string; difficulty: Difficulty; map: MapId; elapsed: number; nextId: number; territory: Territory;
   units: Unit[]; cities: City[]; shortage: [number, number]; nextAi: number;
   result: Result | null; report: { captured: number; killed: number; fallen: number };
   tutorial: number | null;
@@ -37,7 +39,7 @@ export type Flash = { from: Point; to: Point; team: Team; kind: Kind; targetId: 
 
 export function createMatch(difficulty: Difficulty, id: string, tutorial: boolean, map: MapId = "valley"): Match {
   const match: Match = {
-    version: 7, id, difficulty, map, elapsed: 0, nextId: 1, territory: createTerritory(map),
+    version: 8, id, difficulty, map, elapsed: 0, nextId: 1, territory: createTerritory(map),
     units: [], cities: getMap(map).cities.map((city, id) => ({
       ...city, id, capturing: 0, progress: 0, rally: null,
       build: city.owner ? { kind: "light", elapsed: 0 } : null, repeat: !!city.owner,
@@ -151,9 +153,10 @@ function buildSupport(match: Match, dt: number, captured: ReadonlySet<number>) {
     const logistics = supply(match, team);
     let used = logistics.used;
     for (const kind of ["artillery", "aircraft"] as const) {
-      clocks[kind] = Math.min(SUPPORT_PRODUCTION, clocks[kind] + dt);
-      if (clocks[kind] + 1e-6 < SUPPORT_PRODUCTION) continue;
-      clocks[kind] = SUPPORT_PRODUCTION;
+      const interval = SUPPORT_INTERVALS[kind];
+      clocks[kind] = Math.min(interval, clocks[kind] + dt);
+      if (clocks[kind] + 1e-6 < interval) continue;
+      clocks[kind] = interval;
       if (used + units[kind].supply > logistics.capacity || match.units.length >= 600) continue;
       const unit = makeUnit(match, team, kind, openSpawn(match, source, team));
       // A ground city's rally belongs to its infantry, not to automatic support.
@@ -197,7 +200,8 @@ function autoSupport(match: Match) {
 
 function copyOrder(order: Order): Order {
   if (order.mode === "move") return { mode: "move", point: { x: order.point.x, y: order.point.y } };
-  if (order.mode === "route") return { mode: "route", points: order.points.map((point) => ({ x: point.x, y: point.y })), next: order.next };
+  if (order.mode === "route") return { mode: "route", points: order.points.map((point) => ({ x: point.x, y: point.y })), next: order.next,
+    ...(order.plan ? { plan: { ...order.plan, axis: order.plan.axis.map(point => ({ ...point })) } } : {}) };
   return { ...order };
 }
 
@@ -219,9 +223,34 @@ export function commandUnit(match: Match, id: number, order: Order): void {
   if (!unit || !validOrder(match, unit.team, order)) return;
   if ((unit.kind === "artillery" || unit.kind === "aircraft") && order.mode === "attack" &&
     match.units.find(target => target.id === order.target)?.kind === "aircraft") return;
+  if (order.mode === "route") {
+    commandRoute(match, [id], order.points.slice(order.next));
+    return;
+  }
   unit.stance = "manual";
   unit.nextOrder = match.elapsed + FRONT_INTERVAL;
   orderUnit(unit, order.mode === "move" ? { mode: "move", point: unit.kind === "aircraft" ? flightPoint(order.point) : nearestOpen(order.point, match.map) } : order, match.map);
+}
+
+/** One drawn axis creates independent forward lanes, never a shared rally point. */
+export function commandRoute(match: Match, ids: readonly number[], axis: readonly Point[]): void {
+  if (match.result || axis.length > MAX_ROUTE_POINTS || Array.from(axis).some(point =>
+    !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > WIDTH || point.y < 0 || point.y > HEIGHT)) return;
+  const requested = new Set(ids), selected = match.units.filter(unit => requested.has(unit.id) && unit.hp > 0);
+  const plan = createBattlePlan(selected, axis, { width: WIDTH, height: HEIGHT });
+  const byId = new Map(selected.map(unit => [unit.id, unit])), occupied = new Set<string>();
+  if (!axis.length) for (const unit of selected) commandUnit(match, unit.id, { mode: "hold" });
+  for (const lane of plan.lanes) {
+    const unit = byId.get(lane.id)!;
+    unit.stance = "manual"; unit.nextOrder = match.elapsed + FRONT_INTERVAL;
+    if (lane.points.length === 1 && dist(unit, lane.objective) < .001) {
+      orderUnit(unit, { mode: "hold" }, match.map); continue;
+    }
+    const guides = lane.points.map(point => ({ ...point }));
+    guides[guides.length - 1] = unit.kind === "aircraft" ? flightPoint(lane.objective) : uniqueTarget(match, lane.objective, occupied);
+    orderUnit(unit, { mode: "route", points: guides, next: 0,
+      plan: { axis: plan.axis, width: plan.width, offset: lane.offset, depth: lane.depth } }, match.map);
+  }
 }
 
 /** Apply a stance in one batch, allocating the whole side once rather than per click. */
@@ -314,6 +343,18 @@ function planRouteSegment(unit: Unit, map: MapId): boolean {
     const goal = unit.kind === "aircraft" ? flightPoint(unit.order.points[unit.order.next]) : nearestOpen(unit.order.points[unit.order.next], map);
     if (dist(unit, goal) < 1e-7) { unit.order.next++; continue; }
     unit.path = route(unit, goal, unit.kind, map);
+    if (unit.order.plan && unit.path.length > 2) {
+      // Grid A* emits every cell. A straight run has no extra steering
+      // information, so retain only its ends in large saved/network plans.
+      const compact = [unit.path[0]];
+      for (let index = 1; index + 1 < unit.path.length; index++) {
+        const a = compact[compact.length - 1], b = unit.path[index], c = unit.path[index + 1];
+        const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+        const forward = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y);
+        if (Math.abs(cross) > 1e-8 || forward < 0) compact.push(b);
+      }
+      compact.push(unit.path[unit.path.length - 1]); unit.path = compact;
+    }
     unit.waypoint = 0;
     if (unit.path.length) return true;
     unit.order.next++;
@@ -552,7 +593,8 @@ function fight(match: Match, index: UnitIndex, dt: number, flashes: Flash[]) {
       }
       unit.cooldown = stats.cooldown;
       for (const hit of victims) {
-        const amount = unit.kind === "artillery" ? hit.hp : stats.damage * (unit.pocketed ? POCKET_FIREPOWER : 1);
+        const amount = unit.kind === "artillery" ? hit.hp : stats.damage * (unit.pocketed ? POCKET_FIREPOWER : 1) *
+          (hit.kind === "aircraft" && (unit.kind === "light" || unit.kind === "heavy") ? GROUND_AIR_DAMAGE : 1);
         damage.set(hit.id, (damage.get(hit.id) ?? 0) + amount);
         flashes.push({ from: { x: unit.x, y: unit.y }, to: { x: hit.x, y: hit.y }, team: unit.team,
           kind: unit.kind, targetId: hit.id, expires: match.elapsed + (unit.kind === "artillery" ? .8 : unit.kind === "aircraft" ? .7 : .18) });

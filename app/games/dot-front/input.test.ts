@@ -396,7 +396,11 @@ test("drawn battle routes control only the selected soldier and stay manual duri
   const points = [{ x: unit.x, y: unit.y }, { x: unit.x - 2, y: unit.y + 2 }, { x: unit.x - 4, y: unit.y }];
   canvas.emit("pointerdown", canvas.point(points[0])); canvas.emit("pointermove", canvas.point(points[1])); canvas.emit("pointerup", canvas.point(points[2]));
   assert.equal(hud.routeDrawing, false); assert.equal(unit.stance, "manual"); assert.equal(unit.order.mode, "route");
-  if (unit.order.mode === "route") assert.deepEqual(unit.order.points, points);
+  if (unit.order.mode === "route") {
+    assert.deepEqual(unit.order.plan?.axis, points, "the drawn offensive axis is preserved");
+    assert.deepEqual(unit.order.points.at(-1), points.at(-1), "one unit's objective remains the end of the arrow");
+    assert.notDeepEqual(unit.order.points[0], points[0], "movement starts forward along the plan, not at its drawn tail");
+  }
   assert.equal(match.units.filter(other => other.order.mode === "route").length, 1);
   match.tutorial = null; match.nextAi = 999;
   for (let i = 1; i <= 15; i++) env.runFrame(1000 + i * 100);
@@ -835,7 +839,7 @@ function audibleDuel() {
 test("support HUD uses the local team's treasury, force types and independent clocks", () => {
   const match = createMatch("normal", "support-hud", false, "plains");
   match.economy = [{ money: 998, shortage: 0 }, { money: 0, shortage: 4 }];
-  match.support = [{ artillery: 10, aircraft: 15 }, { artillery: 58, aircraft: 17 }];
+  match.support = [{ artillery: 10, aircraft: 5 }, { artillery: 58, aircraft: 7 }];
   const red = match.units.find(unit => unit.team === 2)!;
   const artillery = { ...red, id: match.nextId++, kind: "artillery" as const, hp: units.artillery.hp };
   const aircraft = { ...red, id: match.nextId++, kind: "aircraft" as const, hp: units.aircraft.hp };
@@ -845,7 +849,7 @@ test("support HUD uses the local team's treasury, force types and independent cl
   assert.equal(hud.economy.income, 25);
   assert.ok(hud.economy.upkeep > 10);
   assert.deepEqual(hud.armyKinds, { light: 20, heavy: 5, artillery: 1, aircraft: 1 });
-  assert.equal(hud.support.artilleryIn, 2); assert.equal(hud.support.aircraftIn, 43);
+  assert.equal(hud.support.artilleryIn, 2); assert.equal(hud.support.aircraftIn, 3);
   assert.equal(match.cities.find(city => city.id === hud.support.cityId)?.owner, 2);
   assert.equal(hud.selectedUnits, 2); assert.equal(hud.light + hud.heavy, 0);
   assert.equal(hud.artillery, 1); assert.equal(hud.aircraft, 1);
@@ -864,10 +868,10 @@ test("an overlapping aircraft is selected above ground troops and survives HUD s
   canvas.emit("pointerdown", canvas.point(aircraft)); canvas.emit("pointerup", canvas.point(aircraft));
   assert.equal(hud.selectedUnits, 1); assert.equal(hud.aircraft, 1); assert.equal(hud.heavy, 0);
   const snapshot = structuredClone(match); snapshot.economy[0].money = 13;
-  snapshot.support[0] = { artillery: 59, aircraft: 32 }; snapshot.units.find(unit => unit.id === aircraft.id)!.hp -= 3;
+  snapshot.support[0] = { artillery: 59, aircraft: 2 }; snapshot.units.find(unit => unit.id === aircraft.id)!.hp -= 3;
   battle.replaceSnapshot(snapshot);
   assert.equal(hud.aircraft, 1); assert.equal(hud.economy.money, 13);
-  assert.equal(hud.support.artilleryIn, 1); assert.equal(hud.support.aircraftIn, 28);
+  assert.equal(hud.support.artilleryIn, 1); assert.equal(hud.support.aircraftIn, 8);
 });
 
 test("touch selects an individual support formation parked exactly on its rear city", t => {

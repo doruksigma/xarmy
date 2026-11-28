@@ -5,7 +5,7 @@ import { mapIds } from "./terrain";
 import { MAX_ONLINE_BODY_BYTES, packMatch, unpackMatch, unpackStoredMatch } from "./online-protocol";
 import { TERRITORY_SIZE } from "./territory";
 
-for (const map of mapIds) test(`${map}: the online snapshot preserves the entire v7 simulation and independent city clocks losslessly`, () => {
+for (const map of mapIds) test(`${map}: the online snapshot preserves the entire v8 simulation and independent city clocks losslessly`, () => {
   const match = createMatch("normal", `online-${map}`, false, map);
   commandUnit(match, match.units[0].id, { mode: "route", points: [{ x: 60.5, y: 20.5 }, { x: 70.5, y: 20.5 }], next: 0 });
   for (let i = 0; i < 20; i++) step(match, .05, [], () => {});
@@ -118,11 +118,11 @@ test("only trusted stored-room decoding upgrades v6 without changing the saved g
   assert.equal(unpackStoredMatch(invalid), null);
 });
 
-test("v7 wire snapshots preserve support units, wallet deficits and both minute clocks without aliasing", () => {
+test("v8 wire snapshots preserve support units, wallet deficits and both minute clocks without aliasing", () => {
   const match = createMatch("normal", "support-wire", false, "plains");
   match.elapsed = 70;
   match.economy = [{ money: 0, shortage: 8.75 }, { money: 17.625, shortage: 0 }];
-  match.support = [{ artillery: 60, aircraft: 59.975 }, { artillery: 12, aircraft: 7.5 }];
+  match.support = [{ artillery: 60, aircraft: 9.975 }, { artillery: 12, aircraft: 7.5 }];
   match.units.push({ ...structuredClone(match.units[0]), id: match.nextId++, kind: "artillery", hp: 18, cooldown: 13.5 });
   match.units.push({ ...structuredClone(match.units[1]), id: match.nextId++, kind: "aircraft", hp: 22.125, cooldown: 2.75 });
   const expected = structuredClone(match), packed = packMatch(match), decoded = unpackMatch(packed)!;
@@ -144,4 +144,31 @@ test("a full 600-unit support army remains within the online byte limit", () => 
   assert.deepEqual(unpackMatch(packed), match);
   match.units.push({ ...source, id: match.nextId++ });
   assert.throws(() => packMatch(match), /Invalid online match/);
+});
+
+test("stored v7 air packets preserve percentages while live old host uploads remain rejected", () => {
+  const current = createMatch("normal", "v7-flight-wire", false, "valley");
+  current.elapsed = 80; current.economy[0] = { money: 0, shortage: 3.5 };
+  current.units.push({ ...structuredClone(current.units[0]), id: current.nextId++, kind: "aircraft", hp: 50 });
+  current.support = [{ artillery: 12.5, aircraft: 7.5 }, { artillery: 55, aircraft: 10 }];
+  const packed = packMatch(current);
+  const legacy = { ...structuredClone(packed), version: 7 as const };
+  legacy.units.at(-1)!.hp = 18;
+  legacy.support[0].aircraft = 45; legacy.support[1].aircraft = 60;
+  assert.equal(unpackMatch(legacy), null);
+  assert.deepEqual(unpackStoredMatch(legacy), current);
+  assert.equal(legacy.units.at(-1)!.hp, 18); assert.equal(legacy.support[0].aircraft, 45);
+  legacy.units.at(-1)!.hp = 36.01; assert.equal(unpackStoredMatch(legacy), null);
+  assert.equal(unpackMatch({ ...packed, support: [{ artillery: 0, aircraft: 10.01 }, packed.support[1]] }), null);
+});
+
+test("v8 online snapshots preserve planned route geometry and reject malformed route metadata", () => {
+  const state = createMatch("normal", "plan-wire", false, "plains");
+  state.units[0].order = { mode: "route", points: [{ x: 60.5, y: 20.5 }], next: 0,
+    plan: { axis: [{ x: 60.5, y: 20.5 }], width: 10, offset: -5, depth: 1.4 } };
+  const packet = packMatch(state); assert.deepEqual(unpackMatch(packet), state);
+  assert.equal(unpackStoredMatch({ ...packet, version: 7 }), null);
+  const corrupt = structuredClone(packet);
+  if (corrupt.units[0].order.mode === "route") corrupt.units[0].order.plan!.offset = 5.01;
+  assert.equal(unpackMatch(corrupt), null);
 });

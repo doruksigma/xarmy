@@ -9,7 +9,12 @@ import { clearShot, getMap, mapIds, nearestOpen, passable, route } from "./terra
 import { TERRITORY_COLS, TERRITORY_SPACING } from "./territory";
 
 const advance = (state: Match, seconds: number) => {
-  for (let i = 0; i < Math.round(seconds / STEP); i++) step(state, STEP, [], () => {});
+  for (let i = 0; i < Math.round(seconds / STEP); i++) {
+    // These fixtures isolate ground movement, city queues and supply. Dedicated
+    // support/production tests exercise the real ten-second aircraft schedule.
+    for (const clocks of state.support) { clocks.aircraft = 0; clocks.artillery = 0; }
+    step(state, STEP, [], () => {});
+  }
 };
 const soldier = (id: number, team: Team, x: number, y: number, kind: Kind = "light"): Unit => ({
   id, team, x, y, kind, hp: units[kind].hp, cooldown: 0, stance: "manual", nextOrder: 0, pocketed: false, pocketTime: 0,
@@ -30,7 +35,7 @@ test("all six maps start with equally supplied mixed armies and five spread-out 
   assert.equal(WIDTH, 144); assert.equal(HEIGHT, 90);
   for (const map of mapIds) {
     const state = createMatch("normal", `initial-${map}`, false, map);
-    assert.equal(state.version, 7); assert.equal(state.cities.length, 50);
+    assert.equal(state.version, 8); assert.equal(state.cities.length, 50);
     assert.equal("recruitment" in state, false);
     assert.equal(getMap(map).tiles.length, WIDTH * HEIGHT);
     assert.equal(state.units.length, 50); assert.equal("commanders" in state, false);
@@ -68,31 +73,19 @@ test("all six maps start with equally supplied mixed armies and five spread-out 
 
 test("every owned city independently recruits one soldier every sixty seconds", () => {
   const state = createMatch("normal", "automatic-cities", true, "plains");
-  // Isolate city recruitment from the new support combat, while still allowing
-  // both independent support clocks to produce their real reinforcements.
-  const recruit = (seconds: number) => {
-    for (let tick = 0; tick < Math.round(seconds / STEP); tick++) {
-      for (const unit of state.units) if (unit.kind === "artillery" || unit.kind === "aircraft") {
-        unit.stance = "manual"; unit.order = { mode: "hold" }; unit.path = []; unit.cooldown = 100;
-      }
-      step(state, STEP, [], () => {});
-    }
-  };
   const ordinary = () => state.units.filter(unit => unit.kind === "light" || unit.kind === "heavy");
-  recruit(CITY_PRODUCTION - STEP);
+  advance(state, CITY_PRODUCTION - STEP);
   assert.equal(state.units.length, 50);
-  recruit(STEP);
-  assert.equal(ordinary().length, 100); assert.equal(state.units.length, 104);
+  advance(state, STEP);
+  assert.equal(ordinary().length, 100); assert.equal(state.units.length, 100);
   for (const team of [1, 2] as const) assert.equal(state.units.filter(unit => unit.team === team && unit.kind === "heavy").length, 10);
   assert.ok(state.cities.every((item) => item.build?.elapsed === 0 && item.repeat));
-  recruit(CITY_PRODUCTION);
-  assert.equal(ordinary().length, 150); assert.equal(state.units.length, 158);
+  advance(state, CITY_PRODUCTION);
+  assert.equal(ordinary().length, 150); assert.equal(state.units.length, 150);
   for (const team of [1, 2] as const) {
     assert.equal(ordinary().filter(unit => unit.team === team).length, 75);
-    assert.equal(state.units.filter(unit => unit.team === team && unit.kind === "artillery").length, 2);
-    assert.equal(state.units.filter(unit => unit.team === team && unit.kind === "aircraft").length, 2);
     assert.equal(state.units.filter(unit => unit.team === team && unit.kind === "heavy").length, 15);
-    assert.deepEqual(supply(state, team), { used: 102, capacity: 125 });
+    assert.deepEqual(supply(state, team), { used: 90, capacity: 125 });
   }
   assert.ok(state.units.every(unit => !("commanderId" in unit)));
 });
@@ -162,9 +155,7 @@ test("heavy and light automatic recruitment use the same explicit sixty-second c
   advance(state, STEP);
   assert.equal(state.units.filter((unit) => unit.team === 1 && unit.kind === "heavy").length, 1);
   assert.equal(state.units.filter((unit) => unit.team === 1 && unit.kind === "light").length, 2);
-  assert.equal(state.units.filter((unit) => unit.team === 1 && unit.kind === "artillery").length, 1);
-  assert.equal(state.units.filter((unit) => unit.team === 1 && unit.kind === "aircraft").length, 1);
-  assert.equal(supply(state, 1).used, 10);
+  assert.equal(supply(state, 1).used, 4);
 });
 
 test("supply attrition preserves its grace period and stable newest-unit penalty", () => {

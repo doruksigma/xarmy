@@ -1,5 +1,5 @@
 import type { Match } from "./engine";
-import { migrateV5Match, migrateV6Match, validMatch } from "./storage";
+import { migrateV5Match, migrateV6Match, migrateV7Match, validMatch } from "./storage";
 import { TERRITORY_SIZE } from "./territory";
 
 export const MAX_ONLINE_BODY_BYTES = 1024 * 1024;
@@ -65,6 +65,6 @@ function decodeMatch(value: unknown, allowStoredLegacy: boolean): Match | null {
     void encoding;
     const match = { ...structuredClone(state), territory: { revision: territory.revision, owners } };
     if (validMatch(match)) return match;
-    return allowStoredLegacy ? migrateV6Match(match) ?? migrateV5Match(match) : null;
+    return allowStoredLegacy ? migrateV7Match(match) ?? migrateV6Match(match) ?? migrateV5Match(match) : null;
   } catch { return null; }
 }

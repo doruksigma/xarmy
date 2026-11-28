@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CAPTURE, CITY_PRODUCTION, STEP, dist, units } from "./config";
+import { CAPTURE, CITY_PRODUCTION, STEP, SUPPORT_INTERVALS, dist, units } from "./config";
 import { createMatch, step, supply } from "./engine";
 import type { Match } from "./engine";
 import { advanceTerritory, createTerritory, isSupplied, TERRITORY_COLS, TERRITORY_SPACING } from "./territory";
@@ -13,7 +13,14 @@ function fixture() {
   return state;
 }
 function advance(state: Match, seconds: number) {
-  for (let tick = 0; tick < Math.round(seconds / STEP); tick++) step(state, STEP, [], () => {});
+  for (let tick = 0; tick < Math.round(seconds / STEP); tick++) {
+    // Reinforcements still consume their real clocks and supply, but this suite
+    // measures city production rather than casualties from automatic bombers.
+    for (const unit of state.units) if (unit.kind === "artillery" || unit.kind === "aircraft") {
+      unit.stance = "manual"; unit.order = { mode: "hold" }; unit.path = []; unit.waypoint = 0; unit.cooldown = 100;
+    }
+    step(state, STEP, [], () => {});
+  }
 }
 function connectInvader(state: Match, point: { x: number; y: number }) {
   const row = Math.floor(point.y / TERRITORY_SPACING);
@@ -27,12 +34,19 @@ test("all six maps produce one soldier at every owned city, including cities far
   for (const map of mapIds) {
     const state = createMatch("normal", `all-cities-${map}`, true, map);
     const firstId = state.nextId;
-    advance(state, CITY_PRODUCTION - STEP); assert.equal(state.units.length, 50, map);
+    advance(state, SUPPORT_INTERVALS.aircraft - STEP); assert.equal(state.units.length, 50, map);
+    advance(state, STEP);
+    assert.equal(state.units.filter(unit => unit.kind === "aircraft").length, 2, `${map}: first aircraft arrive at ten seconds`);
+    assert.equal(state.units.filter(unit => unit.kind === "light" || unit.kind === "heavy").length, 50);
+    advance(state, CITY_PRODUCTION - SUPPORT_INTERVALS.aircraft - STEP);
+    assert.equal(state.units.filter(unit => unit.kind === "light" || unit.kind === "heavy").length, 50, map);
+    assert.equal(state.units.filter(unit => unit.kind === "aircraft").length, 10, map);
+    assert.equal(state.units.filter(unit => unit.kind === "artillery").length, 0, map);
     advance(state, STEP);
     const allRecruits = state.units.filter(unit => unit.id >= firstId);
     const recruits = allRecruits.filter(unit => unit.kind === "light" || unit.kind === "heavy");
     assert.equal(recruits.length, 50, map);
-    assert.equal(allRecruits.length, 54, map);
+    assert.equal(allRecruits.length, 64, map);
     for (const city of state.cities) {
       assert.equal(recruits.filter(unit => unit.team === city.owner && dist(unit, city) <= 1.5).length, 1, `${map}: city ${city.id}`);
       assert.equal(recruits.find(unit => unit.team === city.owner && dist(unit, city) <= 1.5)?.kind, city.build?.kind);
@@ -45,8 +59,8 @@ test("all six maps produce one soldier at every owned city, including cities far
       assert.equal(recruits.filter(unit => unit.team === team && unit.kind === "heavy").length, 5);
       assert.equal(recruits.filter(unit => unit.team === team && unit.kind === "light").length, 20);
       assert.equal(allRecruits.filter(unit => unit.team === team && unit.kind === "artillery").length, 1);
-      assert.equal(allRecruits.filter(unit => unit.team === team && unit.kind === "aircraft").length, 1);
-      assert.deepEqual(supply(state, team), { used: 66, capacity: 125 });
+      assert.equal(allRecruits.filter(unit => unit.team === team && unit.kind === "aircraft").length, 6);
+      assert.deepEqual(supply(state, team), { used: 81, capacity: 125 });
     }
   }
 });
@@ -199,8 +213,11 @@ test("all independent city clocks, unit types and completion order survive save 
   const saved = JSON.parse(JSON.stringify(state)); assert.ok(validMatch(saved));
   advance(state, 14); advance(saved, 14);
   assert.deepEqual(saved, state); assert.ok(validMatch(state));
-  assert.equal(state.units.filter(unit => unit.team === 1).length, 26);
-  assert.equal(state.units.filter(unit => unit.team === 2).length, 26);
+  for (const team of [1, 2] as const) {
+    assert.equal(state.units.filter(unit => unit.team === team && (unit.kind === "light" || unit.kind === "heavy")).length, 26);
+    assert.equal(state.units.filter(unit => unit.team === team && unit.kind === "aircraft").length, 1);
+    assert.equal(state.units.filter(unit => unit.team === team && unit.kind === "artillery").length, 0);
+  }
   assert.equal(state.units.filter(unit => unit.kind === "heavy").length, 11);
   assert.equal(state.units.find(unit => unit.kind === "heavy")?.hp, units.heavy.hp);
 });

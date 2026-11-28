@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { GAME_SPEEDS, recovery, startBattle, summary, timeLabel } from "./battle";
 import type { Summary } from "./battle";
@@ -44,6 +45,7 @@ function MapThumbnail({ id }: { id: MapId }) {
 }
 
 export default function DotFront() {
+  const router = useRouter();
   const [settings, setSettings] = useState(defaults);
   const [match, setMatch] = useState<Match | null>(null);
   const [saved, setSaved] = useState<Match | null>(null);
@@ -212,6 +214,7 @@ export default function DotFront() {
         <div className={styles.menu}>
           {difficultyPicker}
           <button className={styles.primary} onClick={() => newMatch()}>{copy.quick}</button>
+          <button onClick={() => router.push("/games/dot-front/world")}>{copy.world}</button>
           <button onClick={() => setOnline(true)}>{copy.online}</button>
           <button disabled={!loaded || !saved} onClick={() => { if (saved) start(saved); }}>{copy.resume}</button>
           <button onClick={() => setPanel(panel === "how" ? null : "how")}>{copy.how}</button>

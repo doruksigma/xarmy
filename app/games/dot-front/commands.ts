@@ -1,6 +1,6 @@
 import { HEIGHT, MAX_ROUTE_POINTS, WIDTH } from "./config";
 import type { GroundKind, Point, Team } from "./config";
-import { commandUnit, setGroupStance } from "./engine";
+import { commandRoute, commandUnit, setGroupStance } from "./engine";
 import type { Match, Order } from "./engine";
 import { nearestOpen } from "./terrain";
 
@@ -27,7 +27,7 @@ function isOrder(value: unknown): value is Order {
   if (value.mode === "attack") return id(value.target);
   return value.mode === "route" && Array.isArray(value.points) && value.points.length > 0 &&
     value.points.length <= MAX_ROUTE_POINTS && Array.from(value.points).every(point) && Number.isInteger(value.next) &&
-    (value.next as number) >= 0 && (value.next as number) <= value.points.length;
+    (value.next as number) >= 0 && (value.next as number) <= value.points.length && !("plan" in value);
 }
 
 /** Shape validation is deliberately separate from authorization against live state. */
@@ -69,7 +69,8 @@ export function applyGameCommand(match: Match, team: Team, cmd: GameCommand): bo
     }
   } else if (cmd.kind === "stance") setGroupStance(match, cmd.ids, cmd.stance);
   else if (cmd.kind === "order") {
-    for (const unit of cmd.ids) commandUnit(match, unit, cmd.order);
+    if (cmd.order.mode === "route") commandRoute(match, cmd.ids, cmd.order.points.slice(cmd.order.next));
+    else for (const unit of cmd.ids) commandUnit(match, unit, cmd.order);
     if (match.tutorial === 1 && (cmd.order.mode === "move" || cmd.order.mode === "route")) match.tutorial = 2;
     if (match.tutorial === 4 && cmd.order.mode === "attack") match.tutorial = 5;
   } else {

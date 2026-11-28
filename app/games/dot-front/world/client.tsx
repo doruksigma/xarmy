@@ -1,0 +1,221 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AudioControls } from "../audio-controls";
+import { unlockAudio } from "../audio";
+import { DEFAULT_SOUND_MIX } from "../audio-types";
+import type { SoundMix } from "../audio-types";
+import { readSettings, saveSettings } from "../storage";
+import { countries, cities } from "./geography";
+import { createWorldGame, summaryWorld, warBetween } from "./engine";
+import { loadWorld, saveWorld } from "./storage";
+import type { WorldGame } from "./types";
+import { startWorldBattle, startWorldPreview } from "./battle";
+import type { WorldHud } from "./battle";
+import { worldCopy as copy } from "./copy";
+import styles from "./world.module.css";
+
+const number = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
+const money = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1 });
+const countryById = new Map(countries.map(country => [country.id, country]));
+const nameOf = (id: string) => countryById.get(id)?.name ?? id;
+const flagOf = (id: string) => countryById.get(id)?.flag ?? "";
+const countdown = (seconds: number) => seconds > 0 ? `${Math.ceil(seconds)} ${copy.seconds}` : copy.readySupport;
+
+function CountryPreview({ country, onSelect }: { country: string; onSelect: (value: string) => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null), preview = useRef<ReturnType<typeof startWorldPreview> | null>(null);
+  const initial = useRef(country);
+  useEffect(() => {
+    if (!canvas.current) return;
+    const instance = startWorldPreview(canvas.current, initial.current, onSelect); preview.current = instance;
+    return () => { instance.dispose(); preview.current = null; };
+  }, [onSelect]);
+  useEffect(() => { preview.current?.select(country); }, [country]);
+  return <div className={styles.preview}>
+    <canvas ref={canvas} tabIndex={0} aria-label={copy.previewLabel} />
+    <div className={styles.mapTools}>
+      <button type="button" onClick={() => preview.current?.select(country, true)}>{copy.focus}</button>
+      <button type="button" onClick={() => preview.current?.world()}>{copy.worldView}</button>
+      <button type="button" aria-label={copy.zoomIn} onClick={() => preview.current?.zoom(1.5)}>+</button>
+      <button type="button" aria-label={copy.zoomOut} onClick={() => preview.current?.zoom(1 / 1.5)}>−</button>
+    </div>
+  </div>;
+}
+
+export default function WorldClient({ onBack }: { onBack: () => void }) {
+  const [country, setCountry] = useState("germany"), [query, setQuery] = useState("");
+  const [game, setGame] = useState<WorldGame | null>(null), [saved, setSaved] = useState<WorldGame | null>(null);
+  const [hud, setHud] = useState<WorldHud | null>(null), [loaded, setLoaded] = useState(false);
+  const [paused, setPaused] = useState(false), [speed, setSpeed] = useState(1), [multi, setMulti] = useState(false), [wide, setWide] = useState(false);
+  const [sound, setSound] = useState(false), [mix, setMix] = useState<SoundMix>({ ...DEFAULT_SOUND_MIX });
+  const [message, setMessage] = useState(""), [storageMessage, setStorageMessage] = useState(copy.loading);
+  const arena = useRef<HTMLElement>(null), canvas = useRef<HTMLCanvasElement>(null), mini = useRef<HTMLCanvasElement>(null);
+  const battle = useRef<ReturnType<typeof startWorldBattle> | null>(null), dialog = useRef<HTMLDivElement>(null);
+  const audioSettings = useRef({ sound, mix });
+  useEffect(() => {
+    let cancelled = false, settingsUnavailable = false;
+    try {
+      const settings = readSettings(); setSound(settings.sound); setMix({ masterVolume: settings.masterVolume, ambienceVolume: settings.ambienceVolume, effectsVolume: settings.effectsVolume });
+    } catch { settingsUnavailable = true; setStorageMessage(copy.noSave); }
+    void loadWorld().then(value => { if (!cancelled) { setSaved(value); setLoaded(true); setStorageMessage(settingsUnavailable ? copy.noSave : ""); } }, () => {
+      if (!cancelled) { setLoaded(true); setStorageMessage(copy.noSave); }
+    });
+    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => { audioSettings.current = { sound, mix }; battle.current?.setSound(sound); battle.current?.configureSound(mix); }, [sound, mix]);
+  const persist = useCallback(async (state: WorldGame) => {
+    try { await saveWorld(state); setSaved(state); setStorageMessage(copy.saved); }
+    catch { setStorageMessage(copy.noSave); }
+  }, []);
+  useEffect(() => {
+    if (!game || !canvas.current || !mini.current) return;
+    const instance = startWorldBattle(game, canvas.current, mini.current, setHud, () => setPaused(true), persist,
+      setMessage, audioSettings.current.sound, audioSettings.current.mix);
+    battle.current = instance;
+    return () => { instance.dispose(); battle.current = null; };
+  }, [game, persist]);
+  useEffect(() => { battle.current?.setSpeed(speed); }, [speed]);
+  useEffect(() => { battle.current?.setMulti(multi); }, [multi]);
+  useEffect(() => { if (paused || hud?.result) dialog.current?.focus(); }, [paused, hud?.result]);
+
+  function launch(state: WorldGame) {
+    if (sound) unlockAudio();
+    setHud(null); setPaused(document.hidden); setSpeed(1); setMulti(false); setMessage(""); setGame(state);
+  }
+  function pause(value: boolean) { battle.current?.setPaused(value); setPaused(value || document.hidden); }
+  function changeSound(value: boolean) {
+    if (value) unlockAudio(); setSound(value);
+    try { saveSettings({ ...readSettings(), sound: value, ...mix }); } catch { setStorageMessage(copy.noSave); }
+  }
+  function changeMix(value: SoundMix) {
+    setMix(value);
+    try { saveSettings({ ...readSettings(), sound, ...value }); } catch { setStorageMessage(copy.noSave); }
+  }
+  function leave(returnToDotFront: boolean) {
+    if (game) { battle.current?.setPaused(true); void persist(game); }
+    if (returnToDotFront) onBack();
+    else { setGame(null); setHud(null); setPaused(false); setWide(false); }
+  }
+  async function fullscreen() {
+    if (document.fullscreenElement) { try { await document.exitFullscreen(); return; } catch { /* Page expansion remains available. */ } }
+    else if (arena.current?.requestFullscreen) { try { await arena.current.requestFullscreen(); return; } catch { /* Unsupported tablet/browser. */ } }
+    setWide(value => !value);
+  }
+
+  if (!game) {
+    const selected = countryById.get(country)!;
+    const filtered = countries.filter(item => item.name.toLocaleLowerCase("tr-TR").includes(query.toLocaleLowerCase("tr-TR")));
+    const options = filtered.some(item => item.id === country) ? filtered : [selected, ...filtered];
+    const capital = cities.find(city => city.id === selected.capital);
+    return <section className={styles.shell} aria-labelledby="world-title">
+      <button className={styles.back} onClick={onBack}>{copy.back}</button>
+      <p className={styles.eyebrow}>{copy.eyebrow}</p><h1 id="world-title">{copy.title}</h1><p className={styles.intro}>{copy.description}</p>
+      <div className={styles.setup}>
+        <CountryPreview country={country} onSelect={setCountry} />
+        <aside className={styles.countrySetup} aria-label={copy.choose}>
+          <h2>{copy.choose}</h2>
+          <label>{copy.search}<input value={query} onChange={event => setQuery(event.target.value)} autoComplete="off" /></label>
+          <label>{copy.country}<select value={country} onChange={event => setCountry(event.target.value)}>
+            {options.map(item => <option key={item.id} value={item.id}>{item.flag} {item.name}</option>)}
+          </select></label>
+          <div className={styles.countryIdentity}><span className={styles.flag} aria-hidden="true">{selected.flag}</span><div><strong>{selected.name}</strong><span>{capital?.name}</span></div></div>
+          <p>{copy.opening}</p><p>{copy.calendar}</p><p>{copy.peaceIntro}</p><p>{copy.aiIntro}</p>
+          <button className={styles.primary} onClick={() => launch(createWorldGame(country))}>{copy.start}</button>
+          {saved && <button onClick={() => { setCountry(saved.player); launch(saved); }}>{copy.continue} · {nameOf(saved.player)}</button>}
+          <p className={styles.muted} role="status">{loaded ? storageMessage : copy.loading}</p>
+        </aside>
+      </div>
+      <p className={styles.muted}>{copy.history} <a href="/dot-front/WORLD-MAP-SOURCES.md" target="_blank" rel="noreferrer">{copy.sources}</a></p>
+      <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.drawHelp}</p><p>{copy.supportRules}</p></details>
+    </section>;
+  }
+
+  const live: WorldHud = hud ?? { ...summaryWorld(game, new Set()), selectedCountry: game.player, selectedCity: null, drawing: false,
+    selectedKinds: { light: 0, heavy: 0, artillery: 0, aircraft: 0 } };
+  const targetId = live.selectedCountry ?? game.player, target = countryById.get(targetId)!;
+  const justification = game.justifications.find(item => item.from === game.player && item.to === targetId);
+  const atWar = targetId !== game.player && warBetween(game, game.player, targetId);
+  const remaining = justification ? Math.max(0, justification.readyAt - game.elapsed) : 0;
+  const own = targetId === game.player, canCommand = !paused && !live.result, hasSelected = live.selectedCount > 0;
+  const selectedCity = game.cities.find(city => city.id === live.selectedCity);
+  return <section className={styles.shell} aria-labelledby="world-title">
+    <button className={styles.back} onClick={() => leave(true)}>{copy.back}</button>
+    <div className={styles.titleRow}><div><p className={styles.eyebrow}>{copy.eyebrow}</p><h1 id="world-title">{flagOf(game.player)} {nameOf(game.player)}</h1></div><p>{copy.calendar}</p></div>
+    <section ref={arena} className={`${styles.arena}${wide ? ` ${styles.wide}` : ""}`} aria-label={copy.title}>
+      <header className={styles.hud}>
+        <div className={styles.treasury} role="group" aria-label={copy.budget}>
+          <strong>{copy.money}: {money.format(live.money)}</strong><span>{copy.income} +{money.format(live.income)}{copy.perSecond}</span><span>{copy.upkeep} −{money.format(live.upkeep)}{copy.perSecond}</span>
+          <span>{copy.cities}: <b>{live.cityCount}</b></span><span>{copy.armies}: <b>{live.armyCount}</b></span><span>{copy.supply}: <b>{live.used}/{live.capacity}</b></span>
+        </div>
+        <div className={styles.date}><strong aria-label={copy.date}>{String(live.date)}</strong><span>{copy.nextMonth}: {countdown(live.monthIn)}</span></div>
+        <table className={styles.scoreboard} aria-label={`${copy.total} / ${copy.dead}`}><thead><tr><th>{copy.total}</th><th>{copy.dead}</th></tr></thead><tbody><tr><td>{number.format(live.soldiers)}</td><td>{number.format(live.fallen)}</td></tr></tbody></table>
+      </header>
+      {live.shortage > 0 && <p className={styles.warning} role="status">{copy.shortage}</p>}
+      <div className={styles.commandBar}>
+        <button disabled={!canCommand} onClick={() => battle.current?.selectAll()}>{copy.selectAll}</button>
+        <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.deselect()}>{copy.clear}</button>
+        <button disabled={!canCommand || !hasSelected} aria-pressed={live.drawing} onClick={() => battle.current?.draw(!live.drawing)}>{copy.draw}</button>
+        <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.stance("attack")}>{copy.attack}</button>
+        <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.stance("defend")}>{copy.defend}</button>
+        <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.stance("hold")}>{copy.hold}</button>
+        <button disabled={!canCommand} aria-pressed={multi} onClick={() => setMulti(value => !value)}>{copy.multi}</button>
+      </div>
+      {live.drawing && <p className={styles.planHint} role="status">{copy.drawing}</p>}
+      <div className={styles.board}>
+        <div className={styles.stage}>
+          <canvas ref={canvas} className={styles.canvas} tabIndex={0} aria-label={copy.mapLabel} />
+          <canvas ref={mini} width={180} height={110} className={styles.minimap} aria-label={copy.minimap}
+            onPointerDown={event => { const bounds = event.currentTarget.getBoundingClientRect(); battle.current?.pan({ x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height }); }} />
+          <div className={styles.zoomTools}>
+            <button aria-label={copy.zoomIn} onClick={() => battle.current?.zoom(1.5)}>+</button><button aria-label={copy.zoomOut} onClick={() => battle.current?.zoom(1 / 1.5)}>−</button>
+            <button onClick={() => battle.current?.world()}>{copy.worldView}</button>
+          </div>
+          {(paused || live.result) && <div className={styles.shade}><div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="world-dialog" className={styles.dialog}
+            onKeyDown={event => {
+              if (event.key === "Escape" && !live.result) { event.preventDefault(); event.stopPropagation(); pause(false); }
+              if (event.key === "Tab") {
+                const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+                if (event.shiftKey && (document.activeElement === buttons[0] || document.activeElement === event.currentTarget)) { event.preventDefault(); buttons.at(-1)?.focus(); }
+                else if (!event.shiftKey && document.activeElement === buttons.at(-1)) { event.preventDefault(); buttons[0]?.focus(); }
+              }
+            }}>
+            <h2 id="world-dialog">{live.result ? copy[live.result] : copy.paused}</h2>
+            {live.result ? <p>{copy.cities}: {live.cityCount} · {copy.total}: {number.format(live.soldiers)} · {copy.dead}: {number.format(live.fallen)}</p>
+              : <button className={styles.primary} onClick={() => { if (sound) unlockAudio(); pause(false); }}>{copy.resume}</button>}
+            <button onClick={() => leave(false)}>{copy.menu}</button>
+          </div></div>}
+        </div>
+        <aside className={styles.diplomacy} aria-label={copy.diplomacy}>
+          <h2>{copy.diplomacy}</h2>
+          <label>{copy.country}<select value={targetId} onChange={event => battle.current?.chooseCountry(event.target.value)}>{countries.map(item => <option key={item.id} value={item.id}>{item.flag} {item.name}</option>)}</select></label>
+          <div className={styles.countryIdentity}><span className={styles.flag} aria-hidden="true">{target.flag}</span><div><strong>{target.name}</strong><span className={atWar ? styles.war : undefined}>{own ? copy.ownCountry : atWar ? copy.atWar : copy.peace}</span></div></div>
+          <button onClick={() => battle.current?.focusCountry(targetId)}>{copy.focus}</button>
+          {target.subjectOf && <p>{copy.subject}: {nameOf(target.subjectOf)}</p>}
+          {!own && !atWar && <div className={styles.warActions}>
+            {!justification ? <button disabled={!canCommand} onClick={() => battle.current?.justify(targetId)}>{copy.justify}</button>
+              : remaining > 0 ? <><p role="status">{copy.justifying}: {countdown(remaining)}</p><progress aria-label={copy.justifying} max={30} value={30 - remaining} /></>
+                : <><p>{copy.ready}</p><button className={styles.danger} disabled={!canCommand} onClick={() => battle.current?.declare(targetId)}>{copy.declare}</button></>}
+          </div>}
+          {selectedCity && <div className={styles.cityInfo}><strong>{selectedCity.name}</strong><span>{copy.ownedBy}: {nameOf(selectedCity.owner)}</span><button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.sendToCity()}>{copy.sendHere}</button></div>}
+          <h3>{copy.wars}</h3>{live.wars.length ? <ul className={styles.warList}>{live.wars.map(id => <li key={id}><button onClick={() => battle.current?.focusCountry(id)}>{flagOf(id)} {nameOf(id)}</button></li>)}</ul> : <p>{copy.noWars}</p>}
+        </aside>
+      </div>
+      <div className={styles.toolbar}>
+        <button disabled={!canCommand} onClick={() => pause(true)}>{copy.pause}</button>
+        <label>{copy.speed}<select aria-label={copy.speed} value={speed} onChange={event => setSpeed(Number(event.target.value))}>{[.5, 1, 2, 3].map(value => <option value={value} key={value}>{value}×</option>)}</select></label>
+        <button onClick={() => { setStorageMessage(copy.saving); void battle.current?.save(); }}>{copy.save}</button>
+        <AudioControls compact sound={sound} mix={mix} onSoundChange={changeSound} onMixChange={changeMix} />
+        <button onClick={() => void fullscreen()}>{wide ? copy.exitFull : copy.full}</button>
+      </div>
+      <div className={styles.inspector} aria-label={copy.selected}>
+        <span>{copy.selected}: <b>{live.selectedCount}</b></span><span>{copy.selectedStrength}: <b>{number.format(live.selectedSoldiers)}</b></span>
+        <span>{copy.light} {live.selectedKinds.light} · {copy.heavy} {live.selectedKinds.heavy} · {copy.artillery} {live.selectedKinds.artillery} · {copy.aircraft} {live.selectedKinds.aircraft}</span>
+      </div>
+      <div className={styles.support} aria-label={copy.support}><strong>{copy.support}</strong><span>{copy.artillery}: <b>{live.artillery}</b> · {copy.next}: {countdown(live.artilleryIn)}</span><span>{copy.aircraft}: <b>{live.aircraft}</b> · {copy.next}: {countdown(live.aircraftIn)}</span></div>
+      {message && <p className={styles.message} role="status">{message}</p>}
+    </section>
+    <div className={styles.bottomRow}><p className={styles.muted} role="status">{storageMessage || copy.autoSave}</p><p className={styles.muted}>{copy.history} <a href="/dot-front/WORLD-MAP-SOURCES.md" target="_blank" rel="noreferrer">{copy.sources}</a></p></div>
+    <details className={styles.help}><summary>{copy.events}</summary>{game.events.length ? <ol>{game.events.slice(-10).reverse().map(event => <li key={event.id}>{event.text}</li>)}</ol> : <p>{copy.noEvents}</p>}</details>
+    <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.drawHelp}</p><p>{copy.peaceIntro}</p><p>{copy.supportRules}</p><p>{copy.aiIntro}</p></details>
+  </section>;
+}

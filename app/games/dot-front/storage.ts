@@ -1,4 +1,4 @@
-import { CAPTURE, CITY_PRODUCTION, HEIGHT, MAX_ROUTE_POINTS, STARTING_MONEY, SUPPORT_PRODUCTION, WIDTH, difficulty, units } from "./config";
+import { CAPTURE, CITY_PRODUCTION, HEIGHT, MAX_ROUTE_POINTS, STARTING_MONEY, SUPPORT_INTERVALS, WIDTH, difficulty, units } from "./config";
 import type { GroundKind, Kind, Point } from "./config";
 import { DEFAULT_SOUND_MIX } from "./audio-types";
 import type { SoundMix } from "./audio-types";
@@ -27,8 +27,18 @@ const denseEvery = <T>(values: T[], predicate: (value: T) => boolean) => {
   return true;
 };
 
+function validRoutePlan(value: unknown): boolean {
+  if (!object(value) || !Array.isArray(value.axis) || !value.axis.length || value.axis.length > MAX_ROUTE_POINTS ||
+    !denseEvery(value.axis, guidePoint) || !numeric(value.width) || value.width > 36 ||
+    typeof value.offset !== "number" || !Number.isFinite(value.offset) || Math.abs(value.offset) > value.width / 2 ||
+    !numeric(value.depth) || value.depth > 600 * 1.4) return false;
+  return true;
+}
+
 const LEGACY_PRODUCTION = 10;
 const LEGACY_CAPTURE = 8;
+const V7_AIRCRAFT_HP = 36;
+const V7_SUPPORT_INTERVAL = 60;
 type LegacyCommander = {
   id: number; team: 1 | 2; leaderId: number; order: Order; autoFront: boolean; nextOrder: number;
 };
@@ -59,7 +69,7 @@ function validTerritory(value: unknown, map: MapId): boolean {
   return true;
 }
 
-function validVersion(value: unknown, version: 2 | 3 | 4 | 5 | 6 | 7): boolean {
+function validVersion(value: unknown, version: 2 | 3 | 4 | 5 | 6 | 7 | 8): boolean {
   try {
     const m = value as StoredMatch;
     if (!m || m.version !== version || !isMapId(m.map) || typeof m.id !== "string" || !m.id ||
@@ -68,13 +78,13 @@ function validVersion(value: unknown, version: 2 | 3 | 4 | 5 | 6 | 7): boolean {
       !numeric(m.nextAi) || !Array.isArray(m.shortage) || m.shortage.length !== 2 || !denseEvery(m.shortage, numeric) ||
       !m.report || ![m.report.captured, m.report.killed, m.report.fallen].every(integer) ||
       !Array.isArray(m.cities) || !Array.isArray(m.units) || m.units.length > 600) return false;
-    if (version === 7) {
+    if (version >= 7) {
       if (!Array.isArray(m.economy) || m.economy.length !== 2 || !denseEvery(m.economy, entry =>
         object(entry) && numeric(entry.money) && entry.money <= Number.MAX_SAFE_INTEGER &&
         numeric(entry.shortage) && entry.shortage <= m.elapsed + 1e-6)) return false;
       if (!Array.isArray(m.support) || m.support.length !== 2 || !denseEvery(m.support, entry =>
-        object(entry) && numeric(entry.artillery) && entry.artillery <= SUPPORT_PRODUCTION &&
-        numeric(entry.aircraft) && entry.aircraft <= SUPPORT_PRODUCTION)) return false;
+        object(entry) && numeric(entry.artillery) && entry.artillery <= SUPPORT_INTERVALS.artillery &&
+        numeric(entry.aircraft) && entry.aircraft <= (version === 7 ? V7_SUPPORT_INTERVAL : SUPPORT_INTERVALS.aircraft))) return false;
     } else if (Object.hasOwn(m, "economy") || Object.hasOwn(m, "support")) return false;
     if (version >= 3 && (Object.hasOwn(m, "commanders") || Object.hasOwn(m, "nextCommanderId"))) return false;
     if (version >= 4 ? !validTerritory(m.territory, m.map) : Object.hasOwn(m, "territory")) return false;
@@ -88,7 +98,8 @@ function validVersion(value: unknown, version: 2 | 3 | 4 | 5 | 6 | 7): boolean {
     const layout = getMap(m.map).cities;
     if (m.cities.length !== layout.length) return false;
     const validPoint = (value: Point | null | undefined) => point(value, m.map);
-    const validOrder = (order: Order | null | undefined, flying = false) => Boolean(order && (
+    const validOrder = (order: Order | null | undefined, flying = false) => Boolean(order &&
+      (!Object.hasOwn(order, "plan") || version === 8 && order.mode === "route" && validRoutePlan((order as { plan?: unknown }).plan)) && (
       order.mode === "hold" || (order.mode === "move" && (flying ? worldPoint(order.point) : validPoint(order.point))) ||
       (order.mode === "attack" && integer(order.target) && order.target >= 1 && order.target < m.nextId) ||
       (version >= 3 && order.mode === "route" && Array.isArray(order.points) && order.points.length > 0 &&
@@ -97,10 +108,11 @@ function validVersion(value: unknown, version: 2 | 3 | 4 | 5 | 6 | 7): boolean {
     const ids = new Set<number>();
     const membership = new Map<number, StoredUnit[]>();
     for (const u of m.units) {
-      const flying = version === 7 && u?.kind === "aircraft";
+      const flying = version >= 7 && u?.kind === "aircraft";
       const validPosition = flying ? worldPoint : validPoint;
       if (!validPosition(u) || !integer(u.id) || u.id < 1 || u.id >= m.nextId || ids.has(u.id) || (u.team !== 1 && u.team !== 2) ||
-        !(version === 7 ? kind(u.kind) : groundKind(u.kind)) || !numeric(u.hp) || u.hp <= 0 || u.hp > units[u.kind].hp ||
+        !(version >= 7 ? kind(u.kind) : groundKind(u.kind)) || !numeric(u.hp) || u.hp <= 0 ||
+        u.hp > (flying && version === 7 ? V7_AIRCRAFT_HP : units[u.kind].hp) ||
         !numeric(u.cooldown) || !numeric(u.replan) || typeof u.marked !== "boolean" ||
         !Array.isArray(u.path) || u.path.length > WIDTH * HEIGHT || !denseEvery(u.path, validPosition) ||
         !integer(u.waypoint) || u.waypoint > u.path.length || !validOrder(u.order, flying)) return false;
@@ -147,7 +159,7 @@ function validVersion(value: unknown, version: 2 | 3 | 4 | 5 | 6 | 7): boolean {
 
 /** Accept the current runtime shape only; old save data must be migrated first. */
 export function validMatch(value: unknown): value is Match {
-  return validVersion(value, 7);
+  return validVersion(value, 8);
 }
 
 function supportDefaults(): Pick<Match, "economy" | "support"> {
@@ -162,7 +174,7 @@ function initializeTerritory(legacy: StoredMatch, oldVersion: 2 | 3): Match | nu
   void nextCommanderId;
   const migrated = {
     ...record,
-    version: 7, ...supportDefaults(),
+    version: 8, ...supportDefaults(),
     territory: createTerritory(legacy.map),
     units: legacy.units.map(unit => {
       const { commanderId, ...soldier } = unit;
@@ -204,7 +216,7 @@ export function migrateV3Match(value: unknown): Match | null {
 /** Version four has authoritative territory and pocket timers; retain both. */
 export function migrateV4Match(value: unknown): Match | null {
   if (!validVersion(value, 4)) return null;
-  try { return { ...structuredClone(value) as Omit<Match, "version" | "economy" | "support">, version: 7, ...supportDefaults() }; }
+  try { return { ...structuredClone(value) as Omit<Match, "version" | "economy" | "support">, version: 8, ...supportDefaults() }; }
   catch { return null; }
 }
 
@@ -215,7 +227,7 @@ export function migrateV5Match(value: unknown): Match | null {
   try {
     const { recruitment, ...record } = structuredClone(value) as VersionFiveMatch;
     void recruitment;
-    const migrated: Match = { ...record, version: 7, ...supportDefaults() };
+    const migrated: Match = { ...record, version: 8, ...supportDefaults() };
     for (const team of [1, 2] as const) {
       const candidates = migrated.cities.filter(city => city.owner === team && city.build);
       const source = candidates.reduce<typeof candidates[number] | undefined>((best, city) =>
@@ -233,13 +245,27 @@ export function migrateV6Match(value: unknown): Match | null {
   if (!validVersion(value, 6)) return null;
   try {
     return { ...structuredClone(value) as Omit<Match, "version" | "economy" | "support">,
-      version: 7, ...supportDefaults() };
+      version: 8, ...supportDefaults() };
+  } catch { return null; }
+}
+
+/** Preserve v7 flight health and production percentages under the new air balance.
+ * No simulation, money refill or extra reinforcement is applied while loading. */
+export function migrateV7Match(value: unknown): Match | null {
+  if (!validVersion(value, 7)) return null;
+  try {
+    const migrated: Match = { ...structuredClone(value) as Omit<Match, "version">, version: 8 };
+    for (const unit of migrated.units) if (unit.kind === "aircraft") {
+      unit.hp = unit.hp / V7_AIRCRAFT_HP * units.aircraft.hp;
+    }
+    for (const clocks of migrated.support) clocks.aircraft = clocks.aircraft / V7_SUPPORT_INTERVAL * SUPPORT_INTERVALS.aircraft;
+    return validMatch(migrated) ? migrated : null;
   } catch { return null; }
 }
 
 export function migrateMatch(value: unknown): Match | null {
   if (validMatch(value)) return structuredClone(value);
-  return migrateV6Match(value) ?? migrateV5Match(value) ?? migrateV4Match(value) ?? migrateV3Match(value) ?? migrateV2Match(value);
+  return migrateV7Match(value) ?? migrateV6Match(value) ?? migrateV5Match(value) ?? migrateV4Match(value) ?? migrateV3Match(value) ?? migrateV2Match(value);
 }
 
 const STORAGE_TIMEOUT = 5000;

@@ -2,7 +2,7 @@ import { decide } from "./ai";
 import { soundEffects, unlockAudio } from "./audio";
 import type { SoundMix } from "./audio-types";
 import { combatSoundsBetween, spatialSound } from "./combat-audio";
-import { CITY_PRODUCTION, GRACE, HEIGHT, MAX_ROUTE_POINTS, POCKET_GRACE, RADIUS, STEP, SUPPORT_PRODUCTION, WIDTH, dist, units } from "./config";
+import { CITY_PRODUCTION, GRACE, HEIGHT, MAX_ROUTE_POINTS, POCKET_GRACE, RADIUS, STEP, SUPPORT_INTERVALS, WIDTH, dist, units } from "./config";
 import type { GroundKind, Kind, Point, Team } from "./config";
 import { applyGameCommand, canApplyGameCommand } from "./commands";
 import type { GameCommand } from "./commands";
@@ -53,8 +53,8 @@ export function summary(match: Match, picked: Set<number>, cityId: number | null
     producingCities: producing.length, nextProductionIn,
     armyKinds, economy: economySummary(match, localTeam),
     support: {
-      artilleryIn: Math.max(0, Math.ceil(SUPPORT_PRODUCTION - supportClocks.artillery)),
-      aircraftIn: Math.max(0, Math.ceil(SUPPORT_PRODUCTION - supportClocks.aircraft)),
+      artilleryIn: Math.max(0, Math.ceil(SUPPORT_INTERVALS.artillery - supportClocks.artillery)),
+      aircraftIn: Math.max(0, Math.ceil(SUPPORT_INTERVALS.aircraft - supportClocks.aircraft)),
       cityId: supportCity?.id ?? null,
       blocked: !supportCity || logistics.used + Math.min(units.artillery.supply, units.aircraft.supply) > logistics.capacity || match.units.length >= 600,
     },

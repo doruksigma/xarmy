@@ -10,6 +10,7 @@ import { formatSoldiers } from "./manpower";
 import { frontStrength } from "./front-strength";
 import type { FrontStrength } from "./front-strength";
 import { copy } from "./copy";
+import { battlePlanGeometry, battlePlanWidth } from "./battle-plan";
 
 export const colors = ["#858b8d", "#3700ff", "#ff0000"];
 const terrainColors = { field: "#a4c242", forest: "#38802f", rock: "#8c9089", water: "#2997f9", bridge: "#c5b57e" };
@@ -251,20 +252,125 @@ function drawFront(ctx: CanvasRenderingContext2D, field: FrontField, scale: numb
   else { ctx.beginPath(); for (const chain of drawing.chains) roundedChain(ctx, chain); ctx.stroke(); }
 }
 
-function drawArrow(ctx: CanvasRenderingContext2D, points: readonly Point[], scale: number, preview = false) {
-  if (points.length < 2) return;
-  ctx.beginPath(); ctx.moveTo(points[0].x, points[0].y);
-  for (let index = 1; index < points.length; index++) ctx.lineTo(points[index].x, points[index].y);
-  ctx.strokeStyle = preview ? "#ffe49a" : "#f2da90bc";
-  ctx.lineWidth = (preview ? 2.5 : 1.7) / scale;
-  ctx.setLineDash(preview ? [] : [5 / scale, 3 / scale]); ctx.stroke(); ctx.setLineDash([]);
-  const end = points.at(-1)!;
-  let before = points.at(-2)!;
-  for (let index = points.length - 2; index >= 0 && Math.hypot(end.x - before.x, end.y - before.y) < .001; index--) before = points[index];
-  const angle = Math.atan2(end.y - before.y, end.x - before.x), length = (preview ? 13 : 10) / scale;
-  ctx.beginPath(); ctx.moveTo(end.x - Math.cos(angle - .45) * length, end.y - Math.sin(angle - .45) * length);
-  ctx.lineTo(end.x, end.y); ctx.lineTo(end.x - Math.cos(angle + .45) * length, end.y - Math.sin(angle + .45) * length);
-  ctx.stroke();
+type PlanGeometry = ReturnType<typeof battlePlanGeometry>;
+type PlanDrawing = { geometry: PlanGeometry; path: Path2D | null; slots: readonly Point[]; bounds: Bounds };
+const PLAN_BOUNDS = { width: WIDTH, height: HEIGHT };
+const MAX_VISIBLE_PLANS = 8, MAX_PLAN_MARKERS = 32;
+function planDrawing(geometry: PlanGeometry, slots: readonly Point[]): PlanDrawing {
+  const path = typeof Path2D === "undefined" ? null : new Path2D();
+  if (path && geometry.axis.length) {
+    path.moveTo(geometry.axis[0].x, geometry.axis[0].y);
+    for (let index = 1; index < geometry.axis.length; index++) path.lineTo(geometry.axis[index].x, geometry.axis[index].y);
+  }
+  const points = [...geometry.axis, ...geometry.front, ...slots];
+  return { geometry, path, slots, bounds: {
+    left: Math.min(...points.map(point => point.x)), top: Math.min(...points.map(point => point.y)),
+    right: Math.max(...points.map(point => point.x)), bottom: Math.max(...points.map(point => point.y)),
+  } };
+}
+type RouteOrder = Extract<Unit["order"], { mode: "route" }>;
+type PlanSource = { token: number; key: string; axis: readonly Point[]; width: number; slot: Point };
+type PlanCache = { sources: WeakMap<RouteOrder, PlanSource>; nextToken: number; signature: string; drawings: PlanDrawing[] };
+const selectedPlans = new WeakMap<Match, PlanCache>();
+function selectedPlanDrawings(match: Match, selected: ReadonlySet<number>): readonly PlanDrawing[] {
+  let cache = selectedPlans.get(match);
+  if (!cache) {
+    cache = { sources: new WeakMap(), nextToken: 0, signature: "", drawings: [] };
+    selectedPlans.set(match, cache);
+  }
+  // Route geometry is immutable. Only selection and replacement of an order
+  // invalidate the merged plan; walking along it never rebuilds its path.
+  const sources: PlanSource[] = [];
+  let signature = "";
+  for (const unit of match.units) {
+    if (!selected.has(unit.id) || unit.hp <= 0 || unit.order.mode !== "route") continue;
+    const order = unit.order;
+    let source = cache.sources.get(order);
+    if (!source) {
+      const axis = order.plan?.axis ?? order.points, width = order.plan?.width ?? 0;
+      source = { token: ++cache.nextToken, key: `${unit.team}:${JSON.stringify([axis, width])}`, axis, width,
+        slot: order.points.at(-1) ?? unit };
+      cache.sources.set(order, source);
+    }
+    signature += `${unit.id}:${source.token};`;
+    sources.push(source);
+  }
+  if (signature === cache.signature) return cache.drawings;
+  const groups = new Map<string, { source: PlanSource; slots: Point[] }>();
+  for (const source of sources) {
+    let group = groups.get(source.key);
+    if (!group) {
+      group = { source, slots: [] };
+      groups.set(source.key, group);
+    }
+    group.slots.push(source.slot);
+  }
+  cache.signature = signature;
+  cache.drawings = [];
+  for (const { source, slots } of groups.values()) {
+    if (source.axis.length < 2) continue;
+    const geometry = battlePlanGeometry(source.axis, source.width || battlePlanWidth(slots.length), PLAN_BOUNDS);
+    // Sample across the frontage, not the first units in the army array.
+    slots.sort((a, b) => (a.x - b.x) * geometry.normal.x + (a.y - b.y) * geometry.normal.y);
+    const markers = slots.length <= MAX_PLAN_MARKERS ? slots : Array.from({ length: MAX_PLAN_MARKERS },
+      (_, index) => slots[Math.round(index * (slots.length - 1) / (MAX_PLAN_MARKERS - 1))]);
+    cache.drawings.push(planDrawing(geometry, markers));
+  }
+  return cache.drawings;
+}
+const previewPlans = new WeakMap<readonly Point[], { count: number; drawing: PlanDrawing }>();
+function previewPlanDrawing(axis: readonly Point[], count: number): PlanDrawing | null {
+  if (axis.length < 2) return null;
+  const cached = previewPlans.get(axis);
+  if (cached?.count === count) return cached.drawing;
+  const geometry = battlePlanGeometry(axis, battlePlanWidth(Math.max(1, count)), PLAN_BOUNDS);
+  const markerCount = Math.max(1, Math.min(count, MAX_PLAN_MARKERS)), [a, b] = geometry.front;
+  const slots = Array.from({ length: markerCount }, (_, index) => {
+    const along = markerCount === 1 ? .5 : index / (markerCount - 1);
+    return { x: a.x + (b.x - a.x) * along, y: a.y + (b.y - a.y) * along };
+  });
+  const drawing = planDrawing(geometry, slots); previewPlans.set(axis, { count, drawing }); return drawing;
+}
+function drawPlan(ctx: CanvasRenderingContext2D, drawing: PlanDrawing, scale: number, preview = false) {
+  const { geometry, path } = drawing, { axis, tangent, normal } = geometry;
+  if (axis.length < 2) return;
+  const color = preview ? "#ffe49a" : "#f2da90bc";
+  const strokeAxis = () => {
+    if (path) ctx.stroke(path);
+    else {
+      ctx.beginPath(); ctx.moveTo(axis[0].x, axis[0].y);
+      for (let index = 1; index < axis.length; index++) ctx.lineTo(axis[index].x, axis[index].y);
+      ctx.stroke();
+    }
+  };
+  ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.setLineDash([]);
+  ctx.strokeStyle = "#291e0dcc"; ctx.lineWidth = Math.max(.28, 5 / scale); strokeAxis();
+  ctx.strokeStyle = color; ctx.lineWidth = Math.max(.14, 2.8 / scale); strokeAxis();
+  const end = axis.at(-1)!, length = Math.max(.75, 15 / scale), wing = length * .48;
+  ctx.beginPath(); ctx.moveTo(end.x, end.y);
+  ctx.lineTo(end.x - tangent.x * length + normal.x * wing, end.y - tangent.y * length + normal.y * wing);
+  ctx.lineTo(end.x - tangent.x * length - normal.x * wing, end.y - tangent.y * length - normal.y * wing); ctx.closePath();
+  ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = "#291e0dcc"; ctx.lineWidth = Math.max(.055, 1 / scale); ctx.stroke();
+  const [a, b] = geometry.front;
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+  ctx.strokeStyle = "#291e0dcc"; ctx.lineWidth = Math.max(.3, 5.5 / scale); ctx.stroke();
+  ctx.strokeStyle = color; ctx.lineWidth = Math.max(.16, 3 / scale); ctx.stroke();
+  const tick = Math.max(.18, 4 / scale);
+  ctx.beginPath();
+  for (const slot of drawing.slots) {
+    ctx.moveTo(slot.x - tangent.x * tick, slot.y - tangent.y * tick);
+    ctx.lineTo(slot.x + tangent.x * tick, slot.y + tangent.y * tick);
+  }
+  ctx.strokeStyle = preview ? "#fff5ce" : "#fff0b8"; ctx.lineWidth = Math.max(.08, 1.7 / scale); ctx.stroke();
+}
+function drawSelectedPlans(ctx: CanvasRenderingContext2D, match: Match, selected: ReadonlySet<number>, view: View, bounds: Bounds) {
+  let painted = 0;
+  for (const drawing of selectedPlanDrawings(match, selected)) {
+    const plan = drawing.bounds;
+    if (plan.right < bounds.left - 3 || plan.left > bounds.right + 3 || plan.bottom < bounds.top - 3 || plan.top > bounds.bottom + 3) continue;
+    drawPlan(ctx, drawing, view.scale);
+    if (++painted >= MAX_VISIBLE_PLANS) break;
+  }
 }
 
 export function resize(canvas: HTMLCanvasElement) {
@@ -489,6 +595,7 @@ export function render(
       ctx.fillRect(city.rally.x - 0.15, city.rally.y - 0.15, 0.3, 0.3);
     }
   }
+  drawSelectedPlans(ctx, match, selected, view, bounds);
   let paintedPaths = 0;
   // Two passes keep aircraft above every ground formation without allocating
   // or sorting a fresh army list for every Canvas frame.
@@ -497,14 +604,13 @@ export function render(
     const picked = selected.has(unit.id);
     const radius = troopRadius(unit, view.scale);
     const stats = units[unit.kind];
-    if (picked && unit.path[unit.waypoint] && paintedPaths++ < 16) {
+    if (picked && unit.order.mode !== "route" && unit.path[unit.waypoint] && paintedPaths++ < 16) {
       ctx.beginPath();
       ctx.moveTo(unit.x, unit.y);
       for (let i = unit.waypoint; i < unit.path.length; i++) ctx.lineTo(unit.path[i].x, unit.path[i].y);
       ctx.strokeStyle = "#123a77a0";
       ctx.lineWidth = Math.max(.055, 1 / view.scale);
       ctx.stroke();
-      if (unit.order.mode === "route") drawArrow(ctx, [unit, ...unit.order.points.slice(unit.order.next)], view.scale);
     }
     if (picked || unit.marked || unit.pocketed) {
       circle(ctx, unit, radius + Math.max(.19, 3 / view.scale));
@@ -553,7 +659,8 @@ export function render(
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  drawArrow(ctx, routePreview, view.scale, true);
+  const preview = previewPlanDrawing(routePreview, selected.size);
+  if (preview) drawPlan(ctx, preview, view.scale, true);
   drawFrontStrength(ctx, match, field, view, bounds);
   ctx.restore();
   ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";

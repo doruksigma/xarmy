@@ -138,9 +138,14 @@ test("attack targets must be live opponents and each selected route owns its own
   points[0].x = 0;
   assert.equal(first.order.mode, "route"); assert.equal(second.order.mode, "route");
   if (first.order.mode === "route" && second.order.mode === "route") {
-    assert.equal(first.order.points[0].x, 60);
+    assert.equal(first.order.plan?.axis[0].x, 60);
+    assert.equal(second.order.plan?.axis[0].x, 60);
+    assert.notDeepEqual(first.order.points.at(-1), second.order.points.at(-1));
+    const secondFirst = { ...second.order.points[0] };
     first.order.points[0].x = 2;
-    assert.equal(second.order.points[0].x, 60);
+    first.order.plan!.axis[0].x = 2;
+    assert.deepEqual(second.order.points[0], secondFirst);
+    assert.equal(second.order.plan?.axis[0].x, 60);
   }
   match.result = "won";
   const before = structuredClone(match);

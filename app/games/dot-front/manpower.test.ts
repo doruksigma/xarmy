@@ -56,7 +56,7 @@ test("saved games and online packets preserve both partial and complete casualty
   for (const restored of [migrateMatch(match), unpackMatch(packMatch(match))]) {
     assert.ok(restored);
     assert.deepEqual(manpower(restored), expected);
-    assert.equal(restored.version, 7, "the economy upgrade preserves personnel accounting");
+    assert.equal(restored.version, 8, "the economy upgrade preserves personnel accounting");
   }
 });
 

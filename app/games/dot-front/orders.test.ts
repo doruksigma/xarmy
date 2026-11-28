@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CITY_PRODUCTION, FRONT_INTERVAL, HEIGHT, STEP, WIDTH, dist, units } from "./config";
-import { commandUnit, createMatch, setGroupStance, setUnitStance, step } from "./engine";
+import { commandUnit, createMatch, orderUnit, setGroupStance, setUnitStance, step } from "./engine";
 import type { Match } from "./engine";
 import { frontSlots } from "./front";
 import { territoryOwner } from "./territory";
@@ -113,12 +113,12 @@ test("captured ground persists after departure and death until an enemy physical
   assert.equal(territoryOwner(state, captured), 2);
 });
 
-test("drawn routes visit each bend in order and resume within the current segment", () => {
+test("legacy saved guide routes still visit each bend in order and resume within the current segment", () => {
   const state = fixture(), unit = state.units[0];
   Object.assign(unit, { x: 10.5, y: 10.5 });
   const expected = [{ x: 10.5, y: 12.5 }, { x: 12.5, y: 12.5 }, { x: 12.5, y: 10.5 }];
   const guides = structuredClone(expected);
-  commandUnit(state, unit.id, { mode: "route", points: guides, next: 0 });
+  orderUnit(unit, { mode: "route", points: guides, next: 0 }, state.map);
   guides[0].x = 99;
   const visited = new Set<number>();
   for (let tick = 0; tick < 130; tick++) {

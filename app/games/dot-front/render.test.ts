@@ -7,6 +7,7 @@ import type { Flash } from "./engine";
 import { colors, landscapeCanvas, render, resize, toWorld, viewOf } from "./render";
 import { getMap } from "./terrain";
 import { TERRITORY_COLS } from "./territory";
+import { battlePlanGeometry, battlePlanWidth } from "./battle-plan";
 
 type Paint = { method: string; args: unknown[]; fill: unknown; stroke: unknown; width: unknown; alpha: unknown };
 class Canvas {
@@ -343,4 +344,85 @@ test("a guest effect clock animates and expires support fire without changing au
   canvas.calls = []; paint(4.8);
   assert.equal(canvas.calls.some(call => call.method === "quadraticCurveTo"), false);
   assert.deepEqual(match, before, "visual interpolation never moves units or advances the battle");
+});
+
+test("drawn offensive previews show the advance axis, perpendicular destination front and distributed positions", t => {
+  environment(t);
+  const match = createMatch("normal", "offensive-preview", false, "plains"), canvas = new Canvas();
+  match.cities = []; match.units = [];
+  const axis = [{ x: 28, y: 23 }, { x: 35, y: 23 }, { x: 35, y: 35 }];
+  const geometry = battlePlanGeometry(axis, battlePlanWidth(9), { width: WIDTH, height: HEIGHT });
+  const view = viewOf(960, 600, { x: 35, y: 30, zoom: 4 });
+  render(canvas.element(), null, landscapeCanvas(match.map), view, match, new Set(Array.from({ length: 9 }, (_, i) => i)), null, [], null, axis);
+  const front = canvas.calls.findIndex(call => call.method === "stroke" && call.stroke === "#ffe49a" &&
+    call.width === Math.max(.16, 3 / view.scale));
+  assert.ok(front >= 3);
+  assert.deepEqual(canvas.calls[front - 3].args, [geometry.front[0].x, geometry.front[0].y]);
+  assert.deepEqual(canvas.calls[front - 2].args, [geometry.front[1].x, geometry.front[1].y]);
+  const frontDx = geometry.front[1].x - geometry.front[0].x, frontDy = geometry.front[1].y - geometry.front[0].y;
+  assert.ok(Math.abs(frontDx * geometry.tangent.x + frontDy * geometry.tangent.y) < 1e-8);
+  const markers = canvas.calls.findIndex(call => call.method === "stroke" && call.stroke === "#fff5ce");
+  const ticks = canvas.calls.slice(front + 1, markers).filter(call => call.method === "moveTo" || call.method === "lineTo");
+  assert.equal(ticks.length, 18, "one distributed position per selected formation, not one shared arrival dot");
+  assert.equal(new Set(ticks.filter(call => call.method === "moveTo").map(call => String(call.args))).size, 9);
+  assert.equal(canvas.calls.filter(call => call.method === "fill" && call.fill === "#ffe49a").length, 1, "the group has one forward arrowhead");
+});
+
+test("a large selected battle plan merges cloned lane orders and reuses geometry while armies advance", t => {
+  const env = environment(t), match = createMatch("normal", "merged-offensive-plan", false, "plains"), canvas = new Canvas();
+  const axis = [{ x: 30, y: 25 }, { x: 40, y: 25 }, { x: 45, y: 35 }], width = battlePlanWidth(128);
+  const geometry = battlePlanGeometry(axis, width, { width: WIDTH, height: HEIGHT });
+  const template = match.units[0], end = geometry.axis.at(-1)!;
+  match.cities = [];
+  match.units = Array.from({ length: 128 }, (_, index) => {
+    const offset = ((index % 26) / 25 - .5) * width, depth = Math.floor(index / 26) * 1.4;
+    const point = { x: end.x + geometry.normal.x * offset - geometry.tangent.x * depth,
+      y: end.y + geometry.normal.y * offset - geometry.tangent.y * depth };
+    return { ...template, id: index + 1, x: 25 + index % 16, y: 20 + Math.floor(index / 16), path: [point],
+      order: { mode: "route" as const, points: [{ x: 32, y: 25 }, point], next: 0,
+        plan: { axis: structuredClone(axis), width, offset, depth } } };
+  });
+  const picked = new Set(match.units.map(unit => unit.id)), view = viewOf(960, 600, { x: 40, y: 30, zoom: 2 });
+  const paint = () => render(canvas.element(), null, landscapeCanvas(match.map), view, match, picked, null, [], null);
+  paint();
+  assert.equal(canvas.calls.filter(call => call.method === "fill" && call.fill === "#f2da90bc").length, 1);
+  assert.equal(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#123a77a0"), false,
+    "shared plans suppress individual navigation paths instead of painting a mesh of routes");
+  const slotsEnd = canvas.calls.findIndex(call => call.method === "stroke" && call.stroke === "#fff0b8");
+  let slotsStart = slotsEnd - 1;
+  while (slotsStart >= 0 && canvas.calls[slotsStart].method !== "beginPath") slotsStart--;
+  assert.equal(canvas.calls.slice(slotsStart, slotsEnd).filter(call => call.method === "moveTo").length, 32,
+    "a 128-formation plan uses a bounded selection of position ticks");
+  const pathCount = env.paths.length;
+  for (const unit of match.units) { unit.x += .1; if (unit.order.mode === "route") unit.order.next = 1; }
+  canvas.calls = []; paint();
+  assert.equal(env.paths.length, pathCount, "army movement and route progress do not rebuild the shared Canvas path");
+  assert.equal(canvas.calls.filter(call => call.method === "fill" && call.fill === "#f2da90bc").length, 1);
+  for (const unit of match.units) unit.order = { mode: "hold" };
+  canvas.calls = []; paint();
+  assert.equal(canvas.calls.some(call => call.method === "fill" && call.fill === "#f2da90bc"), false,
+    "completed or cancelled orders remove their plan immediately");
+});
+
+test("plan overlays cap simultaneous arrows, cull offscreen plans and repaint an edited command", t => {
+  environment(t);
+  const match = createMatch("normal", "plan-visibility", false, "plains"), canvas = new Canvas();
+  match.cities = [];
+  const template = match.units[0];
+  match.units = Array.from({ length: 12 }, (_, index) => {
+    const axis = [{ x: 25 + index, y: 20 }, { x: 25 + index, y: 35 }];
+    return { ...template, id: index + 1, order: { mode: "route" as const, points: structuredClone(axis), next: 0,
+      plan: { axis, width: 3, offset: 0, depth: 0 } } };
+  });
+  const picked = new Set(match.units.map(unit => unit.id));
+  const paint = (x: number, y: number) => render(canvas.element(), null, landscapeCanvas(match.map),
+    viewOf(960, 600, { x, y, zoom: 6 }), match, picked, null, [], null);
+  paint(30, 28);
+  assert.equal(canvas.calls.filter(call => call.method === "fill" && call.fill === "#f2da90bc").length, 8);
+  canvas.calls = []; paint(125, 75);
+  assert.equal(canvas.calls.some(call => call.method === "fill" && call.fill === "#f2da90bc"), false);
+  const axis = [{ x: 120, y: 70 }, { x: 125, y: 80 }];
+  match.units[0].order = { mode: "route", points: axis, next: 0, plan: { axis, width: 3, offset: 0, depth: 0 } };
+  canvas.calls = []; paint(125, 75);
+  assert.equal(canvas.calls.filter(call => call.method === "fill" && call.fill === "#f2da90bc").length, 1);
 });

@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import { units } from "../config";
+import { createWorldRenderer, toWorld, viewOf } from "./render";
+import { cities, countries, initialOwners, countryIndexById, COLS, ROWS, CELL } from "./geography";
+import type { WorldGame, WorldUnit } from "./types";
+
+type Paint = { method: string; args: unknown[]; fill: unknown; stroke: unknown };
+class Canvas {
+  width = 960; height = 600; calls: Paint[] = [];
+  state: Record<string, unknown> = {};
+  context = new Proxy(this.state, {
+    get: (state, key: string) => {
+      if (key === "createImageData") return (width: number, height: number) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) });
+      if (key === "measureText") return (text: string) => ({ width: text.length * Number(String(state.font ?? "12px").match(/[\d.]+(?=px)/)?.[0] ?? 12) * .52 });
+      return state[key] ?? ((...args: unknown[]) => this.calls.push({ method: key, args, fill: state.fillStyle, stroke: state.strokeStyle }));
+    },
+    set: (state, key: string, value) => { state[key] = value; return true; },
+  });
+  getContext() { return this.context; }
+  element() { return this as unknown as HTMLCanvasElement; }
+}
+class Drawing {
+  calls: { method: string; args: number[] }[] = [];
+  constructor(public svg = "") {}
+  moveTo(...args: number[]) { this.calls.push({ method: "moveTo", args }); }
+  lineTo(...args: number[]) { this.calls.push({ method: "lineTo", args }); }
+}
+function environment(t: TestContext) {
+  const canvases: Canvas[] = [], paths: Drawing[] = [];
+  const values = {
+    document: { createElement() { const canvas = new Canvas(); canvases.push(canvas); return canvas; } },
+    Path2D: class extends Drawing { constructor(svg = "") { super(svg); paths.push(this); } },
+  };
+  const originals = Object.fromEntries(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  t.after(() => { for (const key of Object.keys(values)) {
+    if (originals[key]) Object.defineProperty(globalThis, key, originals[key]!); else Reflect.deleteProperty(globalThis, key);
+  } });
+  return { canvases, paths };
+}
+function campaign(): WorldGame {
+  return { version: 1, id: "world-render", player: "turkey", elapsed: 0, nextId: 1, seed: 1, month: 0, nextAi: 0,
+    territory: new Uint16Array(initialOwners), revision: 0, countries: {}, cities: [], units: [], wars: [], justifications: [], events: [], nextEvent: 1, result: null };
+}
+function army(id: number, country: string, kind: WorldUnit["kind"], x: number, y: number): WorldUnit {
+  return { id, country, kind, x, y, hp: units[kind].hp, cooldown: 0, stance: "manual", order: { mode: "hold" },
+    path: [], waypoint: 0, replan: 0, nextOrder: 0, pocketed: false };
+}
+
+test("world projection preserves picking under arbitrary camera zoom and viewport sizes", () => {
+  for (const [width, height, zoom] of [[960, 600, 1], [390, 844, 12], [1200, 760, 30]]) {
+    const camera = { x: 319.2, y: 99.1, zoom }, view = viewOf(width, height, camera), point = { x: 322, y: 101 };
+    assert.deepEqual(toWorld(view, { x: width / 2, y: height / 2 }), { x: camera.x, y: camera.y });
+    const decoded = toWorld(view, { x: point.x * view.scale + view.x, y: point.y * view.scale + view.y });
+    assert.ok(Math.hypot(point.x - decoded.x, point.y - decoded.y) < 1e-10);
+  }
+});
+
+test("the political atlas caches country paths and terrain, bounds labels and highlights a real country", t => {
+  const env = environment(t), canvas = new Canvas(), mini = new Canvas(); mini.width = 180; mini.height = 110;
+  const renderer = createWorldRenderer(canvas.element(), mini.element()); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 270, y: 165, zoom: 1 });
+  renderer.paintSelection(view, "turkey");
+  assert.equal(env.paths.filter(path => path.svg.length > 0).length, countries.length);
+  assert.equal(env.canvases.length, 5, "two map rasters and three reusable viewport layers have a fixed allocation count");
+  assert.equal(env.canvases[0].width, COLS); assert.equal(env.canvases[0].height, ROWS);
+  assert.ok(env.canvases[3].calls.some(call => call.method === "stroke" && call.stroke === "#ffe7a1"));
+  assert.ok(env.canvases[4].calls.filter(call => call.method === "fillText").length <= 48);
+  const baseCalls = env.canvases[0].calls.length, paths = env.paths.length, miniCalls = mini.calls.length;
+  renderer.paintSelection(view, "france");
+  assert.equal(env.canvases[0].calls.length, baseCalls); assert.equal(env.paths.length, paths);
+  assert.equal(mini.calls.length, miniCalls, "country inspection does not repaint an unchanged minimap");
+  assert.ok(env.canvases[2].calls.some(call => call.method === "drawImage" && call.args.length === 9), "only the visible raster region is sampled when the viewport changes");
+});
+
+test("viewport layers reuse text and outlines during live combat and invalidate only when their visual inputs change", t => {
+  const env = environment(t), canvas = new Canvas(), game = campaign();
+  game.cities = cities.filter(city => city.id === "turkey-0" || city.id === "turkey-city-14").map(city => ({
+    id: city.id, name: city.name, home: city.country, owner: city.controller, x: city.x, y: city.y,
+    terrain: city.terrain, port: city.port, capturing: null, progress: 0, production: 0,
+  }));
+  assert.equal(game.cities.length, 2);
+  game.units = [army(1, "turkey", "light", 319, 99)];
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  let view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 }), country = "turkey";
+  const paint = () => { canvas.calls = []; renderer.paint(game, view, new Set([1]), country, null, [], []); };
+  const counts = () => env.canvases.slice(2).map(surface => surface.calls.length);
+  paint();
+  const first = counts();
+  assert.ok(env.canvases[4].calls.some(call => call.method === "fillText"));
+  game.elapsed += .5; game.units[0].x += .1; game.units[0].hp--;
+  game.cities[0].progress = 1; game.cities[0].capturing = "germany";
+  paint(); assert.deepEqual(counts(), first, "moving armies, damage and capture progress never rerasterize static map layers");
+  assert.equal(canvas.calls.some(call => call.method === "fillText" || call.method === "strokeText"), false);
+  assert.equal(canvas.calls.filter(call => call.method === "setTransform").length, 1);
+  const imageAt = (surface: Canvas) => canvas.calls.findIndex(call => call.method === "drawImage" && call.args[0] === surface);
+  const frontier = canvas.calls.findIndex(call => call.method === "stroke" && call.stroke === "#ffb89b");
+  const capture = canvas.calls.findIndex(call => call.method === "stroke" && call.stroke === "#ffe49a");
+  assert.ok(imageAt(env.canvases[2]) < imageAt(env.canvases[1]));
+  assert.ok(imageAt(env.canvases[1]) < imageAt(env.canvases[3]) && imageAt(env.canvases[3]) < frontier);
+  assert.ok(frontier < capture && capture < imageAt(env.canvases[4]), "live ownership/front/capture stay beneath cached readable labels");
+  assert.ok(canvas.calls.some(call => call.method === "arc" && call.args[0] === game.units[0].x), "units still paint at their current coordinates");
+  game.revision++; paint(); assert.deepEqual(counts(), first, "territory revisions do not invalidate static annotations");
+  game.cities[1].owner = "germany"; paint();
+  const captured = counts(); assert.equal(captured[0], first[0]); assert.equal(captured[1], first[1]); assert.ok(captured[2] > first[2]);
+  country = "germany"; paint();
+  const inspected = counts(); assert.equal(inspected[0], captured[0]); assert.ok(inspected[1] > captured[1] && inspected[2] > captured[2]);
+  game.wars.push({ a: "turkey", b: "germany", at: game.elapsed }); paint();
+  const war = counts(); assert.ok(war.every((value, index) => value > inspected[index]));
+  assert.ok(env.canvases[4].calls.some(call => call.method === "fill" && call.fill === "#ff0000"), "a newly hostile city's cached marker becomes red");
+  view = { ...view, x: view.x + 20 }; paint();
+  const panned = counts(); assert.ok(panned.every((value, index) => value > war[index]));
+  canvas.width *= 1.5; canvas.height *= 1.5; paint();
+  const density = counts(); assert.ok(density.every((value, index) => value > panned[index]));
+  assert.ok(env.canvases.slice(2).every(surface => surface.width === canvas.width && surface.height === canvas.height));
+  view = { ...view, width: view.width - 20, scale: view.scale * 1.1 }; paint();
+  assert.ok(counts().every((value, index) => value > density[index]), "viewport resize and zoom regenerate all screen-space layers");
+  assert.equal(env.canvases.length, 5, "invalidation reuses existing surfaces instead of allocating more canvases");
+  renderer.dispose(); assert.ok(env.canvases.every(surface => surface.width === 1 && surface.height === 1));
+});
+
+test("ownership changes update only the dirty raster rectangle and restored land clears the capture overlay", t => {
+  const env = environment(t), canvas = new Canvas(), game = campaign();
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 310, y: 100, zoom: 7 });
+  const paint = () => renderer.paint(game, view, new Set(), null, null, [], []);
+  paint();
+  const overlay = env.canvases[1], index = initialOwners.findIndex(owner => owner === countryIndexById.get("germany"));
+  assert.ok(index >= 0);
+  overlay.calls = [];
+  game.territory[index] = countryIndexById.get("turkey")!; game.revision++;
+  paint();
+  const update = overlay.calls.find(call => call.method === "putImageData")!;
+  assert.ok(update);
+  assert.deepEqual(update.args.slice(3), [index % COLS, Math.floor(index / COLS), 1, 1]);
+  const image = update.args[0] as { data: Uint8ClampedArray };
+  assert.deepEqual([...image.data.slice(index * 4, index * 4 + 4)], [105, 142, 171, 255]);
+  const calls = overlay.calls.length; paint(); assert.equal(overlay.calls.length, calls, "the same revision never rescans or uploads territory");
+  game.territory[index] = initialOwners[index]; game.revision++; paint();
+  assert.equal(image.data[index * 4 + 3], 0, "recaptured baseline territory reveals its original political fill again");
+});
+
+test("war fronts and blue/red support symbols are live, aircraft paint last, and distant armies are culled", t => {
+  const env = environment(t), canvas = new Canvas(), game = campaign();
+  game.wars.push({ a: "turkey", b: "germany", at: 0 });
+  game.units = [army(1, "turkey", "aircraft", 319, 99), army(2, "germany", "artillery", 319, 99), army(3, "turkey", "heavy", 318, 99),
+    army(4, "germany", "aircraft", 10, 250)];
+  const index = Math.floor(99 / CELL) * COLS + Math.floor(319 / CELL);
+  game.territory[index] = countryIndexById.get("turkey")!; game.territory[index + 1] = countryIndexById.get("germany")!;
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  renderer.paint(game, viewOf(960, 600, { x: 319, y: 99, zoom: 20 }), new Set([1]), null, null, [], []);
+  assert.ok(env.paths.some(path => !path.svg && path.calls.length > 0), "actual hostile cell boundaries create the live front");
+  assert.ok(canvas.calls.some(call => call.method === "fill" && call.fill === "#3700ff"));
+  assert.ok(canvas.calls.some(call => call.method === "fill" && call.fill === "#ff0000"));
+  const colors = canvas.calls.filter(call => call.method === "fill" && ["#3700ff", "#ff0000"].includes(String(call.fill))).map(call => call.fill);
+  assert.equal(colors.at(-1), "#3700ff", "the blue aircraft stays above the red ground weapon");
+  assert.equal(canvas.calls.some(call => call.method === "translate" && call.args[0] === 10 && call.args[1] === 250), false);
+});
+
+test("cached hostility preserves exact frontier geometry across unchanged revisions, ownership edits and diplomacy changes", t => {
+  const env = environment(t), canvas = new Canvas(), game = campaign();
+  const blue = countryIndexById.get("turkey")!, red = countryIndexById.get("germany")!, neutral = countryIndexById.get("france")!;
+  game.wars = [{ a: "turkey", b: "germany", at: 0 }];
+  // A compact front includes same-owner interiors, neutral land and sea.
+  for (let y = 200; y <= 204; y++) for (let x = 500; x <= 506; x++) {
+    game.territory[y * COLS + x] = y === 204 ? neutral : x < 503 ? blue : red;
+  }
+  // Adjacent array entries across a row seam are not adjacent map cells.
+  game.territory[10 * COLS - 1] = blue; game.territory[10 * COLS] = red;
+  game.territory[(ROWS - 1) * COLS + 3] = blue; game.territory[(ROWS - 1) * COLS + 4] = red;
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 270, y: 165, zoom: 1 });
+  const paint = () => renderer.paint(game, view, new Set(), null, null, [], []);
+  const expected = () => {
+    const pairs = new Set(game.wars.flatMap(war => {
+      const a = countryIndexById.get(war.a)!, b = countryIndexById.get(war.b)!; return [`${a}:${b}`, `${b}:${a}`];
+    }));
+    const lines: Drawing["calls"] = [];
+    const atWar = (a: number, b: number) => a && b && a !== b && pairs.has(`${a}:${b}`);
+    const edge = (x1: number, y1: number, x2: number, y2: number) =>
+      lines.push({ method: "moveTo", args: [x1, y1] }, { method: "lineTo", args: [x2, y2] });
+    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+      const at = y * COLS + x, owner = game.territory[at];
+      if (x + 1 < COLS && atWar(owner, game.territory[at + 1])) edge((x + 1) * CELL, y * CELL, (x + 1) * CELL, (y + 1) * CELL);
+      if (y + 1 < ROWS && atWar(owner, game.territory[at + COLS])) edge(x * CELL, (y + 1) * CELL, (x + 1) * CELL, (y + 1) * CELL);
+    }
+    return lines;
+  };
+  const actual = () => env.paths.filter(path => !path.svg).at(-1)!.calls;
+  paint(); assert.deepEqual(actual(), expected());
+  const geometry = structuredClone(actual()), paths = env.paths.length, writes = env.canvases[1].calls.length;
+  paint();
+  assert.equal(env.paths.length, paths, "an unchanged revision reuses frontier geometry");
+  assert.equal(env.canvases[1].calls.length, writes);
+  game.revision++; paint();
+  assert.deepEqual(actual(), geometry, "a new revision without cell edits cannot introduce extra war edges");
+  assert.equal(env.canvases[1].calls.length, writes, "unchanged owners do not upload the raster again");
+  game.territory[202 * COLS + 503] = blue; game.revision++; paint();
+  assert.deepEqual(actual(), expected(), "a captured cell updates precisely its hostile boundary");
+  game.wars.push({ a: "turkey", b: "france", at: 1 }); paint();
+  assert.deepEqual(actual(), expected(), "new war pairs refresh the lookup even without an ownership revision");
+  game.wars = []; paint();
+  assert.deepEqual(actual(), [], "removing all wars cannot leave stale cached hostility");
+});
+
+test("world plans merge cloned unit orders and keep a perpendicular objective without changing campaign state", t => {
+  const env = environment(t), canvas = new Canvas(), game = campaign(), axis = [{ x: 315, y: 99 }, { x: 325, y: 99 }];
+  game.units = Array.from({ length: 40 }, (_, index) => ({ ...army(index + 1, "turkey", "light", 315, 97 + index * .1),
+    order: { mode: "route" as const, points: [{ x: 325, y: 95 + index * .2 }], next: 0,
+      plan: { axis: structuredClone(axis), width: 8, offset: -4 + index * .2, depth: 0 } } }));
+  const before = structuredClone(game), renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const selected = new Set(game.units.map(unit => unit.id)), view = viewOf(960, 600, { x: 320, y: 99, zoom: 12 });
+  renderer.paint(game, view, selected, null, null, [], []);
+  assert.equal(canvas.calls.filter(call => call.method === "fill" && call.fill === "#f2da90").length, 1);
+  const pathCount = env.paths.length; canvas.calls = [];
+  renderer.paint(game, view, selected, null, null, [], []);
+  assert.equal(env.paths.length, pathCount, "unchanged selected plans reuse their Canvas path");
+  assert.deepEqual(game, before);
+  canvas.calls = [];
+  renderer.paint(game, view, selected, null, null, axis, []);
+  assert.equal(canvas.calls.filter(call => call.method === "fill" && call.fill === "#ffe49a").length, 1);
+  assert.ok(canvas.calls.some(call => call.method === "lineTo" && call.args[0] === 325 && Number(call.args[1]) !== 99),
+    "the preview has lateral destination positions rather than a shared point");
+});
+
+test("world city labels, effects and disposal remain bounded and do not advance simulation", t => {
+  const env = environment(t);
+  const canvas = new Canvas(), game = campaign();
+  game.cities = cities.map(city => ({ id: city.id, name: city.name, home: city.country, owner: city.controller,
+    x: city.x, y: city.y, terrain: city.terrain, port: city.port, capturing: null, progress: 0, production: 0 }));
+  const renderer = createWorldRenderer(canvas.element(), null), view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  const flash = { from: { x: 318, y: 99 }, to: { x: 319, y: 99 }, kind: "artillery" as const, country: "turkey", expires: .8 };
+  renderer.paint(game, view, new Set(), null, null, [], [flash]);
+  const texts = env.canvases[4].calls.filter(call => call.method === "fillText");
+  assert.ok(texts.length > 0 && texts.length <= 93, "909 cities never produce 909 labels in one viewport");
+  assert.ok(canvas.calls.some(call => call.method === "quadraticCurveTo"));
+  game.elapsed = .8; canvas.calls = [];
+  renderer.paint(game, view, new Set(), null, null, [], [flash]);
+  assert.equal(canvas.calls.some(call => call.method === "quadraticCurveTo"), false);
+  assert.equal(canvas.state.globalAlpha, 1);
+  renderer.dispose(); const count = canvas.calls.length;
+  renderer.paint(game, view, new Set(), null, null, [], []); renderer.paintSelection(view, "turkey");
+  assert.equal(canvas.calls.length, count);
+});

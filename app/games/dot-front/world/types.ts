@@ -1,0 +1,26 @@
+import type { Kind, Point } from "../config";
+import type { Order } from "../engine";
+
+export type WorldUnit = Point & {
+  id: number; country: string; kind: Kind; hp: number; cooldown: number;
+  stance: "manual" | "attack" | "defend"; order: Order; path: Point[];
+  waypoint: number; replan: number; nextOrder: number; pocketed: boolean;
+};
+export type WorldCity = Point & {
+  id: string; name: string; home: string; owner: string; terrain: string; port: boolean;
+  capturing: string | null; progress: number; production: number;
+};
+export type WorldCountry = {
+  id: string; money: number; shortage: number; artillery: number; aircraft: number; losses: number;
+};
+export type WorldWar = { a: string; b: string; at: number };
+export type WorldJustification = { from: string; to: string; started: number; readyAt: number };
+export type WorldEvent = { id: number; at: number; text: string; kind: "war" | "capture" | "info" };
+export type WorldFlash = { from: Point; to: Point; kind: Kind; country: string; expires: number };
+export type WorldGame = {
+  version: 1; id: string; player: string; elapsed: number; nextId: number; seed: number;
+  month: number; nextAi: number; territory: Uint16Array; revision: number;
+  countries: Record<string, WorldCountry>; cities: WorldCity[]; units: WorldUnit[];
+  wars: WorldWar[]; justifications: WorldJustification[]; events: WorldEvent[]; nextEvent: number;
+  result: "won" | "lost" | null;
+};

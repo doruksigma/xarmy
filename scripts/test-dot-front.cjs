@@ -4,10 +4,12 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 const output = mkdtempSync(path.join(root, "node_modules", ".dot-front-tests-"));
-const sources = readdirSync(path.join(root, "app/games/dot-front"))
-  .filter((file) => file.endsWith(".test.ts"))
-  .sort()
-  .map((file) => "app/games/dot-front/" + file);
+function testFiles(directory) {
+  return readdirSync(path.join(root, directory), { withFileTypes: true }).flatMap(entry =>
+    entry.isDirectory() ? testFiles(directory + "/" + entry.name)
+      : entry.name.endsWith(".test.ts") ? [directory + "/" + entry.name] : []);
+}
+const sources = testFiles("app/games/dot-front").sort();
 try {
   const compilation = spawnSync(
     process.execPath,
@@ -24,6 +26,7 @@ try {
       "--moduleResolution",
       "node",
       "--esModuleInterop",
+      "--resolveJsonModule",
       "--skipLibCheck",
       "--strict",
       ...sources,

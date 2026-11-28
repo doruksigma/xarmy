@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { CAPTURE, CITY_PRODUCTION, HEIGHT, MAX_ROUTE_POINTS, STARTING_MONEY, STEP, SUPPORT_PRODUCTION, WIDTH, units } from "./config";
+import { CAPTURE, CITY_PRODUCTION, HEIGHT, MAX_ROUTE_POINTS, STARTING_MONEY, STEP, SUPPORT_INTERVALS, SUPPORT_PRODUCTION, WIDTH, units } from "./config";
 import { commandUnit, createMatch, step } from "./engine";
 import type { City, Match, Unit } from "./engine";
 import {
-  defaults, loadMatch, migrateMatch, migrateV2Match, migrateV3Match, migrateV4Match, migrateV5Match, migrateV6Match, readSettings, readStats, recordResult, saveMatch, saveSettings, validMatch,
+  defaults, loadMatch, migrateMatch, migrateV2Match, migrateV3Match, migrateV4Match, migrateV5Match, migrateV6Match, migrateV7Match, readSettings, readStats, recordResult, saveMatch, saveSettings, validMatch,
 } from "./storage";
 import { getMap, mapIds, passable } from "./terrain";
 import type { MapId } from "./terrain";
@@ -151,7 +151,7 @@ test("published v2 saves retain soldiers and each city's production and capture 
     db.entries.set("current", structuredClone(legacy));
     const migrated = await loadMatch();
     assert.ok(validMatch(migrated), map);
-    assert.equal(migrated.version, 7); assertFreshSupport(migrated); assert.equal(migrated.id, legacy.id); assert.equal(migrated.elapsed, legacy.elapsed);
+    assert.equal(migrated.version, 8); assertFreshSupport(migrated); assert.equal(migrated.id, legacy.id); assert.equal(migrated.elapsed, legacy.elapsed);
     assert.equal(migrated.nextId, legacy.nextId); assert.equal(migrated.nextAi, legacy.nextAi);
     assert.equal(Object.hasOwn(migrated, "commanders"), false);
     assert.equal(Object.hasOwn(migrated, "nextCommanderId"), false);
@@ -212,7 +212,7 @@ test("v3 records preserve soldiers and all city clocks while initializing only c
     const before = structuredClone(legacy);
     const restored = migrateV3Match(legacy);
     assert.ok(restored && validMatch(restored), map);
-    assert.equal(restored.version, 7); assertFreshSupport(restored);
+    assert.equal(restored.version, 8); assertFreshSupport(restored);
     const { territory, units: restoredUnits, cities: restoredCities, version, ...fields } = groundState(restored);
     void version;
     const { units: priorUnits, cities: priorCities, version: priorVersion, ...priorFields } = legacy;
@@ -281,7 +281,7 @@ test("v4 migration preserves exact territory, pockets, routes, identity and ever
     assert.deepEqual(legacy, before, "migration does not change the old in-memory record");
     db.entries.set("current", structuredClone(legacy));
     assert.deepEqual(await loadMatch(), migrated); assert.deepEqual(db.entries.get("current"), before);
-    await saveMatch(migrated); assert.deepEqual(await loadMatch(), migrated, "v7 does not repeat legacy clock conversion");
+    await saveMatch(migrated); assert.deepEqual(await loadMatch(), migrated, "v8 does not repeat legacy clock conversion");
   }
 });
 
@@ -338,7 +338,7 @@ test("v5 migration preserves only the saved source progress and every other simu
     const { recruitment, version, ...fields } = legacy;
     void recruitment; void version;
     assertFreshSupport(migrated);
-    assert.deepEqual(groundState(migrated), { ...fields, version: 7 }, "positions, routes, pockets, territory and city clocks remain exact");
+    assert.deepEqual(groundState(migrated), { ...fields, version: 8 }, "positions, routes, pockets, territory and city clocks remain exact");
     assert.equal(Object.hasOwn(migrated, "recruitment"), false);
     assert.equal(migrated.cities.filter(city => (city.build?.elapsed ?? 0) > 0).length, 2);
     db.entries.set("current", before);
@@ -361,7 +361,7 @@ test("v5 inconsistent display queues keep one deterministic source and do not in
   assert.ok(migrated.cities.filter(city => city.owner === 2).every(city => city.build?.elapsed === 0));
 });
 
-test("v5 migration validates the old two-timer schema while v7 rejects obsolete shared clocks", async (context) => {
+test("v5 migration validates the old two-timer schema while v8 rejects obsolete shared clocks", async (context) => {
   const db = memoryDatabase(); replaceGlobal(context, "indexedDB", db.factory);
   const state = createMatch("normal", "recruitment-validation", false, "plains");
   for (const recruitment of [undefined, null, 1, [], [0], [0, 0, 0], [-1, 0], [0, 60.001],
@@ -475,7 +475,7 @@ test("all six maps save a commander-free current shape in the existing namespace
   const db = memoryDatabase(); replaceGlobal(context, "indexedDB", db.factory);
   for (const map of mapIds) {
     const state = createMatch("normal", `round-trip-${map}`, false, map);
-    assert.ok(validMatch(state), map); assert.equal(state.version, 7);
+    assert.ok(validMatch(state), map); assert.equal(state.version, 8);
     assert.equal(state.cities.length, 50); assert.equal(state.units.length, 50);
     assert.equal(Object.hasOwn(state, "commanders"), false);
     await saveMatch(state); const restored = await loadMatch();
@@ -816,7 +816,7 @@ test("v6 ground-war saves gain only fresh economy and support clocks without rep
     assert.equal(validMatch(legacy), false);
     const migrated = migrateV6Match(legacy); assert.ok(migrated && validMatch(migrated));
     assertFreshSupport(migrated);
-    assert.deepEqual(groundState(migrated), { ...before, version: 7 });
+    assert.deepEqual(groundState(migrated), { ...before, version: 8 });
     assert.deepEqual(legacy, before);
     db.entries.set("current", before);
     assert.deepEqual(await loadMatch(), migrated); assert.deepEqual(db.entries.get("current"), before);
@@ -843,11 +843,11 @@ test("legacy v2-v6 schemas reject support kinds and injected new-system fields",
   }
 });
 
-test("version seven saves validate both wallets and bounded independent support clocks", () => {
+test("version eight saves validate both wallets and bounded independent support clocks", () => {
   const state = createMatch("normal", "new-systems-validation", false, "plains");
   state.elapsed = 30;
   state.economy = [{ money: 0, shortage: 12.125 }, { money: 1234.567, shortage: 0 }];
-  state.support = [{ artillery: 60, aircraft: 59.875 }, { artillery: 0, aircraft: 17.5 }];
+  state.support = [{ artillery: 60, aircraft: 9.875 }, { artillery: 0, aircraft: 7.5 }];
   assert.ok(validMatch(state));
   const wallet = { money: 1000, shortage: 0 }, clocks = { artillery: 0, aircraft: 0 };
   const invalidWallets: unknown[] = [undefined, null, {}, [], [wallet], [wallet, wallet, wallet],
@@ -858,6 +858,7 @@ test("version seven saves validate both wallets and bounded independent support 
   for (const economy of invalidWallets) assert.equal(validMatch({ ...state, economy }), false);
   const invalidClocks: unknown[] = [undefined, null, {}, [], [clocks], [clocks, clocks, clocks], [null, clocks], [[], clocks],
     [{ artillery: -1, aircraft: 0 }, clocks], [{ artillery: SUPPORT_PRODUCTION + .01, aircraft: 0 }, clocks],
+    [{ artillery: 0, aircraft: SUPPORT_INTERVALS.aircraft + .01 }, clocks],
     [{ artillery: 0, aircraft: Infinity }, clocks], [{ artillery: 0, aircraft: "20" }, clocks],
     [{ artillery: NaN, aircraft: 0 }, clocks], [{ artillery: 0 }, clocks], new Array(2)];
   for (const support of invalidClocks) assert.equal(validMatch({ ...state, support }), false);
@@ -886,12 +887,12 @@ test("aircraft positions, movement orders and paths cross blocked terrain but re
   }
 });
 
-test("v7 economy, aircraft health and support countdowns continue from the exact saved state", async context => {
+test("v8 economy, aircraft health and support countdowns continue from the exact saved state", async context => {
   const db = memoryDatabase(); replaceGlobal(context, "indexedDB", db.factory);
   const state = createMatch("normal", "support-save-resume", false, "plains");
   state.elapsed = 32; state.nextAi = 10000;
   state.economy = [{ money: .25, shortage: 0 }, { money: 1450.75, shortage: 0 }];
-  state.support = [{ artillery: 59.9, aircraft: 59.95 }, { artillery: 43.25, aircraft: 21.5 }];
+  state.support = [{ artillery: 59.9, aircraft: 9.95 }, { artillery: 43.25, aircraft: 2.5 }];
   const aircraft: Unit = { ...structuredClone(state.units[0]), id: state.nextId++, kind: "aircraft", hp: 13.125,
     x: 8.5, y: 8.5, cooldown: 4.25, stance: "manual", order: { mode: "hold" }, path: [], waypoint: 0 };
   state.units.push(aircraft);
@@ -902,4 +903,65 @@ test("v7 economy, aircraft health and support countdowns continue from the exact
   assert.deepEqual(restored, state);
   assert.ok(validMatch(restored));
   assert.ok(restored.units.find(unit => unit.id === aircraft.id)!.hp < 13.125, "aircraft life resumes instead of refilling");
+});
+
+test("v7 saves retain flight health and reinforcement percentages without replaying or refilling anything", async context => {
+  const db = memoryDatabase(); replaceGlobal(context, "indexedDB", db.factory);
+  for (const map of mapIds) {
+    const state = createMatch("normal", `published-air-v7-${map}`, false, map);
+    state.elapsed = 210; state.nextAi = 215;
+    state.economy = [{ money: 31.125, shortage: 2.25 }, { money: 1650.75, shortage: 0 }];
+    state.support = [{ artillery: 17.5, aircraft: 45 }, { artillery: 59.95, aircraft: 60 }];
+    state.units.push({ ...structuredClone(state.units[0]), id: state.nextId++, kind: "aircraft", hp: 18,
+      stance: "manual", order: { mode: "hold" }, cooldown: 3.5 });
+    const legacy = { ...state, version: 7 as const }, before = structuredClone(legacy);
+    const restored = migrateV7Match(legacy); assert.ok(restored && validMatch(restored));
+    const expected = { ...structuredClone(state), version: 8 as const };
+    expected.units.at(-1)!.hp = 50;
+    expected.support[0].aircraft = 7.5; expected.support[1].aircraft = 10;
+    assert.deepEqual(restored, expected);
+    assert.equal(restored.units.length, legacy.units.length, "migration creates no bonus reinforcement");
+    assert.deepEqual(legacy, before);
+    db.entries.set("current", before); assert.deepEqual(await loadMatch(), expected);
+    assert.deepEqual(db.entries.get("current"), before, "reading the menu does not rewrite the old save");
+    await saveMatch(restored); assert.deepEqual(await loadMatch(), expected);
+    assert.deepEqual(migrateMatch(restored), expected, "current data is never scaled twice");
+  }
+});
+
+test("v7 migration validates historical air health and clocks before accepting the stronger current aircraft", () => {
+  const current = createMatch("normal", "old-air-bounds", false, "plains");
+  current.units.push({ ...structuredClone(current.units[0]), id: current.nextId++, kind: "aircraft", hp: 36 });
+  const legacy = { ...current, version: 7 as const };
+  assert.ok(migrateV7Match(legacy)); assert.equal(validMatch(legacy), false);
+  for (const hp of [0, -1, 36.01, 100, Infinity, NaN]) {
+    assert.equal(migrateV7Match({ ...legacy, units: legacy.units.map(unit => unit.kind === "aircraft" ? { ...unit, hp } : unit) }), null);
+  }
+  for (const aircraft of [-1, 60.01, Infinity, NaN, "10"]) {
+    assert.equal(migrateV7Match({ ...legacy, support: [{ artillery: 0, aircraft }, legacy.support[1]] }), null);
+  }
+  assert.ok(validMatch({ ...current, units: current.units.map(unit => unit.kind === "aircraft" ? { ...unit, hp: 100 } : unit) }));
+});
+
+test("v8 planned routes retain bounded geometry while legacy schemas reject new metadata", async context => {
+  const db = memoryDatabase(); replaceGlobal(context, "indexedDB", db.factory);
+  const state = createMatch("normal", "planned-save", false, "plains");
+  const plan = { axis: [{ x: 60.5, y: 20.5 }, { x: 80.5, y: 25.5 }], width: 12, offset: -6, depth: 2.8 };
+  state.units[0].order = { mode: "route", points: [{ x: 58.5, y: 22.5 }, { x: 78.5, y: 27.5 }], next: 1, plan };
+  await saveMatch(state); assert.deepEqual(await loadMatch(), state);
+  for (const version of [2, 3, 4, 5, 6, 7]) {
+    assert.equal(migrateMatch({ ...state, version }), null, `v${version} cannot smuggle a new route plan`);
+  }
+  for (const invalid of [undefined, null, {}, { ...plan, axis: [] }, { ...plan, axis: new Array(2) },
+    { ...plan, axis: [{ x: WIDTH + 1, y: 0 }] }, { ...plan, width: -1 }, { ...plan, width: 36.01 },
+    { ...plan, offset: 6.01 }, { ...plan, offset: NaN }, { ...plan, depth: -1 }, { ...plan, depth: 841 }]) {
+    const units = state.units.map((unit, i) => i ? unit : { ...unit, order: { ...state.units[0].order, plan: invalid } });
+    assert.equal(validMatch({ ...state, units }), false);
+  }
+  const old = { ...createMatch("normal", "old-plan", false, "plains"), version: 7 };
+  old.units[0].order = { mode: "route", points: [{ x: 20.5, y: 20.5 }], next: 0 };
+  assert.ok(migrateV7Match(old));
+  assert.equal(migrateV7Match({ ...old, units: old.units.map((unit, i) => i ? unit : {
+    ...unit, order: { ...unit.order, plan: undefined },
+  }) }), null);
 });

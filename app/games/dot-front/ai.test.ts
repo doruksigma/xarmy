@@ -22,8 +22,11 @@ const fixture = (army: Unit[], cities: City[], level: Match["difficulty"] = "nor
   match.nextId = Math.max(0, ...army.map((unit) => unit.id)) + 1;
   return match;
 };
-const advance = (match: Match, seconds: number) => {
-  for (let i = 0; i < Math.round(seconds / STEP); i++) step(match, STEP, [], decide);
+const advance = (match: Match, seconds: number, freezeAircraft = false) => {
+  for (let i = 0; i < Math.round(seconds / STEP); i++) {
+    if (freezeAircraft) for (const clocks of match.support) clocks.aircraft = 0;
+    step(match, STEP, [], decide);
+  }
 };
 
 test("difficulty changes decisions without accelerating production or increasing troop stats", () => {
@@ -188,12 +191,13 @@ test("AI rescue intentions never resurrect soldiers eliminated by a completed en
   assert.ok(match.units.every(unit => passable(unit, match.map)));
 });
 
-test("AI cannot produce an automatic reinforcement before sixty simulation seconds", () => {
+test("AI cannot produce an ordinary city reinforcement before sixty simulation seconds", () => {
   const match = fixture([soldier(1, 2, 110.5, 16.5)], [city(0, 2, 110.5, 16.5), city(1, 1, 15.5, 70.5)]);
   const nextId = match.nextId;
-  advance(match, CITY_PRODUCTION - STEP); assert.equal(match.nextId, nextId);
+  advance(match, CITY_PRODUCTION - STEP);
+  assert.ok(!match.units.some(unit => unit.id >= nextId && (unit.kind === "light" || unit.kind === "heavy")));
   advance(match, STEP);
-  assert.ok(match.units.some((unit) => unit.team === 2 && unit.id >= nextId));
+  assert.ok(match.units.some((unit) => unit.team === 2 && unit.id >= nextId && (unit.kind === "light" || unit.kind === "heavy")));
 });
 
 test("tutorial AI waits for the interactive lessons to finish", () => {
@@ -314,16 +318,16 @@ test("isolated and neutral cities receive no AI production edits", () => {
 });
 
 test("all four AI cities produce once at their own minute boundary", () => {
-  // Keep capacity available for the separate pair of automatic support units
-  // as well as this city wave; exhausted supply has its own blocking tests.
+  // Isolate the four city clocks from the faster aircraft supply demand.
+  // The six-map production suite separately verifies their combined waves.
   const army = Array.from({ length: 4 }, (_, index) => soldier(index + 1, 2, 110.5, 10.5 + index * 2));
   const match = fixture(army, [city(0, 2, 105.5, 5.5), city(1, 2, 115.5, 25.5),
     city(2, 2, 125.5, 45.5), city(3, 2, 135.5, 65.5), city(4, 1, 15.5, 75.5)]);
-  advance(match, CITY_PRODUCTION - STEP);
+  advance(match, CITY_PRODUCTION - STEP, true);
   assert.equal(match.units.filter(unit => unit.team === 2).length, 4);
-  advance(match, STEP);
+  advance(match, STEP, true);
   assert.equal(match.units.filter(unit => unit.team === 2 &&
     (unit.kind === "light" || unit.kind === "heavy")).length, 8,
-  "all four independent city recruits arrive alongside the separate support wave");
+  "all four independent city recruits arrive when capacity is available");
   assert.ok(match.cities.filter(city => city.owner === 2).every(city => city.build?.elapsed === 0));
 });
