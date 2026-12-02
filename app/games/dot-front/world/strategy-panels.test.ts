@@ -7,9 +7,10 @@ import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import { units } from "../config";
+import { CITY_PRODUCTION, units } from "../config";
 import { soldiersInUnit } from "../manpower";
-import { createWorldGame } from "./engine";
+import { createWorldGame, MAX_WORLD_UNITS, worldRecruitmentPoint } from "./engine";
+import { worldPositionSupplied } from "./logistics";
 import { worldCopy as copy } from "./copy";
 import type { WorldArmyGroup, WorldUnit } from "./types";
 
@@ -83,4 +84,28 @@ test("campaign header retains the country identity and speed/pause controls insi
   assert.ok(header.includes("copy.speed") && header.includes("copy.pause"));
   assert.ok(header.includes("flagOf(viewer)") && header.includes("nameOf(viewer)"));
   assert.ok(source.text.indexOf(header) < canvasAt);
+});
+
+test("city preparation shows a ready queue instead of zero seconds and distinguishes the shared world limit", () => {
+  const game = createWorldGame("turkey");
+  const city = game.cities.find(city => {
+    if (city.owner !== "turkey") return false;
+    const point = worldRecruitmentPoint(game, "turkey", city);
+    return point && worldPositionSupplied(game, "turkey", point);
+  })!;
+  assert.ok(city);
+  while (game.units.length < MAX_WORLD_UNITS) game.units.push(army(1000 + game.units.length, units.light.hp, "germany"));
+  const base = { game, viewer: "turkey", targetId: "turkey", selectedCity: city, canCommand: true, hasSelected: false,
+    command: noop, onChoose: noop, onFocus: noop, onSend: noop };
+  city.production = CITY_PRODUCTION;
+  const ready = render("DiplomacyPanel", base);
+  assert.ok(ready.includes(copy.productionReady)); assert.match(ready, /600 ordu dünya sınırı dolu/);
+  assert.doesNotMatch(ready, /Hazırlığın bitmesine: 0 sn/);
+  city.production = CITY_PRODUCTION - 18;
+  const preparing = render("DiplomacyPanel", base);
+  assert.ok(preparing.includes(`${copy.productionCountdown}: 18 sn`));
+  assert.ok(!preparing.includes(copy.productionReady)); assert.match(preparing, /600 ordu dünya sınırı dolu/);
+  game.units.pop(); city.production = CITY_PRODUCTION;
+  const vacancy = render("DiplomacyPanel", base);
+  assert.ok(vacancy.includes(copy.productionReady)); assert.doesNotMatch(vacancy, /600 ordu dünya sınırı dolu/);
 });

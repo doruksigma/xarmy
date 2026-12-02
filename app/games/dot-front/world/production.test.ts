@@ -45,7 +45,7 @@ test("scarce world army vacancies rotate between ready countries and survive a r
   assert.deepEqual(resumed, game);
 });
 
-test("a ready expensive support request reserves its turn until supply opens, then city recruitment resumes", () => {
+test("a ready expensive support request cannot block an affordable city and keeps its own progress", () => {
   const game = fixture(), city = lightCity(game, "germany"), capacity = worldLogistics(game, "germany").capacity;
   // This checks ordinary queue fairness after the country's protected opening
   // ground/artillery deployments have already completed.
@@ -59,15 +59,78 @@ test("a ready expensive support request reserves its turn until supply opens, th
   assert.equal(game.nextId, before);
   assert.equal(game.countries.germany.productionCursor, cities.length);
   stepWorld(game, WORLD_STEP);
-  assert.equal(city.production, CITY_PRODUCTION);
-  assert.equal(game.nextId, before, "newly ready cheap infantry cannot jump the support request");
+  assert.equal(city.production, 0);
+  assert.equal(game.nextId, before + 1, "ready affordable infantry takes precedence over blocked support");
+  assert.equal(game.units.at(-1)!.kind, "light");
+  assert.equal(game.countries.germany.artillery, 60);
   const status = worldProductionSummary(game, "germany");
   assert.equal(status.reason, "supply"); assert.equal(status.nextKind, "artillery"); assert.equal(status.neededSupply, 3);
-  game.units.shift(); stepWorld(game, WORLD_STEP);
+  game.units.splice(0, 2); stepWorld(game, WORLD_STEP);
   assert.equal(game.units.at(-1)!.kind, "artillery"); assert.equal(game.countries.germany.artillery, 0);
-  assert.equal(city.production, CITY_PRODUCTION);
-  game.units.shift(); stepWorld(game, WORLD_STEP);
-  assert.equal(game.units.at(-1)!.kind, "light"); assert.equal(city.production, 0);
+  assert.equal(city.production, WORLD_STEP);
+});
+
+test("all affordable ready cities recruit once at their exact minute boundary when room remains", () => {
+  const game = fixture(), own = game.cities.filter(city => city.owner === "germany");
+  game.elapsed = CITY_PRODUCTION - WORLD_STEP;
+  for (const city of own) city.production = game.elapsed;
+  const before = game.nextId;
+  stepWorld(game, WORLD_STEP / 2);
+  assert.equal(game.nextId, before, "59.95 seconds is not a completed minute");
+  stepWorld(game, WORLD_STEP / 2);
+  assert.equal(game.nextId, before + own.length);
+  assert.equal(game.units.filter(unit => unit.country === "germany").length, own.length);
+  assert.ok(own.every(city => city.production === 0));
+  stepWorld(game, WORLD_STEP);
+  assert.equal(game.nextId, before + own.length, "the completed wave cannot run twice on the following frame");
+  assert.ok(own.every(city => city.production === WORLD_STEP));
+});
+
+test("an unaffordable heavy city does not block a later light city or consume its ready clock", () => {
+  const game = fixture(), light = lightCity(game, "germany"), heavy = game.cities.find(city => city.owner === "germany" && city !== light)!;
+  light.recruit = "light"; heavy.recruit = "heavy";
+  light.production = heavy.production = CITY_PRODUCTION;
+  game.countries.germany.recruitmentMilestones = 3;
+  game.countries.germany.productionCursor = cities.findIndex(city => city.id === heavy.id);
+  const capacity = worldLogistics(game, "germany").capacity;
+  while (worldLogistics(game, "germany").used < capacity - 1) soldier(game, "germany", light);
+  assert.equal(worldProductionSummary(game, "germany").nextKind, "light", "HUD uses the same feasible city selection as production");
+  assert.equal(worldProductionSummary(game, "germany").reason, "ready");
+  const before = game.nextId; stepWorld(game, WORLD_STEP);
+  assert.equal(game.nextId, before + 1); assert.equal(game.units.at(-1)!.kind, "light");
+  assert.equal(light.production, 0); assert.equal(heavy.production, CITY_PRODUCTION);
+});
+
+test("at600 ready cities wait, then exactly the freed slots recruit cities before any country's support after restore", () => {
+  const game = fixture(), usa = game.cities.find(city => city.owner === "usa")!;
+  const ready = ["germany", "france"].flatMap(id => game.cities.filter(city => city.owner === id).slice(0, 2));
+  for (const state of Object.values(game.countries)) state.recruitmentMilestones = 3;
+  for (const city of ready) { city.production = CITY_PRODUCTION; city.recruit = "light"; }
+  for (const id of ["germany", "france", "uk"]) {
+    game.countries[id].artillery = 60; game.countries[id].aircraft = 10;
+  }
+  game.productionCursor = countries.findIndex(country => country.id === "uk");
+  while (game.units.length < MAX_WORLD_UNITS) soldier(game, "usa", usa);
+  const before = game.nextId; stepWorld(game, WORLD_STEP);
+  assert.equal(game.nextId, before); assert.equal(game.units.length, MAX_WORLD_UNITS);
+  assert.ok(ready.every(city => city.production === CITY_PRODUCTION));
+  assert.equal(worldProductionSummary(game, "germany").reason, "world-limit");
+  const restored = unpackWorld(JSON.parse(JSON.stringify(packWorld(game)))); assert.ok(restored);
+  for (const state of [game, restored]) {
+    state.units.splice(0, 3);
+    stepWorld(state, WORLD_STEP);
+    assert.equal(state.units.length, MAX_WORLD_UNITS); assert.equal(state.nextId, before + 3);
+    const newUnits = state.units.filter(unit => unit.id >= before);
+    assert.equal(newUnits.length, 3); assert.ok(newUnits.every(unit => unit.kind === "light"));
+    assert.deepEqual(new Set(newUnits.map(unit => unit.country)), new Set(["germany", "france"]), "both countries take turns before either repeats");
+    assert.equal(state.cities.filter(city => ready.some(source => source.id === city.id) && city.production === 0).length, 3);
+    for (const id of ["germany", "france", "uk"]) {
+      assert.equal(state.countries[id].artillery, 60); assert.equal(state.countries[id].aircraft, 10);
+    }
+    stepWorld(state, WORLD_STEP);
+    assert.equal(state.nextId, before + 3, "no extra birth while the world is full again");
+  }
+  assert.deepEqual(restored, game);
 });
 
 test("support can use another owned rear city when the capital's local ground has fallen", () => {
@@ -156,7 +219,7 @@ test("paused legacy surrenders do not show fallen countries as active diplomatic
   assert.equal(worldProductionSummary(game, "poland").reason, "capitulated");
 });
 
-test("opening ground and artillery supply cannot be spent by an earlier ready aircraft", () => {
+test("opening reservations block early aircraft but never block affordable ready cities", () => {
   const game = fixture(), city = lightCity(game, "germany"), capacity = worldLogistics(game, "germany").capacity;
   for (const state of Object.values(game.countries)) state.recruitmentMilestones = 3;
   game.countries.germany.recruitmentMilestones = 0;
@@ -169,8 +232,11 @@ test("opening ground and artillery supply cannot be spent by an earlier ready ai
   for (const own of game.cities) if (own.owner === "germany") own.production = CITY_PRODUCTION;
   game.countries.germany.artillery = 60;
   stepWorld(game, WORLD_STEP);
-  assert.deepEqual(game.units.filter(unit => unit.id >= nextId).map(unit => unit.kind), ["light", "artillery"]);
-  assert.equal(game.countries.germany.recruitmentMilestones, 3);
+  const recruits = game.units.filter(unit => unit.id >= nextId);
+  assert.ok(recruits.length > 1);
+  assert.ok(recruits.every(unit => unit.kind === "light" || unit.kind === "heavy"));
+  assert.equal(game.countries.germany.recruitmentMilestones, 1);
+  assert.equal(game.countries.germany.artillery, 60);
   assert.equal(game.countries.germany.aircraft, 10);
   assert.equal(worldLogistics(game, "germany").used, capacity);
 });

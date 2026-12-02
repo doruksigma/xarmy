@@ -542,8 +542,8 @@ function recruitmentProtection(game: WorldGame, country: string, local: readonly
     slots: Number(Boolean(ground)) + Number(artillery) };
 }
 
-function protectedRequest(requests: readonly RecruitmentRequest[], protection: RecruitmentProtection): RecruitmentRequest | undefined {
-  return (protection.ground && requests.find(request => request.city?.id === protection.ground!.id)) ||
+function preferredRequest(requests: readonly RecruitmentRequest[], protection: RecruitmentProtection): RecruitmentRequest | undefined {
+  return requests.find(request => request.city) ||
     (protection.artillery && requests.find(request => request.kind === "artillery")) || requests[0];
 }
 
@@ -552,14 +552,22 @@ function recruitmentWait(game: WorldGame, request: RecruitmentRequest, used: num
   if (game.units.length >= MAX_WORLD_UNITS) return "world-limit";
   const cost = units[request.kind].supply;
   if (used + cost > capacity) return "supply";
-  const ground = (request.kind === "light" || request.kind === "heavy") && Boolean(protection.ground);
+  // A ready city's actual capacity is sufficient. Opening support reservations
+  // must never take its place or block a different affordable city.
+  if (request.city) return null;
   const artillery = request.kind === "artillery" && protection.artillery;
-  const remainingSupply = protection.supply - (ground ? protection.groundCost : artillery ? units.artillery.supply : 0);
+  const remainingSupply = protection.supply - (artillery ? units.artillery.supply : 0);
   if (used + cost + remainingSupply > capacity) return "reserved";
   // Protected requests still take scarce real vacancies in legacy full worlds;
   // unfulfilled reservations cannot deadlock one another when space is tight.
-  if (!ground && !artillery && MAX_WORLD_UNITS - game.units.length <= reservedSlots) return "reserved";
+  if (!artillery && MAX_WORLD_UNITS - game.units.length <= reservedSlots) return "reserved";
   return null;
+}
+
+function feasibleRequest(game: WorldGame, requests: readonly RecruitmentRequest[], used: number, capacity: number,
+  protection: RecruitmentProtection, reservedSlots: number, citiesOnly?: boolean): RecruitmentRequest | undefined {
+  return preferredRequest(requests.filter(request => (citiesOnly === undefined || Boolean(request.city) === citiesOnly) &&
+    !recruitmentWait(game, request, used, capacity, protection, reservedSlots)), protection);
 }
 
 export function worldProductionSummary(game: WorldGame, country: string) {
@@ -569,9 +577,9 @@ export function worldProductionSummary(game: WorldGame, country: string) {
   const requests = recruitmentRequests(game, country, land, false);
   const local = land.filter(city => recruitableCity(game, country, city));
   const protection = recruitmentProtection(game, country, local, logistics.used, logistics.capacity);
-  const next = protectedRequest(requests.filter(request => units[request.kind].supply <= logistics.capacity), protection);
+  const possible = requests.filter(request => units[request.kind].supply <= logistics.capacity);
   let reservedSlots = 0;
-  if (next) {
+  if (possible.length) {
     const groups = countryGroups(game);
     for (const other of countries) {
       const owned = groups.cities.get(other.id) ?? [], local = owned.filter(city => recruitableCity(game, other.id, city));
@@ -579,6 +587,7 @@ export function worldProductionSummary(game: WorldGame, country: string) {
       reservedSlots += recruitmentProtection(game, other.id, local, used, owned.length * 5).slots;
     }
   }
+  const next = feasibleRequest(game, possible, logistics.used, logistics.capacity, protection, reservedSlots) ?? preferredRequest(possible, protection);
   const ready = readyCities > 0 || state.artillery + 1e-6 >= SUPPORT_INTERVALS.artillery || state.aircraft + 1e-6 >= SUPPORT_INTERVALS.aircraft;
   const reason = state.capitulated ? "capitulated" : !land.length ? "no-cities" : !ready ? "recruiting"
     : !next ? land.some(city => worldRecruitmentPoint(game, country, city)) ? "supply-link" : "occupied" : recruitmentWait(game, next, logistics.used, logistics.capacity, protection, reservedSlots) ?? "ready";
@@ -606,39 +615,37 @@ function production(game: WorldGame, dt: number, groups: WorldGroups) {
     active.set(index, { id, land, local, capacity, used, protection,
       requests: recruitmentRequests(game, id, local, false).filter(request => units[request.kind].supply <= capacity) });
   }
-  // One country takes one free slot, then the next country gets its turn. A
-  // saved cursor prevents atlas ordering or support timers monopolizing slots.
+  // Every country gets a chance at ready city recruitment before any national
+  // support. Saved country/city cursors keep scarce vacancies rotating fairly.
   while (game.units.length < MAX_WORLD_UNITS) {
     let recruited = false;
     const start = game.productionCursor ?? 0;
-    for (let offset = 0; offset < countries.length; offset++) {
-      const index = (start + offset) % countries.length, queue = active.get(index);
-      const request = queue && protectedRequest(queue.requests, queue.protection);
-      if (!queue || !request) continue;
-      const waiting = recruitmentWait(game, request, queue.used, queue.capacity, queue.protection, reservedSlots);
-      if (waiting) {
-        if (waiting !== "reserved") game.countries[queue.id].productionCursor = request.slot;
-        continue;
+    for (const citiesOnly of [true, false]) {
+      for (let offset = 0; offset < countries.length; offset++) {
+        const index = (start + offset) % countries.length, queue = active.get(index);
+        const request = queue && feasibleRequest(game, queue.requests, queue.used, queue.capacity, queue.protection, reservedSlots, citiesOnly);
+        if (!queue || !request) continue;
+        // Tactical rear-city ranking is only needed when a support army can
+        // actually spawn, not every step while supply or the world limit is full.
+        const source = request.city ?? recruitmentRequests(game, queue.id, queue.land).find(item => item.slot === request.slot)?.source;
+        const requestIndex = queue.requests.indexOf(request);
+        if (!source) { queue.requests.splice(requestIndex, 1); continue; }
+        const unit = spawn(game, queue.id, request.kind, source);
+        if (!unit) { queue.requests.splice(requestIndex, 1); continue; }
+        queue.requests.splice(requestIndex, 1); queue.used += units[request.kind].supply;
+        if (request.city) request.city.production = 0;
+        else if (request.kind === "artillery" || request.kind === "aircraft") game.countries[queue.id][request.kind] = 0;
+        const milestone = request.kind === "light" || request.kind === "heavy" ? 1 : request.kind === "artillery" ? 2 : 0;
+        if (milestone) game.countries[queue.id].recruitmentMilestones = (game.countries[queue.id].recruitmentMilestones ?? 0) | milestone;
+        const before = queue.protection.slots;
+        queue.protection = recruitmentProtection(game, queue.id, queue.local, queue.used, queue.capacity);
+        reservedSlots += queue.protection.slots - before;
+        game.countries[queue.id].productionCursor = (request.slot + 1) % RECRUITMENT_SLOTS;
+        game.productionCursor = (index + 1) % countries.length;
+        recruited = true;
+        break;
       }
-      // Tactical rear-city ranking is only needed when a support army can
-      // actually spawn, not every step while supply or the world limit is full.
-      const source = request.city ?? recruitmentRequests(game, queue.id, queue.land).find(item => item.slot === request.slot)?.source;
-      const requestIndex = queue.requests.indexOf(request);
-      if (!source) { queue.requests.splice(requestIndex, 1); continue; }
-      const unit = spawn(game, queue.id, request.kind, source);
-      if (!unit) { queue.requests.splice(requestIndex, 1); continue; }
-      queue.requests.splice(requestIndex, 1); queue.used += units[request.kind].supply;
-      if (request.city) request.city.production = 0;
-      else if (request.kind === "artillery" || request.kind === "aircraft") game.countries[queue.id][request.kind] = 0;
-      const milestone = request.kind === "light" || request.kind === "heavy" ? 1 : request.kind === "artillery" ? 2 : 0;
-      if (milestone) game.countries[queue.id].recruitmentMilestones = (game.countries[queue.id].recruitmentMilestones ?? 0) | milestone;
-      const before = queue.protection.slots;
-      queue.protection = recruitmentProtection(game, queue.id, queue.local, queue.used, queue.capacity);
-      reservedSlots += queue.protection.slots - before;
-      game.countries[queue.id].productionCursor = (request.slot + 1) % RECRUITMENT_SLOTS;
-      game.productionCursor = (index + 1) % countries.length;
-      recruited = true;
-      break;
+      if (recruited) break;
     }
     if (!recruited) break;
   }

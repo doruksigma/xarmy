@@ -6,7 +6,7 @@ import type { Kind } from "../config";
 import type { WorldCommand } from "./commands";
 import type { WorldArmyGroup, WorldCity, WorldGame, WorldOptions, WorldOfferKind, WorldOffer, WorldUnit } from "./types";
 import { countries } from "./geography";
-import { countryAlive, warBetween, worldRecruitmentPoint } from "./engine";
+import { countryAlive, MAX_WORLD_UNITS, warBetween, worldRecruitmentPoint } from "./engine";
 import { allied, passageAllowed, treatyBlocksWar, treatyDecision } from "./treaties";
 import { worldPointVisible } from "./visibility";
 import { worldPositionSupplied } from "./logistics";
@@ -164,12 +164,12 @@ export function DiplomacyPanel({ game, viewer, targetId, selectedCity, canComman
     {selectedCity && <div className={styles.cityInfo}><strong>{selectedCity.name}</strong>{visibleCity ? <>
       <span>{copy.ownedBy}: {nameOf(selectedCity.owner)}</span>
       {selectedCity.owner === viewer && <>
-        <span>{copy.production}: {remaining(CITY_PRODUCTION - selectedCity.production)}</span>
+        <span>{selectedCity.production + 1e-6 >= CITY_PRODUCTION ? copy.productionReady : `${copy.productionCountdown}: ${remaining(CITY_PRODUCTION - selectedCity.production)}`}</span>
         <progress aria-label={copy.production} max={CITY_PRODUCTION} value={selectedCity.production} />
         <label>{copy.recruitmentChoice}<select value={selectedCity.recruit ?? "auto"} disabled={!canCommand} onChange={event => command({ kind: "production", cityId: selectedCity.id, recruit: event.target.value as Kind | "auto" })}>
           <option value="auto">{copy.automaticRecruit}</option>{(["light", "heavy", "artillery", "aircraft"] as const).map(kind => <option key={kind} value={kind}>{copy[kind]}</option>)}
         </select></label><p>{copy.recruitmentHelp}</p>
-        {!recruitPoint ? <p>{copy.cityGroundLost}</p> : !citySupplied ? <p role="status">{copy.citySupplyLost}</p> : null}
+        {!recruitPoint ? <p>{copy.cityGroundLost}</p> : !citySupplied ? <p role="status">{copy.citySupplyLost}</p> : game.units.length >= MAX_WORLD_UNITS ? <p role="status">{copy.productionReasons["world-limit"]}</p> : null}
       </>}
       <button disabled={!canCommand || !hasSelected} onClick={onSend}>{copy.sendHere}</button>
     </> : <p>{copy.hiddenIntel}</p>}</div>}
