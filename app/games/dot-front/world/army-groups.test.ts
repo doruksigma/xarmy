@@ -222,6 +222,88 @@ test("group decisions wait three seconds and ignore sub-cell target jitter", () 
   assert.equal(h.calls.length, 2);
 });
 
+test("settled groups defer reservations and geometry but still clean dead members before their next deadline", () => {
+  const game = fixture(), army = Array.from({ length: 24 }, (_, index) => soldier(game, index < 12 ? "germany" : "poland", index < 12 ? 40.25 : 60.25, 25.25 + index));
+  for (const unit of army) group(game, [unit]);
+  for (const current of game.groups!) current.nextUpdate = GROUP_UPDATE_INTERVAL;
+  let positionReads = 0;
+  for (const unit of army) {
+    const x = unit.x;
+    Object.defineProperty(unit, "x", { get() { positionReads++; return x; }, configurable: true });
+  }
+  const originalGroups = game.groups, originalIds = game.groups!.map(current => current.ids);
+  const h = hooks(game, { visible: () => { throw new Error("No geometry is due"); }, allowed: () => { throw new Error("No geometry is due"); } });
+  for (let frame = 1; frame < 90; frame++) { game.elapsed = frame / 30; updateArmyGroups(game, h.values); }
+  assert.equal(positionReads, 0, "idle steps must not build destination reservations");
+  assert.equal(h.calls.length, 0); assert.equal(game.groups, originalGroups);
+  assert.ok(game.groups!.every((current, index) => current.ids === originalIds[index]), "unchanged membership does not allocate new arrays every step");
+  army[0].hp = 0; updateArmyGroups(game, h.values);
+  assert.equal(groupForUnit(game, army[0].id), undefined); assert.equal(game.groups!.length, 23);
+});
+
+test("defense skips unused city danger and same-country retreat groups share only current-step perception", () => {
+  const game = fixture(), army = Array.from({ length: 4 }, (_, index) => soldier(game, "germany", 40.25, 34.25 + index * 4));
+  const ids = army.map(unit => group(game, [unit]));
+  const enemies = Array.from({ length: 40 }, (_, index) => soldier(game, "poland", 52.25 + index % 10, 28.25 + Math.floor(index / 10) * 7));
+  game.cities = Array.from({ length: 20 }, (_, index) => ({ ...game.cities[0], id: `city-${index}`, x: 24.25 + index % 5 * 5, y: 24.25 + Math.floor(index / 5) * 12 }));
+  let visibleCalls = 0, coordinateReads = 0;
+  for (const city of game.cities) {
+    const x = city.x;
+    Object.defineProperty(city, "x", { get() { coordinateReads++; return x; }, configurable: true });
+  }
+  const h = hooks(game, { visible: () => { visibleCalls++; return true; } });
+  for (const id of ids) orderArmyGroup(game, "germany", id, "defend", line);
+  updateArmyGroups(game, h.values);
+  assert.equal(visibleCalls, enemies.length); assert.equal(coordinateReads, 0, "a drawn defense line never uses a safe rear city");
+  for (const id of ids) orderArmyGroup(game, "germany", id, "retreat");
+  game.elapsed = .1; visibleCalls = 0; coordinateReads = 0;
+  updateArmyGroups(game, h.values);
+  assert.equal(visibleCalls, enemies.length, "visibility is shared only within this update");
+  assert.ok(coordinateReads <= game.cities.length * enemies.length + game.cities.length * ids.length + ids.length * 2,
+    `one threat calculation per city/enemy pair, including all four groups: ${coordinateReads}`);
+  const previous = coordinateReads;
+  game.elapsed += GROUP_UPDATE_INTERVAL; updateArmyGroups(game, h.values);
+  assert.equal(visibleCalls, enemies.length * 2); assert.ok(coordinateReads > previous, "later decisions reread cities and foes instead of using stale fog data");
+});
+
+test("shared planner exhaustion defers group geometry and obeys the remaining global path budget", () => {
+  const game = fixture(), army = Array.from({ length: 4 }, (_, index) => soldier(game, "germany", 40.25, 32.25 + index * 4)), id = group(game, army);
+  soldier(game, "poland", 60.25, 40.25);
+  orderArmyGroup(game, "germany", id, "defend", line);
+  let remaining = 0, visibleCalls = 0;
+  const h = hooks(game, { remainingPlans: () => remaining, visible: () => { visibleCalls++; return true; },
+    move: () => { remaining--; return true; } });
+  updateArmyGroups(game, h.values); assert.equal(visibleCalls, 0);
+  assert.ok(army.every(unit => unit.nextOrder === 0));
+  remaining = 2; game.elapsed = .1; updateArmyGroups(game, h.values);
+  assert.equal(remaining, 0); assert.equal(army.filter(unit => unit.nextOrder > 0).length, 2);
+  assert.equal(visibleCalls, 1);
+  remaining = 4; game.elapsed = .2; updateArmyGroups(game, h.values);
+  assert.equal(remaining, 2); assert.ok(army.every(unit => unit.nextOrder > 0));
+});
+
+test("a moved line reaching a soldier stops its obsolete destination instead of marching away", () => {
+  const game = fixture(), unit = soldier(game), id = group(game, [unit]);
+  orderArmyGroup(game, "germany", id, "defend", [{ x: 47.25, y: 40.25 }]);
+  const h = hooks(game); updateArmyGroups(game, h.values);
+  assert.equal(unit.order.mode, "move"); assert.equal(h.calls.length, 1);
+  game.groups![0].line = [{ x: unit.x + .5, y: unit.y }];
+  game.elapsed = GROUP_UPDATE_INTERVAL; updateArmyGroups(game, h.values);
+  assert.equal(unit.order.mode, "hold"); assert.equal(unit.path.length, 0);
+  assert.equal(h.calls.length, 1, "holding a reached slot consumes no path search");
+});
+
+test("an advancing soldier already at its safe rear cancels its old march and remains defensive after supply loss", () => {
+  const game = fixture(), unit = soldier(game, "germany", 30.25, 40.25), id = group(game, [unit]);
+  let supplied = true;
+  orderArmyGroup(game, "germany", id, "advance", [{ x: 47.25, y: 40.25 }]);
+  const h = hooks(game, { supplied: () => supplied }); updateArmyGroups(game, h.values);
+  assert.equal(unit.order.mode, "move"); assert.equal(unit.stance, "attack");
+  supplied = false; game.elapsed = GROUP_UPDATE_INTERVAL; updateArmyGroups(game, h.values);
+  assert.equal(unit.order.mode, "hold"); assert.equal(unit.stance, "defend"); assert.equal(unit.path.length, 0);
+  assert.equal(h.calls.length, 1);
+});
+
 test("new maneuver orders clear manual entrenchment intent while hold can preserve it", () => {
   const game = fixture(), unit = soldier(game), id = group(game, [unit]);
   unit.entrenching = true; unit.groupPaused = true;

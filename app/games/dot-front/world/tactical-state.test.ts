@@ -117,13 +117,21 @@ test("group saves enforce live same-country exclusive membership, bounded lines 
 
 test("cleanup removes dead, transferred and capitulated memberships before the next save", () => {
   const game = tacticalFixture(), members = [...game.groups![0].ids];
+  const groups = game.groups, ids = game.groups![0].ids, unchanged = structuredClone(game.groups);
+  for (let step = 0; step < 90; step++) cleanWorldGroups(game);
+  assert.equal(game.groups, groups); assert.equal(game.groups![0].ids, ids);
+  assert.deepEqual(game.groups, unchanged, "idle cleanup preserves both values and existing arrays");
   game.units.find(unit => unit.id === members[0])!.hp = 0;
   cleanWorldGroups(game);
   assert.deepEqual(game.groups![0].ids, [members[1]]);
+  assert.equal(game.groups, groups); assert.equal(game.groups![0].ids, ids);
   game.units = game.units.filter(unit => unit.hp > 0);
   assert.ok(validWorld(game));
   game.units.find(unit => unit.id === members[1])!.country = "france";
   cleanWorldGroups(game); assert.deepEqual(game.groups, []); assert.ok(validWorld(game));
+  assert.equal(game.groups, groups);
+  Object.defineProperty(game, "units", { get() { throw new Error("Empty groups must not scan the army"); } });
+  assert.doesNotThrow(() => cleanWorldGroups(game));
   const fresh = tacticalFixture(); fresh.countries.germany.capitulated = true;
   cleanWorldGroups(fresh); assert.deepEqual(fresh.groups, []);
 });

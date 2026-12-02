@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Point } from "../config";
 import { units } from "../config";
 import { applyWorldCommand } from "./commands";
-import { createWorldGame, stepWorld, WORLD_STEP, warBetween } from "./engine";
+import { createWorldGame, issueWorldMove, issueWorldPlan, stepWorld, WORLD_STEP, warBetween } from "./engine";
 import { groupForUnit } from "./army-groups";
 import { CELL, COLS, ROWS, cellPoint, countryIndexById, initialOwners, ownerAt, worldCell, worldLineClear } from "./geography";
 import { packWorld, unpackWorld } from "./online-protocol";
@@ -83,6 +83,74 @@ test("real individual move, plan and stance commands suspend group control until
   assert.ok(army.every(unit => groupForUnit(game, unit.id)?.id === current.id));
   applyWorldCommand(game, "germany", { kind: "group-order", groupId: current.id, order: "hold" });
   assert.ok(army.every(unit => !unit.groupPaused && unit.order.mode === "hold" && unit.path.length === 0));
+});
+
+test("unreachable individual moves and plans preserve the existing group task and entrenchment intent", () => {
+  const game = fixture(), unit = troop(game, { x: home.x + 1, y: home.y + 2 }), current = group(game, [unit]);
+  applyWorldCommand(game, "germany", { kind: "group-order", groupId: current.id, order: "defend", line: [{ x: home.x + 7, y: home.y + 2 }] });
+  stepWorld(game, WORLD_STEP);
+  assert.equal(unit.order.mode, "move"); unit.entrenching = true;
+  const before = structuredClone(unit), path = unit.path, order = unit.order;
+  const unreachable = { x: 1, y: 1 }, axis = [{ x: 2, y: 2 }, unreachable];
+  assert.equal(issueWorldMove(game, [unit.id], unreachable), false);
+  assert.deepEqual(unit, before); assert.equal(unit.path, path); assert.equal(unit.order, order);
+  assert.equal(issueWorldPlan(game, [unit.id], axis), false);
+  assert.deepEqual(unit, before); assert.equal(unit.path, path); assert.equal(unit.order, order);
+  // Network commands are acknowledged even if no selected unit can execute;
+  // they must have the same no-mutation behavior as direct engine commands.
+  assert.equal(applyWorldCommand(game, "germany", { kind: "move", ids: [unit.id], point: unreachable }), true);
+  assert.equal(applyWorldCommand(game, "germany", { kind: "plan", ids: [unit.id], axis }), true);
+  assert.deepEqual(unit, before); assert.equal(unit.groupPaused, false);
+});
+
+test("mixed ground and air selections suspend group control only for units that can execute the move or plan", () => {
+  for (const command of ["move", "plan"] as const) {
+    const game = fixture(), ground = troop(game, { x: home.x + 1, y: home.y + 2 }), air = troop(game, { x: home.x + 1, y: home.y + 4 });
+    air.kind = "aircraft"; air.hp = units.aircraft.hp;
+    const current = group(game, [ground, air]);
+    applyWorldCommand(game, "germany", { kind: "group-order", groupId: current.id, order: "defend", line: [{ x: home.x + 7, y: home.y + 2 }, { x: home.x + 7, y: home.y + 4 }] });
+    stepWorld(game, WORLD_STEP);
+    ground.entrenching = true;
+    const before = structuredClone(ground), path = ground.path, order = ground.order;
+    const ids = [ground.id, air.id], point = { x: 1, y: 1 };
+    const accepted = command === "move" ? issueWorldMove(game, ids, point) : issueWorldPlan(game, ids, [{ x: 2, y: 2 }, point]);
+    assert.equal(accepted, true); assert.equal(air.groupPaused, true);
+    assert.equal(air.order.mode, command === "move" ? "move" : "route");
+    assert.deepEqual(ground, before); assert.equal(ground.groupPaused, false);
+    assert.equal(ground.path, path); assert.equal(ground.order, order);
+    assert.equal(groupForUnit(game, ground.id)?.id, current.id); assert.equal(groupForUnit(game, air.id)?.id, current.id);
+  }
+});
+
+test("a valid already-completed offensive plan cancels an old march and retains its completed route state", () => {
+  const game = fixture(), unit = troop(game, { x: home.x + 5, y: home.y + 2 }), current = group(game, [unit]);
+  applyWorldCommand(game, "germany", { kind: "group-order", groupId: current.id, order: "defend", line: [{ x: home.x + 7, y: home.y + 2 }] });
+  stepWorld(game, WORLD_STEP);
+  assert.equal(String(unit.order.mode), "move");
+  const position = { x: unit.x, y: unit.y };
+  assert.equal(issueWorldPlan(game, [unit.id], [{ x: home.x + 1, y: home.y + 2 }, { x: home.x + 3, y: home.y + 2 }]), true);
+  assert.equal(unit.order.mode, "route"); assert.equal(unit.groupPaused, true); assert.equal(unit.path.length, 0);
+  assert.ok(unit.order.mode === "route" && unit.order.next === unit.order.points.length);
+  advance(game, .5);
+  assert.deepEqual({ x: unit.x, y: unit.y }, position, "an army already beyond the objective must not retain the former march or walk backward");
+  assert.ok(unit.order.mode === "route" && unit.order.next === unit.order.points.length);
+});
+
+test("a reachable shared offensive axis retains blocked formation flanks as waiting routes", () => {
+  const game = fixture(), origin = { x: home.x + 1, y: home.y + 2 };
+  const army = Array.from({ length: 30 }, () => troop(game, origin));
+  group(game, army);
+  // A short reachable axis can generate a wider front than the local national
+  // corridor. These blocked derived lanes are valid waiting orders, unlike an
+  // explicitly unreachable axis, and must survive pooled online snapshots.
+  const axis = [origin, { x: home.x + 3, y: home.y + 2 }];
+  assert.equal(issueWorldPlan(game, army.map(unit => unit.id), axis), true);
+  assert.ok(army.every(unit => unit.order.mode === "route" && unit.groupPaused));
+  assert.ok(army.some(unit => unit.path.length > 0), "accessible formation lanes start moving");
+  assert.ok(army.some(unit => unit.order.mode === "route" && unit.order.next < unit.order.points.length && !unit.path.length),
+    "blocked flanks keep their full pending route instead of losing the shared plan");
+  const restored = unpackWorld(JSON.parse(JSON.stringify(packWorld(game))));
+  assert.ok(restored); assert.deepEqual(restored.units, game.units);
 });
 
 test("unchanged front lines retain actual engine path arrays instead of oscillating or replanning every tick", () => {

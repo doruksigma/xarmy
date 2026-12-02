@@ -7,6 +7,8 @@ import type { WorldAIContext } from "./ai";
 import { CELL, countries, countryIndexById, initialOwners, ownerAt, worldCell, worldLineClear, worldPath } from "./geography";
 import type { WorldCity, WorldGame, WorldUnit } from "./types";
 import { invalidateWorldVisibility, worldUnitVisible } from "./visibility";
+import { createWorldGame, stepWorld, WORLD_STEP } from "./engine";
+import { createArmyGroup, orderArmyGroup } from "./army-groups";
 
 const germany = countryIndexById.get("germany")!, poland = countryIndexById.get("poland")!;
 const original: WorldGame = { version: 1, id: "world-ai-test", player: "france", elapsed: 0, nextId: 1000, seed: 19360101,
@@ -265,4 +267,93 @@ test("peaceful 600-army planning does no pathfinding or per-unit vision and supp
   const { api, attempts } = context(game, { visible: () => { queries++; return true; }, supplied: () => { queries++; return true; } });
   cycle(game, api); assert.equal(queries, 0); assert.equal(attempts.length, 0);
   assert.equal(game.units.length, 600);
+});
+
+test("wartime soldiers outside their decision window do not repeat army-group membership queries", () => {
+  const game = fixture();
+  game.units = Array.from({ length: 600 }, (_, index) => {
+    const unit = soldier(index + 1, 286.25, 74.25); unit.nextOrder = 20; return unit;
+  });
+  let queries = 0;
+  const { api, attempts } = context(game, { managed: () => { queries++; return false; } });
+  cycle(game, api, 1);
+  assert.equal(queries, 0, "time/phase filtering precedes potentially expensive group lookup");
+  assert.equal(attempts.length, 0);
+});
+
+test("air-only decisions share exact enemy cluster counts without planning idle infantry", () => {
+  const game = fixture(); game.elapsed = .1;
+  const planes = Array.from({ length: 5 }, (_, index) => soldier(1 + index * 30, 286.25, 74.25 + index, "germany", "aircraft"));
+  const waiting = Array.from({ length: 9 }, (_, index) => {
+    const unit = soldier(2 + index, 289.25, 75.25 + index * .3); unit.nextOrder = 100; return unit;
+  });
+  const enemies = Array.from({ length: 60 }, (_, index) => {
+    const unit = soldier(200 + index, 300.25 + index % 10 * 3, 80.25 + Math.floor(index / 10) * 3, "poland");
+    unit.stance = "manual"; return unit;
+  });
+  // A genuinely dense, slightly farther target should beat a lone nearer dot.
+  Object.assign(enemies[0], { x: 294.25, y: 74.25 });
+  for (let index = 1; index <= 5; index++) Object.assign(enemies[index], { x: 297.25, y: 74.25 + index * .1 });
+  game.units = [...planes, ...waiting, ...enemies];
+  let managed = 0, supplied = 0, distances = 0;
+  const { api, attempts } = context(game, {
+    managed: () => { managed++; return false; }, supplied: () => { supplied++; return true; },
+  });
+  const hypot = Math.hypot;
+  Math.hypot = (...values: number[]) => { distances++; return hypot(...values); };
+  try { runWorldAI(game, api); } finally { Math.hypot = hypot; }
+  assert.equal(managed, planes.length, "idle infantry is not assigned reserves or queried for group membership");
+  assert.equal(supplied, 0, "an air decision does not run infantry flank/supply surveys");
+  assert.equal(attempts.length, 4, "the existing shared path cap remains intact");
+  assert.ok(distances < 1800, `local clustering is shared instead of repeated all-pairs scans (${distances})`);
+  const compare = (a: WorldUnit, b: WorldUnit) => a.y - b.y || a.x - b.x || a.kind.localeCompare(b.kind) || a.id - b.id;
+  for (const attempt of attempts) {
+    const plane = planes.find(unit => unit.id === attempt.id)!;
+    const targets = enemies.map(enemy => ({ enemy, score: distance(plane, enemy) - enemies.filter(other => distance(enemy, other) <= 2).length * 2 }))
+      .sort((a, b) => a.score - b.score || compare(a.enemy, b.enemy));
+    const target = targets[0].enemy, phase = [...planes].sort(compare).findIndex(unit => unit.id === plane.id);
+    assert.deepEqual(attempt.point, { x: target.x + Math.cos(phase) * 1.5, y: target.y + Math.sin(phase) * 1.5 },
+      "spatial counting must retain the exact selected cluster and sortie point");
+  }
+});
+
+test("exhausted shared army-group budget skips AI surveys and a partial budget permits only its remaining plans", () => {
+  const game = fixture(); game.elapsed = .1;
+  game.units = Array.from({ length: 6 }, (_, index) => soldier(index * 30 + 1, 288.25 + index * .2, 75.25));
+  let remaining = 0, queries = 0, moves = 0;
+  const before = structuredClone(game);
+  const { api } = context(game, {
+    remainingPlans: () => remaining,
+    managed: () => { queries++; return false; },
+    move: () => { moves++; remaining--; return true; },
+  });
+  runWorldAI(game, api); assert.deepEqual(game, before); assert.equal(queries, 0); assert.equal(moves, 0);
+  remaining = 2; runWorldAI(game, api);
+  assert.equal(moves, 2); assert.equal(remaining, 0);
+});
+
+test("failed group routes cannot starve the same normal AI slice and share exactly four planning slots", () => {
+  const game = createWorldGame("france", "planner-fairness", undefined, { difficulty: "normal", fog: false });
+  const paris = game.cities.find(city => city.id === "france-0")!, island = game.cities.find(city => city.id === "france-8")!;
+  const berlin = game.cities.find(city => city.id === "germany-0")!, warsaw = game.cities.find(city => city.id === "poland-0")!;
+  const grouped = Array.from({ length: 4 }, (_, index) => soldier(101 + index, paris.x, paris.y + index * .2, "france"));
+  const plane = soldier(1, berlin.x, berlin.y, "germany", "aircraft"), enemy = soldier(200, warsaw.x, warsaw.y, "poland");
+  enemy.stance = "manual"; enemy.cooldown = 100;
+  game.units = [...grouped, plane, enemy]; game.nextId = 201;
+  game.wars = [{ a: "germany", b: "poland", at: 0 }];
+  const id = createArmyGroup(game, "france", grouped.map(unit => unit.id), "Unreachable island", "#60a5fa")!;
+  assert.ok(id); assert.equal(orderArmyGroup(game, "france", id, "defend", [island]), true);
+  // The four real land routes cannot cross the sea to Corsica. Their retries
+  // and normal AI unit 1 both return at 3.1s, so permanent group-first ordering
+  // repeatedly consumes this exact AI slice's entire budget.
+  stepWorld(game, WORLD_STEP);
+  assert.equal(grouped.filter(unit => unit.nextOrder > game.elapsed).length, 4);
+  assert.ok(grouped.every(unit => unit.order.mode === "hold" && !unit.path.length));
+  assert.equal(plane.order.mode, "hold");
+  game.elapsed = 3; stepWorld(game, WORLD_STEP);
+  assert.equal(plane.order.mode, "move", "AI gets the next priority block despite four due failed routes");
+  assert.ok(plane.path.length > 0);
+  assert.equal(grouped.filter(unit => unit.nextOrder > game.elapsed + .01).length, 3,
+    "one real air plan leaves exactly three attempts for grouped infantry");
+  assert.equal(grouped.filter(unit => unit.nextOrder <= game.elapsed + .01).length, 1);
 });

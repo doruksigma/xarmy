@@ -13,7 +13,7 @@ export type Camera = Point & { zoom: number };
 export type View = { width: number; height: number; scale: number; x: number; y: number };
 export type Box = { from: Point; to: Point };
 export type WorldRenderState = { layer?: WorldMapLayer; selectedGroup?: number | null; activeGroupId?: number | null;
-  previewKind?: "plan" | "defend" | "advance" };
+  previewKind?: "plan" | "defend" | "advance"; unitPositions?: ReadonlyMap<number, Point> };
 export function viewOf(width: number, height: number, camera: Camera): View {
   const scale = Math.min(width / WORLD_WIDTH, height / WORLD_HEIGHT) * camera.zoom;
   return { width, height, scale, x: width / 2 - camera.x * scale, y: height / 2 - camera.y * scale };
@@ -127,18 +127,23 @@ function plane(ctx: CanvasRenderingContext2D) {
   ctx.lineTo(-1, .4); ctx.lineTo(-.7, .12); ctx.lineTo(-.25, .16); ctx.lineTo(-.4, .9);
   ctx.lineTo(-.12, .9); ctx.lineTo(.2, .17); ctx.closePath();
 }
-function drawUnit(ctx: CanvasRenderingContext2D, unit: WorldUnit, color: string, scale: number, selected: boolean) {
+function presentedPosition(unit: WorldUnit, state: WorldRenderState): Point {
+  const point = state.unitPositions?.get(unit.id);
+  return point && Number.isFinite(point.x) && Number.isFinite(point.y) && point.x >= 0 && point.y >= 0 &&
+    point.x < WORLD_WIDTH && point.y < WORLD_HEIGHT ? point : unit;
+}
+function drawUnit(ctx: CanvasRenderingContext2D, unit: WorldUnit, color: string, scale: number, selected: boolean, position: Point = unit) {
   const radius = Math.max(unit.kind === "aircraft" ? .22 : unit.kind === "heavy" ? .18 : .13,
     (unit.kind === "aircraft" ? 8 : unit.kind === "heavy" ? 5.5 : 4.3) / scale);
   if (selected || unit.pocketed) {
-    circle(ctx, unit, radius + 3 / scale); ctx.strokeStyle = unit.pocketed ? "#ffba57" : "#ffffff";
+    circle(ctx, position, radius + 3 / scale); ctx.strokeStyle = unit.pocketed ? "#ffba57" : "#ffffff";
     ctx.lineWidth = 1.7 / scale; ctx.stroke();
   }
   ctx.fillStyle = color; ctx.strokeStyle = INK; ctx.lineWidth = 1.2 / scale;
   if (unit.kind === "aircraft" || unit.kind === "artillery") {
     const target = unit.path[unit.waypoint] ?? (unit.order.mode === "move" ? unit.order.point : null);
-    const angle = target ? Math.atan2(target.y - unit.y, target.x - unit.x) : 0;
-    ctx.save(); ctx.translate(unit.x, unit.y); ctx.rotate(angle); ctx.scale(radius, radius); ctx.lineWidth = 1.2 / (scale * radius);
+    const angle = target ? Math.atan2(target.y - position.y, target.x - position.x) : 0;
+    ctx.save(); ctx.translate(position.x, position.y); ctx.rotate(angle); ctx.scale(radius, radius); ctx.lineWidth = 1.2 / (scale * radius);
     if (unit.kind === "aircraft") {
       ctx.save(); ctx.translate(.2, .3); plane(ctx); ctx.fillStyle = "#00000040"; ctx.fill(); ctx.restore();
       plane(ctx); ctx.fillStyle = color; ctx.fill(); ctx.stroke();
@@ -150,25 +155,25 @@ function drawUnit(ctx: CanvasRenderingContext2D, unit: WorldUnit, color: string,
     }
     ctx.restore();
   } else {
-    circle(ctx, unit, radius); ctx.fill(); ctx.stroke();
-    if (unit.kind === "heavy") { circle(ctx, unit, radius + 2 / scale); ctx.lineWidth = 1.5 / scale; ctx.stroke(); }
+    circle(ctx, position, radius); ctx.fill(); ctx.stroke();
+    if (unit.kind === "heavy") { circle(ctx, position, radius + 2 / scale); ctx.lineWidth = 1.5 / scale; ctx.stroke(); }
   }
   if (selected || unit.hp < units[unit.kind].hp) {
-    const width = 16 / scale, y = unit.y - radius - 5 / scale;
-    ctx.fillStyle = INK; ctx.fillRect(unit.x - width / 2, y, width, 2 / scale);
+    const width = 16 / scale, y = position.y - radius - 5 / scale;
+    ctx.fillStyle = INK; ctx.fillRect(position.x - width / 2, y, width, 2 / scale);
     ctx.fillStyle = unit.pocketed ? "#ffba57" : "#e8ecc6";
-    ctx.fillRect(unit.x - width / 2, y, width * Math.max(0, unit.hp / units[unit.kind].hp), 2 / scale);
+    ctx.fillRect(position.x - width / 2, y, width * Math.max(0, unit.hp / units[unit.kind].hp), 2 / scale);
   }
   if (scale >= 12) {
     if ((unit.entrenchment ?? 0) > 0 && unit.kind !== "aircraft") {
-      ctx.beginPath(); ctx.arc(unit.x, unit.y, radius + 5 / scale, -Math.PI / 2,
+      ctx.beginPath(); ctx.arc(position.x, position.y, radius + 5 / scale, -Math.PI / 2,
         -Math.PI / 2 + Math.PI * 2 * Math.max(0, Math.min(1, unit.entrenchment!)));
       ctx.strokeStyle = "#d9bb81"; ctx.lineWidth = 2 / scale; ctx.setLineDash([3 / scale, 2 / scale]); ctx.stroke(); ctx.setLineDash([]);
     }
     if (unit.morale !== undefined && (selected || unit.morale < 99)) {
-      const width = 16 / scale, y = unit.y + radius + 4 / scale, fraction = Math.max(0, Math.min(1, unit.morale / 100));
-      ctx.fillStyle = INK; ctx.fillRect(unit.x - width / 2, y, width, 2 / scale);
-      ctx.fillStyle = fraction < .35 ? "#f18e75" : "#6ed8c1"; ctx.fillRect(unit.x - width / 2, y, width * fraction, 2 / scale);
+      const width = 16 / scale, y = position.y + radius + 4 / scale, fraction = Math.max(0, Math.min(1, unit.morale / 100));
+      ctx.fillStyle = INK; ctx.fillRect(position.x - width / 2, y, width, 2 / scale);
+      ctx.fillStyle = fraction < .35 ? "#f18e75" : "#6ed8c1"; ctx.fillRect(position.x - width / 2, y, width * fraction, 2 / scale);
     }
   }
 }
@@ -194,6 +199,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   const hostileOwners = new Uint8Array(ownerStride), hostility = new Uint8Array(ownerStride * ownerStride);
   let hostilityKey = "", paletteKey = "", palette: number[][] = [];
   let baseKey = "", overlayKey = "", miniKey = "", frontier: Path2D | null = null, fallbackFront: Point[][] = [], disposed = false;
+  let overlayOwners: Uint16Array | null = null;
   let cachedPlanSignature = "", cachedPlans: Plan[] = [], nextOrderId = 0;
   const orderIds = new WeakMap<object, number>(), orderKeys = new WeakMap<object, string>();
   const groupPlans = new WeakMap<object, { line: readonly Point[]; count: number; plan: Plan }>();
@@ -243,7 +249,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     const wars = activeWars(game);
     const warKey = wars.map(war => `${war.a}/${war.b}`).join(",");
     const key = `${game.id}:${game.revision}:${baseKey}:${warKey}`;
-    if (overlayKey === key) return;
+    if (overlayKey === key && overlayOwners === game.territory) return;
     const reset = !overlayKey || !overlayKey.startsWith(`${game.id}:`);
     if (paletteKey !== baseKey) {
       paletteKey = baseKey;
@@ -288,7 +294,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       if (bottomEdge) segment({ x: x * CELL, y: (y + 1) * CELL }, { x: (x + 1) * CELL, y: (y + 1) * CELL });
     }
     if (right > left && bottom > top) overlayContext.putImageData(overlayImage, 0, 0, left, top, right - left, bottom - top);
-    overlayKey = key;
+    overlayKey = key; overlayOwners = game.territory;
   }
   function drawRaster(ctx: CanvasRenderingContext2D, source: HTMLCanvasElement, bounds: Bounds) {
     const width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
@@ -398,8 +404,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   }
   function drawCaptureProgress(game: WorldGame, view: View, bounds: Bounds) {
     for (const city of game.cities) {
-      if (game.options?.fog && !worldPointVisible(game, viewerFor(game)!, city)) continue;
       if (city.progress <= 0 || !inside(city, bounds, 1)) continue;
+      if (game.options?.fog && !worldPointVisible(game, viewerFor(game)!, city)) continue;
       const capital = capitalIds.has(city.id);
       if (!capital && view.scale < 4) continue;
       circle(ctx, city, ((capital ? 3.2 : 2) + 3) / view.scale);
@@ -494,7 +500,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     for (const group of groups) {
       const members = group.ids.map(id => byId.get(id)).filter((unit): unit is WorldUnit => Boolean(unit));
       if (!members.length) continue;
-      const inView = members.filter(unit => inside(unit, bounds, 2));
+      const inView = members.filter(unit => inside(presentedPosition(unit, state), bounds, 2));
       const lineVisible = group.line.some(point => inside(point, bounds, 2));
       if (!inView.length && !lineVisible) continue;
       const color = /^#[0-9a-f]{6}$/i.test(group.color) ? group.color : "#8bd4df";
@@ -512,7 +518,10 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
         }
       }
       if (++drawn > 12 || view.scale >= 12 && group.id !== active || !inView.length) continue;
-      const anchor = inView.reduce((sum, unit) => ({ x: sum.x + unit.x / inView.length, y: sum.y + unit.y / inView.length }), { x: 0, y: 0 });
+      const anchor = { x: 0, y: 0 };
+      for (const unit of inView) {
+        const point = presentedPosition(unit, state); anchor.x += point.x / inView.length; anchor.y += point.y / inView.length;
+      }
       const soldiers = members.reduce((sum, unit) => sum + soldiersInUnit(unit), 0);
       const name = group.name.length > 20 ? `${group.name.slice(0, 19)}…` : group.name;
       const text = `${name} · ${formatSoldiers(soldiers)}`, width = Math.min(230, Math.max(90, text.length * 6.5 + 16)), height = 25;
@@ -594,11 +603,13 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       let painted = 0;
       for (const plan of plansFor(game, selected)) if (overlaps(plan.bounds, bounds)) { drawPlan(ctx, plan, view.scale, false); if (++painted >= 8) break; }
       for (let layer = 0; layer < 2; layer++) for (const unit of visible) {
-        if ((unit.kind === "aircraft") !== Boolean(layer) || !inside(unit, bounds, 2)) continue;
-        drawUnit(ctx, unit, unitColor(unit.country, viewerFor(game), enemies), view.scale, unit.country === viewerFor(game) && selected.has(unit.id));
+        if ((unit.kind === "aircraft") !== Boolean(layer)) continue;
+        const point = presentedPosition(unit, state);
+        if (!inside(point, bounds, 2)) continue;
+        drawUnit(ctx, unit, unitColor(unit.country, viewerFor(game), enemies), view.scale, unit.country === viewerFor(game) && selected.has(unit.id), point);
         if (mapLayer === "supply" && unit.country === viewerFor(game) && !worldSupplied(game, unit)) {
           ctx.strokeStyle = "#ffba57"; ctx.lineWidth = 2 / view.scale;
-          ctx.strokeRect(unit.x - 8 / view.scale, unit.y - 8 / view.scale, 16 / view.scale, 16 / view.scale);
+          ctx.strokeRect(point.x - 8 / view.scale, point.y - 8 / view.scale, 16 / view.scale, 16 / view.scale);
         }
       }
       for (const flash of flashes) {
@@ -655,6 +666,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       if (supplyRaster) supplyRaster.width = supplyRaster.height = 1;
       if (fogRaster) fogRaster.width = fogRaster.height = 1;
       supplyRaster = null; fogRaster = null; suppliedMap = null; fogUnits = null;
+      overlayOwners = null;
       labelCityIds.length = labelCityOwners.length = 0;
       cachedPlans = []; fallbackFront = []; frontier = null; previewPlan = null; previewPoints = null;
     },

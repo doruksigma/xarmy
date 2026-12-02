@@ -5,7 +5,7 @@ import type { TestContext } from "node:test";
 import { DEFAULT_SOUND_MIX } from "../audio-types";
 import { units } from "../config";
 import type { Point } from "../config";
-import { startWorldBattle } from "./battle";
+import { startWorldBattle, startWorldPreview } from "./battle";
 import type { WorldBattleOptions, WorldHud } from "./battle";
 import type { WorldCommand } from "./commands";
 import { cities, countries, countryIndexById, initialOwners, worldCell } from "./geography";
@@ -22,14 +22,17 @@ class Surface extends EventTarget {
 }
 class Canvas extends Surface {
   width = 960; height = 600; clientWidth = 960; clientHeight = 600;
+  left = 100; top = 50;
   style = { touchAction: "pan-y" }; captures = new Set<number>(); paints = 0; depth = 0;
+  rectangles = 0; arcs: Array<Point & { radius: number }> = [];
   drawnView = { x: 0, y: 0, scale: 1 };
   state: Record<string, unknown> = {};
   context = new Proxy(this.state, {
     get: (state, key: string) => {
       if (key === "createImageData") return (width: number, height: number) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) });
       if (key === "measureText") return (text: string) => ({ width: text.length * Number(String(state.font ?? "12px").match(/[\d.]+(?=px)/)?.[0] ?? 12) * .52 });
-      if (key === "setTransform") return () => { this.paints++; this.depth = 0; };
+      if (key === "setTransform") return () => { this.paints++; this.depth = 0; this.arcs = []; };
+      if (key === "arc") return (x: number, y: number, radius: number) => { this.arcs.push({ x, y, radius }); };
       if (key === "save") return () => { this.depth++; };
       if (key === "restore") return () => { this.depth--; };
       if (key === "translate") return (x: number, y: number) => { if (this.depth === 1) { this.drawnView.x = x; this.drawnView.y = y; } };
@@ -39,13 +42,13 @@ class Canvas extends Surface {
     set: (state, key: string, value) => { state[key] = value; return true; },
   });
   getContext() { return this.context; }
-  getBoundingClientRect() { return { left: 100, top: 50, width: this.clientWidth, height: this.clientHeight }; }
+  getBoundingClientRect() { this.rectangles++; return { left: this.left, top: this.top, width: this.clientWidth, height: this.clientHeight }; }
   focus() { (document as unknown as DocumentSurface).activeElement = this; }
   setPointerCapture(id: number) { this.captures.add(id); }
   hasPointerCapture(id: number) { return this.captures.has(id); }
   releasePointerCapture(id: number) { this.captures.delete(id); this.emit("lostpointercapture", { pointerId: id }); }
   element() { return this as unknown as HTMLCanvasElement; }
-  point(point: Point) { return { clientX: 100 + this.drawnView.x + point.x * this.drawnView.scale, clientY: 50 + this.drawnView.y + point.y * this.drawnView.scale }; }
+  point(point: Point) { return { clientX: this.left + this.drawnView.x + point.x * this.drawnView.scale, clientY: this.top + this.drawnView.y + point.y * this.drawnView.scale }; }
 }
 class DocumentSurface extends Surface {
   hidden = false; activeElement: Canvas | null = null; canvases: Canvas[] = [];
@@ -53,14 +56,15 @@ class DocumentSurface extends Surface {
 }
 function environment(t: TestContext) {
   const document = new DocumentSurface(), window = Object.assign(new Surface(), { devicePixelRatio: 2, matchMedia: () => ({ matches: false }) });
-  const frames = new Map<number, FrameRequestCallback>(), observers: Array<{ disconnected: boolean }> = [], cleanups: Array<() => void> = [];
-  let nextFrame = 1;
+  const frames = new Map<number, FrameRequestCallback>(), observers: Array<{ disconnected: boolean; notify(): void }> = [], cleanups: Array<() => void> = [];
+  let nextFrame = 1, clock = 0;
   const values: Record<string, unknown> = {
-    document, window, navigator: { maxTouchPoints: 0 },
+    document, window, navigator: { maxTouchPoints: 0 }, performance: { now: () => clock },
     Path2D: class { moveTo() {} lineTo() {} },
     ResizeObserver: class {
       disconnected = false;
-      constructor() { observers.push(this); }
+      constructor(private callback: () => void) { observers.push(this); }
+      notify() { if (!this.disconnected) this.callback(); }
       observe() {} disconnect() { this.disconnected = true; }
     },
     requestAnimationFrame(callback: FrameRequestCallback) { const id = nextFrame++; frames.set(id, callback); return id; },
@@ -76,6 +80,7 @@ function environment(t: TestContext) {
   });
   return { document, window, frames, observers, cleanup(callback: () => void) { cleanups.push(callback); },
     runFrame(now: number) {
+      clock = now;
       assert.equal(frames.size, 1, "exactly one animation loop is scheduled");
       const [id, callback] = frames.entries().next().value!; frames.delete(id); callback(now);
     } };
@@ -321,4 +326,145 @@ test("fogged conquered land selects its current political owner without revealin
   assert.equal(f.latest().selectedCity, null, "hidden city dynamics remain unavailable");
   assert.equal(f.latest().selectedCount, 0, "political selection does not select an unseen foreign army");
   assert.deepEqual(f.commands, []);
+});
+
+for (const hz of [60, 120]) test(`world drawing keeps 60Hz cadence on a jittery ${hz}Hz RAF without a second loop`, t => {
+  const f = battle(t); f.runFrame(100); const painted = f.canvas.paints;
+  for (let index = 1; index <= hz; index++) f.runFrame(100 + index * 1000 / hz + (index % 2 ? -.35 : .35));
+  assert.ok(f.canvas.paints - painted >= 59 && f.canvas.paints - painted <= 61, `painted ${f.canvas.paints - painted} frames`);
+  assert.equal(f.game.elapsed, 0, "guest drawing does not simulate"); assert.equal(f.frames.size, 1);
+});
+
+test("country preview camera draws each 60Hz frame and stops painting when stationary", t => {
+  const env = environment(t), canvas = new Canvas();
+  const preview = startWorldPreview(canvas.element(), "turkey", () => {}); env.cleanup(() => preview.dispose());
+  preview.zoom(4); canvas.focus(); canvas.emit("keydown", { key: "d" }); env.runFrame(100);
+  const initial = canvas.paints;
+  for (let index = 1; index <= 60; index++) env.runFrame(100 + index * 1000 / 60 + (index % 2 ? -.3 : .3));
+  assert.ok(canvas.paints - initial >= 59);
+  env.window.emit("keyup", { key: "d" }); const stopped = canvas.paints;
+  env.runFrame(1200); env.runFrame(1300); assert.equal(canvas.paints, stopped);
+});
+
+const nearestArc = (canvas: Canvas, point: Point) => [...canvas.arcs].sort((a, b) =>
+  Math.hypot(a.x - point.x, a.y - point.y) - Math.hypot(b.x - point.x, b.y - point.y))[0];
+
+test("host drawing interpolates fixed-step movement between simulation ticks without changing authoritative positions", t => {
+  const f = battle(t, { simulate: true }), unit = f.game.units[0], start = { x: unit.x, y: unit.y };
+  const target = { x: unit.x + 3, y: unit.y };
+  unit.order = { mode: "move", point: target }; unit.path = [target]; unit.waypoint = 0;
+  f.runFrame(100); f.runFrame(200); const end = { x: unit.x, y: unit.y };
+  assert.ok(end.x > start.x); close(f.game.elapsed, .1);
+  close(nearestArc(f.canvas, start).x, start.x);
+  f.runFrame(250); close(nearestArc(f.canvas, start).x, start.x + (end.x - start.x) * .5);
+  close(unit.x, end.x); close(f.game.elapsed, .1);
+  f.runFrame(275); close(nearestArc(f.canvas, start).x, start.x + (end.x - start.x) * .75);
+  close(unit.x, end.x);
+});
+
+test("guest interpolation, zoomed tap and box selection use displayed coordinates; duplicate refresh does not restart motion", t => {
+  const f = battle(t), unit = f.game.units[0], start = { x: unit.x, y: unit.y };
+  f.game.units[1].x = start.x + .5; f.game.units[1].y = start.y + .05;
+  f.runFrame(100); unit.x += .8; f.game.elapsed = 2; f.controller.refresh(); f.runFrame(150);
+  const displayed = nearestArc(f.canvas, start); close(displayed.x, start.x + .8 * 50 / 1200); close(unit.x, start.x + .8);
+  f.tap(displayed); assert.deepEqual(f.controller.selectedIds(), [unit.id], "the nearer canonical neighbor must not steal the visible dot's hit");
+  f.controller.deselect(); f.controller.zoom(1.2); f.runFrame(166);
+  const at = nearestArc(f.canvas, start);
+  f.pointer("pointerdown", { x: at.x - .2, y: at.y - .2 });
+  f.pointer("pointermove", { x: at.x + .2, y: at.y + .2 }); f.pointer("pointerup", { x: at.x + .2, y: at.y + .2 });
+  assert.deepEqual(f.controller.selectedIds(), [unit.id]);
+  f.controller.refresh(); f.runFrame(200); close(nearestArc(f.canvas, start).x, start.x + .8 * 100 / 1200);
+  f.controller.setPaused(true); f.runFrame(216); close(nearestArc(f.canvas, unit).x, unit.x);
+  f.controller.setPaused(false); f.runFrame(250); f.game.elapsed = 1; unit.x = start.x + .2; f.controller.refresh(); f.runFrame(300);
+  close(nearestArc(f.canvas, unit).x, unit.x);
+  f.game.units = f.game.units.filter(item => item.id !== unit.id); f.game.elapsed = 1.1; f.controller.refresh(); f.runFrame(350);
+  assert.equal(f.latest().selectedCount, 0); assert.equal(f.canvas.arcs.some(arc => Math.abs(arc.x - unit.x) < 1e-8 && Math.abs(arc.y - unit.y) < 1e-8), false);
+});
+
+test("a newly revealed enemy snaps to its visible location instead of animating through unseen ground", t => {
+  const f = battle(t); f.game.options = { difficulty: "normal", fog: true };
+  f.game.units = f.game.units.filter(unit => unit.id !== 2);
+  const own = f.game.units[0], enemy = f.game.units[1]; enemy.x = own.x + 6.5; enemy.y = own.y;
+  f.runFrame(100); assert.equal(f.canvas.arcs.some(arc => Math.abs(arc.x - enemy.x) < 1e-8), false);
+  const oldX = enemy.x; enemy.x = own.x + 5.8; f.game.elapsed = 2; f.controller.refresh(); f.runFrame(150);
+  assert.ok(f.canvas.arcs.some(arc => Math.abs(arc.x - enemy.x) < 1e-8 && Math.abs(arc.y - enemy.y) < 1e-8));
+  assert.equal(f.canvas.arcs.some(arc => arc.x > enemy.x + 1e-8 && arc.x <= oldX), false);
+});
+
+test("guest presentation never extrapolates while waiting and snaps large authoritative corrections", t => {
+  const f = battle(t), unit = f.game.units[0], start = unit.x;
+  f.runFrame(100); unit.x += .4; f.game.elapsed = 1; f.controller.refresh(); f.runFrame(1100);
+  close(nearestArc(f.canvas, unit).x, start + .4);
+  f.runFrame(1250); close(nearestArc(f.canvas, unit).x, start + .4); close(unit.x, start + .4);
+  unit.x += 8; f.game.elapsed = 1.1; f.controller.refresh(); f.runFrame(1300);
+  close(nearestArc(f.canvas, unit).x, unit.x);
+  f.document.hidden = true; f.document.emit("visibilitychange"); unit.x += 3; f.game.elapsed = 3; f.controller.refresh();
+  f.document.hidden = false; f.document.emit("visibilitychange"); f.runFrame(2000);
+  close(nearestArc(f.canvas, unit).x, unit.x); assert.equal(f.game.elapsed, 3);
+});
+
+test("guest movement stays continuous throughout consecutive one-second snapshot intervals and stops at the known endpoint", t => {
+  const f = battle(t), unit = f.game.units[0], start = { x: unit.x, y: unit.y };
+  f.runFrame(100);
+  for (let snapshot = 1; snapshot <= 2; snapshot++) {
+    unit.x = start.x + snapshot * .4; f.game.elapsed = snapshot; f.controller.refresh();
+    for (const fraction of [.25, .5, .75, 1]) {
+      f.runFrame(100 + (snapshot - 1 + fraction) * 1000);
+      close(nearestArc(f.canvas, start).x, start.x + (snapshot - 1 + fraction) * .4);
+      close(unit.x, start.x + snapshot * .4);
+    }
+  }
+  f.runFrame(2350); f.runFrame(3100);
+  close(nearestArc(f.canvas, start).x, start.x + .8); close(f.game.elapsed, 2);
+});
+
+test("a coalesced touch drawing event reads layout once per projection, not once per path sample", t => {
+  const f = battle(t); f.runFrame(100); f.controller.selectAll(); f.controller.draw(true);
+  const start = f.game.units[0]; f.pointer("pointerdown", start, { pointerType: "touch" });
+  const samples = Array.from({ length: 32 }, (_, index) => f.canvas.point({ x: start.x + index * .12, y: start.y + index % 2 * .1 }));
+  const before = f.canvas.rectangles;
+  f.pointer("pointermove", { x: start.x + 4, y: start.y }, { pointerType: "touch", getCoalescedEvents: () => samples });
+  assert.ok(f.canvas.rectangles - before <= 3, `layout reads: ${f.canvas.rectangles - before}`);
+  f.pointer("pointerup", { x: start.x + 4, y: start.y }, { pointerType: "touch" });
+  assert.equal(f.commands.at(-1)?.kind, "plan");
+});
+
+test("camera frames reuse canvas dimensions while orientation, DPR and observer changes refresh rendering and selection", t => {
+  const f = battle(t); f.runFrame(100); const measured = f.canvas.rectangles;
+  f.canvas.focus(); f.canvas.emit("keydown", { key: "d" });
+  for (let index = 1; index <= 30; index++) f.runFrame(100 + index * 1000 / 60);
+  f.window.emit("keyup", { key: "d" });
+  assert.equal(f.canvas.rectangles, measured, "painting and keyboard camera motion do not force layout");
+  f.canvas.clientWidth = 390; f.canvas.clientHeight = 520; f.window.devicePixelRatio = 1;
+  f.window.emit("orientationchange"); f.controller.focusCountry("turkey"); f.runFrame(650);
+  assert.equal(f.canvas.width, 390); assert.equal(f.canvas.height, 520);
+  f.tap(f.game.units[0], { pointerType: "touch" }); assert.deepEqual(f.controller.selectedIds(), [1]);
+  f.controller.deselect(); f.canvas.clientWidth = 834; f.canvas.clientHeight = 420; f.window.devicePixelRatio = 3;
+  for (const observer of f.observers) observer.notify(); f.runFrame(700);
+  assert.equal(f.canvas.width, 1251); assert.equal(f.canvas.height, 630, "DPR remains capped at 1.5 on desktop");
+  f.controller.zoom(1.2); f.runFrame(750);
+  f.canvas.left = 17; f.canvas.top = 340; // Scrolling moves the canvas without resizing it.
+  f.tap(f.game.units[0], { pointerType: "touch" }); assert.deepEqual(f.controller.selectedIds(), [1]);
+  f.controller.setPaused(true); f.runFrame(800); f.canvas.clientWidth = 600; f.window.devicePixelRatio = 1;
+  f.window.emit("pageshow"); f.runFrame(850); assert.equal(f.canvas.width, 600);
+});
+
+test("fresh pointer dimensions update the cached viewport before ResizeObserver delivers a resize", t => {
+  const f = battle(t); f.runFrame(100);
+  f.canvas.clientWidth = 390; f.canvas.clientHeight = 520;
+  f.canvas.emit("pointerdown", { clientX: f.canvas.left + 195, clientY: f.canvas.top + 260, pointerType: "touch" });
+  f.canvas.emit("pointercancel", { pointerType: "touch" }); f.runFrame(150);
+  assert.equal(f.canvas.width, 585); assert.equal(f.canvas.height, 780);
+  f.tap(f.game.units[0], { pointerType: "touch" }); assert.deepEqual(f.controller.selectedIds(), [1]);
+});
+
+test("stationary country preview remeasures only after resize and repaints a DPR-only change", t => {
+  const env = environment(t), canvas = new Canvas(), preview = startWorldPreview(canvas.element(), "turkey", () => {});
+  env.cleanup(() => preview.dispose()); env.runFrame(100); const measured = canvas.rectangles, painted = canvas.paints;
+  env.runFrame(150); env.runFrame(200); assert.equal(canvas.rectangles, measured); assert.equal(canvas.paints, painted);
+  env.window.devicePixelRatio = 1; env.window.emit("resize"); env.runFrame(250);
+  assert.equal(canvas.width, 960); assert.equal(canvas.height, 600); assert.equal(canvas.paints, painted + 1);
+  canvas.clientWidth = 390; canvas.clientHeight = 520;
+  for (const observer of env.observers) observer.notify(); env.runFrame(300);
+  assert.equal(canvas.width, 390); assert.equal(canvas.height, 520);
 });

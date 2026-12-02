@@ -162,3 +162,64 @@ test("cached 600-army queries agree with fresh snapshot supply after city, treat
   game.cities = structuredClone(game.cities); game.cities.find(city => city.id === berlin.id)!.owner = "germany";
   equivalent();
 });
+
+/** Independent per-cell oracle, deliberately without component-graph caching.
+ * These fixtures leave all original anchor cities with their original owners. */
+function referenceSupply(game: WorldGame, country: string, friendly: ReadonlySet<number>): Uint8Array {
+  const own = countryIndexById.get(country)!, anchors = worldInitialSupplyAnchors();
+  const reached = new Uint8Array(initialOwners.length), work = new Uint32Array(initialOwners.length);
+  let read = 0, length = 0;
+  for (let cell = 0; cell < reached.length; cell++) if (anchors[cell] === own && game.territory[cell] === own) {
+    reached[cell] = 1; work[length++] = cell;
+  }
+  while (read < length) {
+    const cell = work[read++], col = cell % COLS;
+    for (const next of [col ? cell - 1 : -1, col + 1 < COLS ? cell + 1 : -1, cell - COLS, cell + COLS]) {
+      if (next < 0 || next >= reached.length || reached[next] || !friendly.has(game.territory[next])) continue;
+      reached[next] = 1; work[length++] = next;
+    }
+  }
+  return reached;
+}
+
+test("cached topology matches a cell-flood oracle for entire atlas ownership and allied passage", () => {
+  const game = fixture();
+  for (const country of ["germany", "uk", "france", "ussr"]) {
+    const own = countryIndexById.get(country)!;
+    assert.ok(own, country);
+    assert.deepEqual(worldSupplyMap(game, country), referenceSupply(game, country, new Set([own])));
+  }
+  game.treaties = [{ kind: "access", a: "france", b: "germany", at: 0 }];
+  assert.deepEqual(worldSupplyMap(game, "germany"), referenceSupply(game, "germany", new Set([german, french])),
+    "adding passage after national-only queries builds exact adjacency immediately");
+});
+
+test("cached topology matches cell flooding through fragmented stripes, combs, holes and narrow bridges", () => {
+  const game = fixture(), berlin = game.cities.find(city => city.id === "germany-0")!;
+  const anchor = worldCell(berlin), col = anchor % COLS, row = Math.floor(anchor / COLS);
+  assert.equal(worldInitialSupplyAnchors()[anchor], german);
+  let random = 1927;
+  for (let pattern = 0; pattern < 6; pattern++) {
+    game.territory.fill(0);
+    for (let y = row - 15; y <= row + 15; y++) for (let x = col - 40; x <= col + 40; x++) {
+      random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+      const value = pattern === 0 ? x % 2 ? german : french
+        : pattern === 1 ? y % 2 ? german : french
+          : pattern === 2 ? x === col || y % 3 === 0 ? german : 0
+            : pattern === 3 ? (x + y) % 2 ? german : french
+              : pattern === 4 ? x === col && y !== row || y === row ? german : 0
+                : [0, german, german, french][random % 4];
+      game.territory[y * COLS + x] = value;
+    }
+    game.territory[anchor] = german;
+    // A single-cell path reaches the left edge. The disconnected right edge
+    // must never join it by wrapping a row during component expansion.
+    for (let x = 0; x <= col; x++) game.territory[row * COLS + x] = german;
+    for (let y = row - 1; y <= row + 1; y++) game.territory[y * COLS + COLS - 1] = german;
+    game.revision++;
+    game.treaties = [];
+    assert.deepEqual(worldSupplyMap(game, "germany"), referenceSupply(game, "germany", new Set([german])), `national pattern ${pattern}`);
+    game.treaties = [{ kind: "alliance", a: "germany", b: "france", at: 0 }];
+    assert.deepEqual(worldSupplyMap(game, "germany"), referenceSupply(game, "germany", new Set([german, french])), `allied pattern ${pattern}`);
+  }
+});

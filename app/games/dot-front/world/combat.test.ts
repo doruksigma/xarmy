@@ -48,6 +48,8 @@ test("armor pays a larger rough-terrain penalty and airborne attacks ignore grou
   assert.ok(worldTerrainMovementFactor(heavy, "mountain") < worldTerrainMovementFactor(light, "mountain"));
   near(worldAttackDamage(air, target, "mountain"), worldAttackDamage(air, target, "plains"));
   assert.equal(worldAttackDamage(air, army(game, "aircraft", "france")), 0);
+  const hostileAir = army(game, "aircraft", "france");
+  near(worldAttackDamage(light, hostileAir, "mountain"), worldAttackDamage(light, hostileAir, "plains"));
   assert.equal(worldAttackDamage(heavy, light), 0);
 });
 
@@ -93,6 +95,20 @@ test("combat fatigue and recovery produce the same result across simulation step
   first.elapsed = 20; updateWorldReadiness(first, 20, () => true);
   for (let step = 1; step <= 400; step++) { second.elapsed = step / 20; updateWorldReadiness(second, .05, () => true); }
   near(whole.morale!, split.morale!); near(whole.morale!, 50 - 8 * .35 + 12 * .8);
+});
+
+test("morale clamping respects chronological combat and rest at both the zero and full bounds", () => {
+  for (const initial of [0, .01, 99.99, 100]) for (const connected of [false, true]) {
+    const whole = fixture(), unit = army(whole); unit.morale = initial; unit.lastCombat = .1;
+    const split = structuredClone(whole);
+    whole.elapsed = .25; updateWorldReadiness(whole, .25, () => connected);
+    for (let step = 1; step <= 5; step++) { split.elapsed = step * .05; updateWorldReadiness(split, .05, () => connected); }
+    near(unit.morale!, split.units[0].morale!);
+    assert.equal(unit.hp, units.light.hp);
+  }
+  const game = fixture(), unit = army(game); unit.lastCombat = NaN;
+  game.elapsed = .05; updateWorldReadiness(game, .05, () => true);
+  assert.equal(unit.morale, 100, "invalid optional combat metadata cannot poison morale with NaN");
 });
 
 test("an owned ground entrench order stops movement, builds over twenty seconds and mitigates at most a quarter", () => {

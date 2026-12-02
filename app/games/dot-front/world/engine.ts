@@ -243,24 +243,47 @@ function selected(game: WorldGame, ids: readonly number[], actingCountry: string
 }
 export function issueWorldMove(game: WorldGame, ids: readonly number[], point: Point, actingCountry = game.player): boolean {
   const army = selected(game, ids, actingCountry); if (!army || !finitePoint(point)) return false;
-  pauseArmyGroupUnits(game, ids);
-  const columns = Math.ceil(Math.sqrt(army.length)); let moved = false;
-  army.forEach((unit, index) => { moved = moveOrder(game, unit, bounded({ x: point.x + (index % columns - (columns - 1) / 2) * .7,
-    y: point.y + (Math.floor(index / columns) - (Math.ceil(army.length / columns) - 1) / 2) * .7 }), true) || moved; });
-  return moved;
+  const columns = Math.ceil(Math.sqrt(army.length)), moved: number[] = [];
+  army.forEach((unit, index) => {
+    if (moveOrder(game, unit, bounded({ x: point.x + (index % columns - (columns - 1) / 2) * .7,
+      y: point.y + (Math.floor(index / columns) - (Math.ceil(army.length / columns) - 1) / 2) * .7 }), true)) moved.push(unit.id);
+  });
+  // An unreachable click must not silently cancel the formation's old task.
+  if (moved.length) pauseArmyGroupUnits(game, moved);
+  return moved.length > 0;
 }
 export function issueWorldPlan(game: WorldGame, ids: readonly number[], axis: readonly Point[], actingCountry = game.player): boolean {
   const army = selected(game, ids, actingCountry); if (!army || axis.length < 1 || axis.length > 128 || !Array.from(axis).every(finitePoint)) return false;
-  pauseArmyGroupUnits(game, ids);
-  const plan = createBattlePlan(army, axis, { width: WORLD_WIDTH, height: WORLD_HEIGHT }); let moved = false;
+  const plan = createBattlePlan(army, axis, { width: WORLD_WIDTH, height: WORLD_HEIGHT }), moved: number[] = [];
+  const byId = new Map(army.map(unit => [unit.id, unit]));
+  const reachableAxes = new Map<string, boolean>();
   for (const lane of plan.lanes) {
-    const unit = army.find(unit => unit.id === lane.id)!;
-    unit.order = { mode: "route", points: lane.points, next: 0,
-      plan: { axis: plan.axis, width: plan.width, offset: lane.offset, depth: lane.depth } };
-    unit.stance = "manual"; unit.path = []; unit.waypoint = 0;
-    moved = nextPlanSegment(game, unit) || moved;
+    const unit = byId.get(lane.id)!;
+    const candidate: WorldUnit = { ...unit, order: { mode: "route", points: lane.points, next: 0,
+      plan: { axis: plan.axis, width: plan.width, offset: lane.offset, depth: lane.depth } }, path: [], waypoint: 0 };
+    const started = nextPlanSegment(game, candidate);
+    if (!started && candidate.order.mode === "route" && candidate.order.next < candidate.order.points.length) {
+      if (!lane.offset && !lane.depth) continue;
+      // A valid shared axis can have flank/rear lanes temporarily outside
+      // accessible ground. Preserve those actual formation routes in their
+      // existing wait/retry state, but never replace an old task when the
+      // player's axis itself is unreachable. Coincident armies share the probe.
+      const key = `${unit.kind}:${unit.x}:${unit.y}`;
+      let reachable = reachableAxes.get(key);
+      if (reachable === undefined) {
+        const center = createBattlePlan([unit], plan.axis, { width: WORLD_WIDTH, height: WORLD_HEIGHT }).lanes[0];
+        const probe: WorldUnit = { ...unit, order: { mode: "route", points: center.points, next: 0 }, path: [], waypoint: 0 };
+        const started = nextPlanSegment(game, probe);
+        reachable = started || probe.order.mode === "route" && probe.order.next >= probe.order.points.length;
+        reachableAxes.set(key, reachable);
+      }
+      if (!reachable) continue;
+    }
+    unit.order = candidate.order; unit.path = candidate.path; unit.waypoint = candidate.waypoint; unit.replan = candidate.replan;
+    unit.stance = "manual"; unit.entrenching = false; moved.push(unit.id);
   }
-  return moved;
+  if (moved.length) pauseArmyGroupUnits(game, moved);
+  return moved.length > 0;
 }
 function nextPlanSegment(game: WorldGame, unit: WorldUnit): boolean {
   if (unit.order.mode !== "route") return false;
@@ -628,12 +651,19 @@ export function stepWorld(game: WorldGame, dt: number, flashes: WorldFlash[] = [
   const groups = countryGroups(game);
   invalidateWorldVisibility(game);
   let plans = 0;
-  const hooks = { move: (unit: WorldUnit, point: Point) => plans++ < 4 && moveOrder(game, unit, point),
+  const hooks = { move: (unit: WorldUnit, point: Point) => {
+    if (plans >= 4) return false;
+    plans++; return moveOrder(game, unit, point);
+  }, remainingPlans: () => 4 - plans,
     allowed: (country: string) => allowed(game, country),
     visible: (country: string, unit: WorldUnit) => worldUnitVisible(game, country, unit),
     supplied: (unit: WorldUnit) => worldSupplied(game, unit) };
-  updateArmyGroups(game, hooks);
-  runWorldAI(game, { ...hooks, managed: (unit: WorldUnit) => Boolean(groupForUnit(game, unit.id)) });
+  const ai = () => runWorldAI(game, { ...hooks, managed: (unit: WorldUnit) => Boolean(groupForUnit(game, unit.id)) });
+  // Group retries and normal AI slices both repeat every three seconds.
+  // Alternate whole blocks, not steps: even-length AI slices can otherwise
+  // repeatedly lose the same phase. Elapsed time also preserves save parity.
+  if (Math.floor((game.elapsed + 1e-6) / 3) % 2) { ai(); updateArmyGroups(game, hooks); }
+  else { updateArmyGroups(game, hooks); ai(); }
   production(game, dt, groups);
   for (const unit of game.units) {
     if (unit.kind === "aircraft") unit.hp -= AIRCRAFT_DECAY * dt;

@@ -10,6 +10,8 @@ export type WorldAIContext = {
   visible(country: string, unit: WorldUnit): boolean;
   supplied(unit: WorldUnit): boolean;
   managed(unit: WorldUnit): boolean;
+  /** Shared with army-group planning; omitted by legacy callers. */
+  remainingPlans?(): number;
 };
 const profiles = {
   easy: { slices: 40, period: 12, airPeriod: 5, reserve: .3, targets: 1, risk: 1.5 },
@@ -19,9 +21,10 @@ const profiles = {
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const ground = (unit: WorldUnit) => unit.kind === "light" || unit.kind === "heavy";
 const healthy = (unit: WorldUnit) => unit.hp / units[unit.kind].hp;
-const power = (army: readonly WorldUnit[]) => army.reduce((sum, unit) => sum +
+const unitPower = (unit: WorldUnit) =>
   (unit.kind === "artillery" ? 3 : unit.kind === "aircraft" ? 2 : unit.kind === "heavy" ? 2 : 1) *
-  (.25 + .75 * healthy(unit)) * (.5 + .5 * (unit.morale ?? 100) / 100), 0);
+  (.25 + .75 * healthy(unit)) * (.5 + .5 * (unit.morale ?? 100) / 100);
+const power = (army: readonly WorldUnit[]) => army.reduce((sum, unit) => sum + unitPower(unit), 0);
 const nearby = (army: readonly WorldUnit[], point: Point, range: number) => army.filter(unit => distance(unit, point) <= range);
 const human = (game: WorldGame, country: string) => (game.humanCountries ?? [game.player]).includes(country);
 const bounded = (point: Point): Point => ({ x: Math.max(.001, Math.min(WORLD_WIDTH - .001, point.x)),
@@ -45,31 +48,41 @@ function localLand(game: WorldGame, point: Point, owners: ReadonlySet<number>, r
 }
 
 type Situation = {
-  army: WorldUnit[]; troops: WorldUnit[]; enemies: WorldUnit[]; home: WorldCity[]; targets: WorldCity[];
-  duties: Map<number, Point>; goals: Map<number, Point>;
+  army: WorldUnit[]; troops: WorldUnit[]; enemies: WorldUnit[]; enemyGround: WorldUnit[]; enemyTroops: WorldUnit[];
+  home: WorldCity[]; targets: WorldCity[]; duties: Map<number, Point>; goals: Map<number, Point>; groundPlanned: boolean;
+  airClusters?: Map<number, number>; airOrder?: Map<number, number>;
 };
 
 function situation(game: WorldGame, country: string, foes: ReadonlySet<string>, context: WorldAIContext): Situation {
   const army = game.units.filter(unit => unit.hp > 0 && unit.country === country);
-  const troops = army.filter(unit => ground(unit) && unit.stance !== "manual" && !unit.groupPaused && !context.managed(unit)).sort(stableUnits);
   const enemies = game.units.filter(unit => unit.hp > 0 && foes.has(unit.country) && context.visible(country, unit));
   const home = game.cities.filter(city => city.owner === country);
   const targets = game.cities.filter(city => foes.has(city.owner) || game.countries[city.owner]?.capitulated);
-  const duties = new Map<number, Point>(), goals = new Map<number, Point>();
-  const result = { army, troops, enemies, home, targets, duties, goals };
+  return { army, troops: [], enemies, enemyGround: enemies.filter(unit => unit.kind !== "aircraft"), enemyTroops: enemies.filter(ground),
+    home, targets, duties: new Map(), goals: new Map(), groundPlanned: false };
+}
+
+/** Support can make several decisions before infantry needs a new order. Build
+ * the whole-country ground assignment only when a ground decision consumes it. */
+function planGround(game: WorldGame, country: string, state: Situation, context: WorldAIContext): void {
+  if (state.groundPlanned) return;
+  state.groundPlanned = true;
   // Human stances remain explicit: a defensive human army is never assigned
   // an invasion just because the same planner also serves computer countries.
-  if (human(game, country)) return result;
+  if (human(game, country)) return;
+  const { army, enemies, enemyGround, enemyTroops, home, targets, duties, goals } = state;
+  const troops = army.filter(unit => ground(unit) && unit.stance !== "manual" && !unit.groupPaused && !context.managed(unit)).sort(stableUnits);
+  state.troops = troops;
   const profile = profiles[game.options?.difficulty ?? "normal"];
   const capital = home.find(city => capitals.get(country) === city.id);
   const threats: { point: Point; enemies: WorldUnit[]; priority: number }[] = home.map(city => ({
-    point: city, enemies: nearby(enemies.filter(unit => unit.kind !== "aircraft"), city, 9),
+    point: city, enemies: nearby(enemyGround, city, 9),
     priority: (city === capital ? 30 : 0) + city.progress,
   })).filter(item => item.enemies.length).sort((a, b) => b.priority - a.priority);
   // A battery under direct pressure gets an infantry screen, not more guns
   // marching into the same exposed position.
   for (const battery of army.filter(unit => unit.kind === "artillery")) {
-    const pressure = nearby(enemies.filter(unit => ground(unit)), battery, 8);
+    const pressure = nearby(enemyTroops, battery, 8);
     if (pressure.length) threats.push({ point: battery, enemies: pressure, priority: 5 });
   }
   const defenseLimit = Math.max(1, Math.ceil(troops.length * (threats.some(item => item.priority >= 30) ? .75 : .45)));
@@ -78,10 +91,11 @@ function situation(game: WorldGame, country: string, foes: ReadonlySet<string>, 
     const available = troops.filter(unit => !duties.has(unit.id) && distance(unit, threat.point) <= 24)
       .sort((a, b) => distance(a, threat.point) - distance(b, threat.point) || stableUnits(a, b));
     let gathered = 0;
+    const required = power(threat.enemies) * 1.2;
     for (const unit of available) {
-      if (duties.size >= defenseLimit || gathered >= power(threat.enemies) * 1.2) break;
+      if (duties.size >= defenseLimit || gathered >= required) break;
       const nearest = [...threat.enemies].sort((a, b) => distance(unit, a) - distance(unit, b) || stableUnits(a, b))[0];
-      duties.set(unit.id, nearest ?? threat.point); gathered += power([unit]);
+      duties.set(unit.id, nearest ?? threat.point); gathered += unitPower(unit);
     }
   }
   const reserveCount = troops.length >= 4 ? Math.max(1, Math.floor(troops.length * profile.reserve)) : 0;
@@ -92,18 +106,19 @@ function situation(game: WorldGame, country: string, foes: ReadonlySet<string>, 
     reserves.forEach((unit, index) => duties.set(unit.id, { x: anchor.x + Math.cos(index * 2.39996) * 1.1,
       y: anchor.y + Math.sin(index * 2.39996) * 1.1 }));
   }
-  if (game.options?.difficulty !== "easy") planFlanks(game, result, context);
+  if (game.options?.difficulty !== "easy") planFlanks(game, state, context);
   const attackers = troops.filter(unit => !duties.has(unit.id));
-  if (!attackers.length || !targets.length) return result;
+  if (!attackers.length || !targets.length) return;
   const center = attackers.reduce((sum, unit) => ({ x: sum.x + unit.x / attackers.length, y: sum.y + unit.y / attackers.length }), { x: 0, y: 0 });
   const ranked = targets.map(city => ({ city, score: distance(center, city) + power(nearby(enemies, city, 9)) * 4 -
     (city.capturing === country ? city.progress * .8 + 5 : 0) })).sort((a, b) => a.score - b.score || a.city.id.localeCompare(b.city.id))
-    .slice(0, Math.min(profile.targets, Math.max(1, Math.ceil(attackers.length / 3))));
+    .slice(0, Math.min(profile.targets, Math.max(1, Math.ceil(attackers.length / 3))))
+    .map(candidate => ({ ...candidate, threat: power(nearby(enemies, candidate.city, 8)) }));
   const allocations = new Map<string, number>();
   for (const unit of attackers) {
-    const rankedGoals = ranked.map(({ city }) => {
+    const rankedGoals = ranked.map(({ city, threat }) => {
       const committed = unit.order.mode === "move" && distance(unit.order.point, city) <= 1.5;
-      return { city, score: distance(unit, city) + power(nearby(enemies, city, 8)) * 3 + (allocations.get(city.id) ?? 0) * 4 -
+      return { city, score: distance(unit, city) + threat * 3 + (allocations.get(city.id) ?? 0) * 4 -
         (committed ? 8 : 0) - (city.capturing === country ? city.progress * .7 : 0) };
     }).sort((a, b) => a.score - b.score || a.city.id.localeCompare(b.city.id));
     const goal = rankedGoals[0].city, count = allocations.get(goal.id) ?? 0;
@@ -113,7 +128,6 @@ function situation(game: WorldGame, country: string, foes: ReadonlySet<string>, 
     const angle = count * 2.39996, radius = count ? .65 : 0;
     goals.set(unit.id, { x: goal.x + Math.cos(angle) * radius, y: goal.y + Math.sin(angle) * radius });
   }
-  return result;
 }
 
 /** Inspect only a few visible contacts and eight nearby cells per contact.
@@ -125,7 +139,7 @@ function planFlanks(game: WorldGame, state: Situation, context: WorldAIContext):
   if (available.length < 2) return;
   const country = available[0].country, own = countryIndexById.get(country)!;
   const budget = Math.min(2, Math.max(1, Math.floor(state.troops.length / 5)), available.length - 1);
-  const contacts = state.enemies.filter(ground).map(unit => ({ unit, distance: available.reduce((best, friend) =>
+  const contacts = state.enemyTroops.map(unit => ({ unit, distance: available.reduce((best, friend) =>
     Math.min(best, distance(friend, unit)), Infinity) })).filter(item => item.distance <= 10)
     .sort((a, b) => a.distance - b.distance || stableUnits(a.unit, b.unit)).slice(0, 6);
   let assigned = 0;
@@ -166,23 +180,47 @@ function retreat(game: WorldGame, unit: WorldUnit, state: Situation, context: Wo
     const point = localLand(game, city, own, 1);
     if (point && context.supplied({ ...unit, ...point })) candidates.push(point);
   }
-  return candidates.sort((a, b) => power(nearby(state.enemies, a, 8)) * 10 + distance(unit, a) -
-    power(nearby(state.enemies, b, 8)) * 10 - distance(unit, b))[0] ?? null;
+  return candidates.map(point => ({ point, threat: power(nearby(state.enemies, point, 8)), distance: distance(unit, point) }))
+    .sort((a, b) => a.threat * 10 + a.distance - b.threat * 10 - b.distance)[0]?.point ?? null;
+}
+
+/** Exact local cluster counts shared by every aircraft in this decision step.
+ * A two-unit spatial bin avoids comparing every enemy with every other enemy. */
+function airClusters(enemies: readonly WorldUnit[]): Map<number, number> {
+  const size = 2, cols = Math.ceil(WORLD_WIDTH / size) + 2, buckets = new Map<number, WorldUnit[]>();
+  for (const enemy of enemies) {
+    const key = Math.floor(enemy.y / size) * cols + Math.floor(enemy.x / size);
+    let bucket = buckets.get(key); if (!bucket) buckets.set(key, bucket = []); bucket.push(enemy);
+  }
+  const counts = new Map<number, number>();
+  for (const enemy of enemies) {
+    const x = Math.floor(enemy.x / size), y = Math.floor(enemy.y / size);
+    let count = 0;
+    for (let by = Math.max(0, y - 1); by <= y + 1; by++) for (let bx = Math.max(0, x - 1); bx <= x + 1; bx++) {
+      for (const other of buckets.get(by * cols + bx) ?? []) if (distance(enemy, other) <= size) count++;
+    }
+    counts.set(enemy.id, count);
+  }
+  return counts;
 }
 
 function objective(game: WorldGame, unit: WorldUnit, state: Situation, context: WorldAIContext): Point | null {
   const profile = profiles[game.options?.difficulty ?? "normal"], own = new Set([countryIndexById.get(unit.country)!]);
-  const enemies = state.enemies.filter(other => other.kind !== "aircraft");
-  const pressure = nearby(state.enemies, unit, unit.kind === "artillery" ? 8 : 6);
-  if (unit.kind !== "aircraft" && (!context.supplied(unit) || (unit.morale ?? 100) < 30 ||
-      pressure.length && (healthy(unit) < .3 || power(pressure) > power(nearby(state.army, unit, 9)) * profile.risk))) {
-    const safe = retreat(game, unit, state, context); if (safe) return safe;
+  const enemies = state.enemyGround;
+  if (unit.kind !== "aircraft") {
+    const pressure = nearby(state.enemies, unit, unit.kind === "artillery" ? 8 : 6);
+    if (!context.supplied(unit) || (unit.morale ?? 100) < 30 ||
+        pressure.length && (healthy(unit) < .3 || power(pressure) > power(nearby(state.army, unit, 9)) * profile.risk)) {
+      const safe = retreat(game, unit, state, context); if (safe) return safe;
+    }
   }
   if (unit.kind === "aircraft") {
-    const targets = enemies.map(other => ({ unit: other, score: distance(unit, other) - nearby(enemies, other, 2).length * 2 -
+    state.airClusters ??= airClusters(enemies);
+    state.airOrder ??= new Map(state.army.filter(other => other.kind === "aircraft").sort(stableUnits).map((plane, index) => [plane.id, index]));
+    const targets = enemies.map(other => ({ unit: other, score: distance(unit, other) - state.airClusters!.get(other.id)! * 2 -
       (other.kind === "artillery" ? 5 : 0) })).sort((a, b) => a.score - b.score || stableUnits(a.unit, b.unit));
     const target = targets[0]?.unit; if (!target) return null;
-    const phase = Math.floor(game.elapsed / 6) + state.army.filter(other => other.kind === "aircraft").sort(stableUnits).findIndex(other => other.id === unit.id);
+    const phase = Math.floor(game.elapsed / 6) + state.airOrder.get(unit.id)!;
     return bounded({ x: target.x + Math.cos(phase) * 1.5, y: target.y + Math.sin(phase) * 1.5 });
   }
   if (unit.kind === "artillery") {
@@ -197,6 +235,7 @@ function objective(game: WorldGame, unit: WorldUnit, state: Situation, context: 
   // newly spotted distant dot or another target's slightly better score.
   const capturing = state.targets.find(city => city.capturing === unit.country && distance(unit, city) <= 1.45);
   if (capturing) return localLand(game, capturing, context.allowed(unit.country));
+  planGround(game, unit.country, state, context);
   const duty = state.duties.get(unit.id);
   if (duty) return localLand(game, duty, context.allowed(unit.country));
   if (human(game, unit.country) && unit.stance !== "attack") {
@@ -213,7 +252,7 @@ function objective(game: WorldGame, unit: WorldUnit, state: Situation, context: 
 /** Bounded planning only; the injected engine mover remains the single owner
  * of pathfinding, diplomatic traversal and persistent order application. */
 export function runWorldAI(game: WorldGame, context: WorldAIContext): void {
-  if (game.result || game.elapsed + 1e-6 < game.nextAi) return;
+  if (game.result || game.elapsed + 1e-6 < game.nextAi || (context.remainingPlans?.() ?? 4) <= 0) return;
   game.nextAi = game.elapsed + .1;
   const foes = new Map<string, Set<string>>();
   for (const war of game.wars) {
@@ -226,12 +265,13 @@ export function runWorldAI(game: WorldGame, context: WorldAIContext): void {
   if (!foes.size && !fallen) return;
   const profile = profiles[game.options?.difficulty ?? "normal"];
   const phase = Math.floor((game.elapsed + 1e-6) / .1) % profile.slices;
-  const due = game.units.filter(unit => unit.hp > 0 && unit.stance !== "manual" && !unit.groupPaused && !context.managed(unit) &&
-    unit.nextOrder <= game.elapsed && unit.id % profile.slices === phase && !game.countries[unit.country]?.capitulated)
+  const due = game.units.filter(unit => unit.hp > 0 && unit.stance !== "manual" && !unit.groupPaused &&
+    unit.nextOrder <= game.elapsed && unit.id % profile.slices === phase && !game.countries[unit.country]?.capitulated && !context.managed(unit))
     .sort((a, b) => a.nextOrder - b.nextOrder || stableUnits(a, b));
   const situations = new Map<string, Situation>();
   let paths = 0;
   for (const unit of due) {
+    if (paths >= 4 || (context.remainingPlans?.() ?? 4) <= 0) break;
     const enemies = foes.get(unit.country) ?? new Set<string>();
     if (!enemies.size && !fallen) continue;
     let state = situations.get(unit.country);
@@ -241,7 +281,6 @@ export function runWorldAI(game: WorldGame, context: WorldAIContext): void {
     if (distance(unit, goal) < .45 || (unit.order.mode === "move" && unit.waypoint < unit.path.length && distance(unit.order.point, goal) < .8)) {
       unit.nextOrder = game.elapsed + period; continue;
     }
-    if (paths >= 4) break;
     paths++;
     const moved = context.move(unit, goal);
     // Failed searches consume the same global budget, then retry later. An A*
@@ -255,7 +294,7 @@ export function runWorldAI(game: WorldGame, context: WorldAIContext): void {
 export function createWorldWarScorer(game: WorldGame): (attacker: string, target: string, neighboring: boolean) => number {
   const strength = new Map<string, number>(), fronts = new Map<string, number>(), threatened = new Set<string>(), capitalThreats = new Set<string>();
   const observed = new Map<string, Map<string, number>>(), incursions = new Map<string, Set<string>>();
-  for (const unit of game.units) if (unit.hp > 0) strength.set(unit.country, (strength.get(unit.country) ?? 0) + power([unit]));
+  for (const unit of game.units) if (unit.hp > 0) strength.set(unit.country, (strength.get(unit.country) ?? 0) + unitPower(unit));
   for (const war of game.wars) if (!game.countries[war.a]?.capitulated && !game.countries[war.b]?.capitulated) {
     for (const country of [war.a, war.b]) fronts.set(country, (fronts.get(country) ?? 0) + 1);
   }
@@ -267,7 +306,7 @@ export function createWorldWarScorer(game: WorldGame): (attacker: string, target
     if (human(game, viewer) || game.countries[viewer]?.capitulated) continue;
     const seen = new Map<string, number>(), intruders = new Set<string>();
     for (const unit of game.units) if (unit.hp > 0 && unit.country !== viewer && worldUnitVisible(game, viewer, unit)) {
-      seen.set(unit.country, (seen.get(unit.country) ?? 0) + power([unit]));
+      seen.set(unit.country, (seen.get(unit.country) ?? 0) + unitPower(unit));
       if (ground(unit) && ownerAt(game.territory, unit) === countryIndexById.get(viewer)) intruders.add(unit.country);
     }
     observed.set(viewer, seen); incursions.set(viewer, intruders);

@@ -71,10 +71,20 @@ export function validTacticalState(game: WorldGame): boolean {
 
 /** Called after combat, pockets and capitulation so saves never contain dead group memberships. */
 export function cleanWorldGroups(game: WorldGame): void {
-  if (!game.groups) return;
-  const alive = new Map(game.units.filter(unit => unit.hp > 0).map(unit => [unit.id, unit.country]));
-  for (const group of game.groups) group.ids = group.ids.filter(id => alive.get(id) === group.country);
-  game.groups = game.groups.filter(group => group.ids.length > 0 && !game.countries[group.country].capitulated);
+  if (!game.groups?.length) return;
+  const alive = new Map<number, string>();
+  for (const unit of game.units) if (unit.hp > 0) alive.set(unit.id, unit.country);
+  // This runs every simulation step. Compact only existing arrays rather than
+  // allocating replacement memberships when the army has not changed.
+  let keptGroups = 0;
+  for (const group of game.groups) {
+    if (game.countries[group.country].capitulated) continue;
+    let keptMembers = 0;
+    for (const id of group.ids) if (alive.get(id) === group.country) group.ids[keptMembers++] = id;
+    group.ids.length = keptMembers;
+    if (keptMembers) game.groups[keptGroups++] = group;
+  }
+  game.groups.length = keptGroups;
 }
 
 export function recordWorldCityChanges(game: WorldGame, before: readonly string[]): void {

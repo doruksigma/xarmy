@@ -7,7 +7,7 @@ import type { Box, Camera, View } from "./render";
 export const MAX_ZOOM = 48;
 
 export interface Inputs {
-  view(): View;
+  view(dimensions?: Pick<View, "width" | "height">): View;
   camera: Camera;
   tap(point: Point, command: boolean, touch: boolean, add: boolean, radius: number): void;
   select(from: Point, to: Point, add: boolean): void;
@@ -47,11 +47,11 @@ export function bindWorldInput(canvas: HTMLCanvasElement, handler: Inputs) {
   const active = () => !disposed && (handler.active?.() ?? true);
   const projection = () => {
     const rect = canvas.getBoundingClientRect();
-    const view = handler.view();
-    return (ev: PointerEvent | WheelEvent) => ({
+    const view = handler.view(rect);
+    return Object.assign((ev: PointerEvent | WheelEvent) => ({
       x: (ev.clientX - rect.left) * view.width / Math.max(1, rect.width),
       y: (ev.clientY - rect.top) * view.height / Math.max(1, rect.height),
-    });
+    }), { view });
   };
   const pointOf = (ev: PointerEvent | WheelEvent) => projection()(ev);
   const center = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
@@ -71,13 +71,13 @@ export function bindWorldInput(canvas: HTMLCanvasElement, handler: Inputs) {
     handler.preview?.([]);
     for (const id of ids) release(id);
   }
-  function routePoint(point: Point) {
-    const world = toWorld(handler.view(), point);
+  function routePoint(point: Point, view: View) {
+    const world = toWorld(view, point);
     return { x: Math.max(0.001, Math.min(WIDTH - 0.001, world.x)), y: Math.max(0.001, Math.min(HEIGHT - 0.001, world.y)) };
   }
-  function appendRoute(point: Point, final = false, publish = true) {
+  function appendRoute(point: Point, final = false, publish = true, view = handler.view()) {
     if (!routePoints) return false;
-    const world = routePoint(point);
+    const world = routePoint(point, view);
     const last = routePoints.at(-1);
     if (last && dist(last, world) < (final ? 0.001 : 0.5)) return false;
     routePoints.push(world);
@@ -107,7 +107,7 @@ export function bindWorldInput(canvas: HTMLCanvasElement, handler: Inputs) {
     if (!active() || (event.button !== 0 && event.button !== 1 && event.button !== 2)) return;
     event.preventDefault();
     canvas.focus({ preventScroll: true });
-    const point = pointOf(event);
+    const transform = projection(), point = transform(event);
     if (event.button === 2) {
       if (!pointers.size) handler.tap(toWorld(handler.view(), point), true, false, false, Math.max(0.55, 9 / handler.view().scale));
       return;
@@ -130,7 +130,7 @@ export function bindWorldInput(canvas: HTMLCanvasElement, handler: Inputs) {
     if (panning) { selection = false; return; }
     if (handler.planMode?.()) {
       routePoints = [];
-      appendRoute(point, true);
+      appendRoute(point, true, true, transform.view);
       selection = false;
       keys.clear();
       return;
@@ -167,9 +167,9 @@ export function bindWorldInput(canvas: HTMLCanvasElement, handler: Inputs) {
       let changed = false;
       const count = Math.min(32, samples.length);
       for (let index = 0; index < count; index++) {
-        changed = appendRoute(transform(samples[Math.floor(index * samples.length / count)]), false, false) || changed;
+        changed = appendRoute(transform(samples[Math.floor(index * samples.length / count)]), false, false, transform.view) || changed;
       }
-      changed = appendRoute(point, false, false) || changed;
+      changed = appendRoute(point, false, false, transform.view) || changed;
       if (changed) handler.preview?.(routePoints.map(value => ({ ...value })));
     } else if (!gesture && owner === event.pointerId && start && selection && dist(start, point) >= 7) {
       handler.drag({ from: start, to: point });
@@ -186,7 +186,7 @@ export function bindWorldInput(canvas: HTMLCanvasElement, handler: Inputs) {
     const from = start;
     const consumed = gesture || panning || owner !== event.pointerId;
     panning = false;
-    if (routePoints && !consumed) appendRoute(point, true);
+    if (routePoints && !consumed) appendRoute(point, true, true, project.view);
     const drawnRoute = routePoints;
     routePoints = null;
     pointers.delete(event.pointerId);

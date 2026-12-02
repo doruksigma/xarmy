@@ -165,6 +165,55 @@ test("own army groups draw colored orders and aggregate badges while close zoom 
   assert.equal(canvas.calls.some(call => call.method === "fill" && call.fill === "#ffe49a"), false, "a defense preview is the actual held line, not an offensive arrow");
 });
 
+test("presentation positions animate glyphs, readiness and group anchors without changing orders or exposing a hidden army", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas();
+  game.options = { difficulty: "normal", fog: true };
+  const light = army(1, "turkey", "light", 319, 99);
+  light.morale = 40; light.entrenchment = .5;
+  light.order = { mode: "route", points: [{ x: 322, y: 99 }], next: 0,
+    plan: { axis: [{ x: 319, y: 99 }, { x: 322, y: 99 }], width: 6, offset: 0, depth: 0 } };
+  game.units = [light, army(2, "turkey", "aircraft", 330, 100), army(3, "germany", "light", 450, 240), army(4, "turkey", "light", 440, 230)];
+  game.groups = [{ id: 1, country: "turkey", name: "Anadolu", color: "#39c89a", ids: [1, 2], order: "defend", line: [], nextUpdate: 0 }];
+  const before = structuredClone(game), renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const positions = new Map([[1, { x: 318.5, y: 99 }], [2, { x: 319.5, y: 100 }], [3, { x: 320, y: 99 }], [4, { x: 317, y: 98 }]]);
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  const paint = () => renderer.paint(game, view, new Set([1]), null, null, [], [], { selectedGroup: 1, unitPositions: positions });
+  paint();
+  assert.ok(canvas.calls.some(call => call.method === "arc" && call.args[0] === 318.5 && call.args[1] === 99));
+  assert.ok(canvas.calls.some(call => call.method === "translate" && call.args[0] === 319.5 && call.args[1] === 100));
+  assert.ok(canvas.calls.some(call => call.method === "arc" && call.args[0] === 317 && call.args[1] === 98), "viewport culling follows the rendered position");
+  assert.equal(canvas.calls.some(call => call.method === "fill" && call.fill === "#ff0000"), false);
+  assert.equal(canvas.calls.some(call => call.method === "arc" && call.args[0] === 320 && call.args[1] === 99), false,
+    "an interpolated point never makes an unseen enemy visible");
+  const badge = canvas.calls.find(call => call.method === "fillText" && call.args[0] === "Anadolu · 20.000")!;
+  assert.ok(badge); assert.equal(badge.args[1], 319, "the group card follows its two displayed members");
+  assert.ok(env.paths.some(path => path.calls.some(call => call.method === "moveTo" && call.args[0] === 319 && call.args[1] === 99)),
+    "issued route geometry stays anchored to the commanded map locations");
+  canvas.calls = []; positions.set(1, { x: 318.6, y: 99 }); paint();
+  assert.ok(canvas.calls.some(call => call.method === "arc" && call.args[0] === 318.6 && call.args[1] === 99),
+    "a new presentation frame moves the glyph even while the fixed-step simulation clock is unchanged");
+  assert.ok(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#d9bb81"));
+  assert.ok(canvas.calls.some(call => call.method === "fillRect" && call.fill === "#6ed8c1"));
+  assert.deepEqual(game, before, "rendering cannot mutate authoritative units, sight, groups or orders");
+});
+
+test("the capture overlay skips fog queries for inactive and offscreen cities", t => {
+  environment(t);
+  const game = campaign(), canvas = new Canvas(); game.options = { difficulty: "normal", fog: true };
+  game.units = [army(1, "turkey", "light", 319, 99)];
+  const source = cities.find(city => city.id === "germany-0")!;
+  let reads = 0;
+  game.cities = [{ id: source.id, name: source.name, home: source.country, owner: "germany", terrain: source.terrain, port: source.port,
+    get x() { reads++; return source.x; }, y: source.y, capturing: null, progress: 0, production: 0 }];
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const paint = () => renderer.paint(game, viewOf(960, 600, { x: 319, y: 99, zoom: 20 }), new Set(), null, null, [], []);
+  paint(); reads = 0; paint();
+  assert.equal(reads, 0, "an unchanged frame does not inspect an idle city's sight or position");
+  game.cities[0].progress = 1; game.cities[0].capturing = "turkey"; reads = 0; paint();
+  assert.equal(reads, 1, "offscreen progress is rejected by the viewport before any sight calculation");
+  assert.equal(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#ffe49a"), false);
+});
+
 test("group order lines stay below armies while their name and strength cards stay above armies and explosions", t => {
   environment(t);
   const game = campaign(), canvas = new Canvas();
@@ -346,6 +395,13 @@ test("ownership changes update only the dirty raster rectangle and restored land
   const calls = overlay.calls.length; paint(); assert.equal(overlay.calls.length, calls, "the same revision never rescans or uploads territory");
   game.territory[index] = initialOwners[index]; game.revision++; paint();
   assert.equal(image.data[index * 4 + 3], 0, "recaptured baseline territory reveals its original political fill again");
+  overlay.calls = [];
+  game.territory = new Uint16Array(game.territory);
+  game.territory[index] = countryIndexById.get("turkey")!;
+  paint();
+  assert.ok(overlay.calls.some(call => call.method === "putImageData"),
+    "an online ownership-array replacement refreshes even when game ID, time and revision are unchanged");
+  assert.deepEqual([...image.data.slice(index * 4, index * 4 + 4)], [105, 142, 171, 255]);
 });
 
 test("war fronts and blue/red support symbols are live, aircraft paint last, and distant armies are culled", t => {

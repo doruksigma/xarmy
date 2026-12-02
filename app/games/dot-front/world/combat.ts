@@ -42,7 +42,7 @@ export function worldAttackDamage(attacker: WorldUnit, victim: WorldUnit, terrai
   let terrainFactor = 1;
   if (attacker.kind === "heavy" && victim.kind !== "aircraft") {
     terrainFactor = terrain === "forest" ? .7 : terrain === "mountain" ? .55 : terrain === "marsh" ? .6 : terrain === "urban" ? .8 : 1;
-  } else if (attacker.kind === "light") terrainFactor = terrain === "mountain" ? .9 : terrain === "marsh" ? .95 : 1;
+  } else if (attacker.kind === "light" && victim.kind !== "aircraft") terrainFactor = terrain === "mountain" ? .9 : terrain === "marsh" ? .95 : 1;
   else if (attacker.kind === "artillery") terrainFactor = terrain === "forest" ? .9 : terrain === "mountain" ? .85 : 1;
   const fortification = victim.kind === "aircraft" ? 0 : bounded(victim.entrenchment, 0, 1) * WORLD_ENTRENCH_REDUCTION;
   const antiAir = victim.kind === "aircraft" ? GROUND_AIR_DAMAGE : 1;
@@ -80,11 +80,20 @@ export function updateWorldReadiness(game: WorldGame, dt: number, supplied: (uni
   for (const unit of game.units) {
     if (unit.hp <= 0) continue;
     const connected = supplied(unit), lastCombat = unit.lastCombat;
-    const fighting = lastCombat === undefined ? 0 : Math.max(0,
-      Math.min(game.elapsed, lastCombat + WORLD_COMBAT_RECOVERY_DELAY) - Math.max(start, lastCombat));
-    const quiet = Math.max(0, dt - fighting);
-    unit.morale = Math.max(0, Math.min(100, bounded(unit.morale, 100, 100) - fighting * WORLD_COMBAT_FATIGUE -
-      (connected ? 0 : dt * WORLD_UNSUPPLIED_FATIGUE) + (connected ? quiet * WORLD_MORALE_RECOVERY : 0)));
+    const combatStart = Math.max(start, lastCombat ?? game.elapsed), combatEnd = Math.min(game.elapsed,
+      (lastCombat ?? start - WORLD_COMBAT_RECOVERY_DELAY) + WORLD_COMBAT_RECOVERY_DELAY);
+    const fighting = Number.isFinite(combatStart + combatEnd) ? Math.max(0, combatEnd - combatStart) : 0;
+    const morale = bounded(unit.morale, 100, 100);
+    if (!connected) unit.morale = Math.max(0, morale - fighting * WORLD_COMBAT_FATIGUE - dt * WORLD_UNSUPPLIED_FATIGUE);
+    else {
+      // Apply the time segments in order: recovery that reaches 100 before
+      // combat cannot cancel later fatigue. This also keeps larger valid
+      // simulation steps equivalent to their fixed-step subdivisions.
+      const before = fighting ? Math.max(0, combatStart - start) : dt;
+      const after = Math.max(0, dt - before - fighting);
+      const rested = Math.min(100, morale + before * WORLD_MORALE_RECOVERY);
+      unit.morale = Math.min(100, Math.max(0, rested - fighting * WORLD_COMBAT_FATIGUE) + after * WORLD_MORALE_RECOVERY);
+    }
     if (unit.kind === "aircraft") { unit.entrenchment = 0; unit.entrenching = false; continue; }
     if (unit.entrenching && unit.waypoint >= unit.path.length) {
       unit.entrenchment = Math.min(1, bounded(unit.entrenchment, 0, 1) + dt / WORLD_ENTRENCH_SECONDS);

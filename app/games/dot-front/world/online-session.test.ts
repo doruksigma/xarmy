@@ -104,6 +104,91 @@ test("host rolls back rejected control-version uploads and replays only unacknow
   controller.dispose();
 });
 
+test("host pause and speed controls commit recent orders before changing controls instead of erasing them", async () => {
+  for (const control of [{ action: "pause" }, { action: "speed", speed: 2 }] as const) {
+    const game = campaign(`own-control-${control.action}`), remote = view(game);
+    const own = game.units.find(unit => unit.country === "germany")!;
+    const h = harness(body => {
+      if (body.action === "sync" && body.snapshot) {
+        remote.snapshot = body.snapshot; remote.snapshotSeq = body.snapshotSeq!; remote.ack = body.ack!;
+      } else if (body.action === "pause") { remote.controlVersion++; remote.paused = true; }
+      else if (body.action === "speed") { remote.controlVersion++; remote.speed = body.speed; }
+      else if (body.action === "resume") { remote.controlVersion++; remote.paused = false; }
+      return response(remote);
+    });
+    const controller = connectRoom(host, { view() {}, status() {} }, h.environment);
+    controller.attach(game); await h.poll();
+    game.elapsed = .5;
+    controller.command({ kind: "group-create", ids: [own.id], name: "Yeni emir", color: "#60a5fa" });
+    const pending = controller.action(control); await h.poll(); await pending;
+    assert.equal(game.elapsed, .5, control.action); assert.equal(game.groups?.[0].name, "Yeni emir", control.action);
+    assert.deepEqual(h.requests.slice(-2).map(item => item.body.action), ["sync", control.action]);
+    assert.equal(unpackWorld(remote.snapshot)!.groups?.[0].name, "Yeni emir");
+    if (control.action === "pause") {
+      const resume = controller.action({ action: "resume" }); await h.poll(); await resume;
+      assert.equal(game.elapsed, .5); assert.equal(game.groups?.[0].name, "Yeni emir");
+    }
+    controller.dispose();
+  }
+});
+
+test("a checkpointed speed change keeps later local frames and applies newly arrived guest intent only once", async () => {
+  const game = campaign("speed-checkpoint-latency"), remote = view(game);
+  const own = game.units.find(unit => unit.country === "germany")!, guestUnit = game.units.find(unit => unit.country === "france")!;
+  let groupAtControl: NonNullable<WorldGame["groups"]>[number] | undefined;
+  const h = harness(body => {
+    if (body.action === "sync" && body.snapshot) {
+      remote.snapshot = body.snapshot; remote.snapshotSeq = body.snapshotSeq!; remote.ack = body.ack!;
+      remote.commands = [{ seq: 1, command: { kind: "group-create", ids: [guestUnit.id], name: "Bir kez", color: "#ff0000" } }]; remote.guestSeq = 1;
+    } else if (body.action === "speed") {
+      game.elapsed = .8; groupAtControl = game.groups!.find(group => group.country === "france");
+      remote.controlVersion++; remote.speed = body.speed;
+    }
+    return response(remote);
+  });
+  const controller = connectRoom(host, { view() {}, status() {} }, h.environment);
+  controller.attach(game); await h.poll(); game.elapsed = .5;
+  controller.command({ kind: "group-create", ids: [own.id], name: "Host", color: "#60a5fa" });
+  const speed = controller.action({ action: "speed", speed: 2 }); await h.poll(); await speed;
+  assert.equal(game.elapsed, .8); assert.equal(game.groups!.length, 2);
+  assert.equal(game.groups!.find(group => group.country === "france"), groupAtControl);
+  assert.equal(game.nextGroupId, 3);
+  await h.poll();
+  assert.equal(remote.ack, 1); assert.deepEqual(unpackWorld(remote.snapshot), game);
+  controller.dispose();
+});
+
+test("a remote pause racing the local control checkpoint still rolls back rejected state", async () => {
+  const game = campaign("control-checkpoint-race"), remote = view(game), own = game.units.find(unit => unit.country === "germany")!;
+  const h = harness(body => {
+    if (body.action === "sync" && body.snapshot) { remote.controlVersion++; remote.paused = true; }
+    else if (body.action === "speed") { remote.controlVersion++; remote.speed = body.speed; }
+    return response(remote);
+  });
+  const controller = connectRoom(host, { view() {}, status() {} }, h.environment);
+  controller.attach(game); await h.poll(); game.elapsed = .5;
+  controller.command({ kind: "group-create", ids: [own.id], name: "Reddedilen", color: "#60a5fa" });
+  const speed = controller.action({ action: "speed", speed: 2 }); await h.poll(); await speed;
+  assert.equal(game.elapsed, 0); assert.equal(game.groups, undefined); assert.equal(remote.paused, true);
+  assert.deepEqual(game, unpackWorld(remote.snapshot));
+  controller.dispose();
+});
+
+test("pause stays usable when its checkpoint is rejected for storage size", async () => {
+  const game = campaign("pause-rejected-checkpoint"), remote = view(game);
+  const h = harness(body => {
+    if (body.action === "sync" && body.snapshot) return new Response(JSON.stringify({ error: "Snapshot too large" }), { status: 413 });
+    if (body.action === "pause") { remote.controlVersion++; remote.paused = true; }
+    return response(remote);
+  });
+  const controller = connectRoom(host, { view() {}, status() {} }, h.environment);
+  controller.attach(game); await h.poll(); game.elapsed = .5;
+  const pause = controller.action({ action: "pause" }); await h.poll(); await pause;
+  assert.equal(remote.paused, true); assert.equal(game.elapsed, 0);
+  assert.deepEqual(h.requests.slice(-2).map(item => item.body.action), ["sync", "pause"]);
+  controller.dispose();
+});
+
 test("host rollback removes optimistic tactical fields absent from the accepted snapshot before replaying guest groups", async () => {
   const match = campaign("rollback-optional-state"), remote = view(match), seen: WorldGame[] = [];
   const blue = match.units.find(unit => unit.country === "germany")!, red = match.units.find(unit => unit.country === "france")!;

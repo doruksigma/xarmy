@@ -17,7 +17,7 @@ type ReachDependencies = {
 };
 type Reach = { key: string; reached: Uint8Array; base?: WorldCity; dependencies: ReachDependencies };
 type Graph = {
-  territory: Uint16Array; revision: number; labels: Uint32Array; owners: number[]; adjacent: number[][];
+  territory: Uint16Array; revision: number; labels: Uint32Array; owners: number[]; adjacent?: number[][];
   sources: Map<number, Source[]>; reach: Map<string, Reach>; maps: Map<string, { key: string; map: Uint8Array }>;
 };
 const graphs = new WeakMap<WorldGame, Graph>();
@@ -116,28 +116,27 @@ function cityLookup(game: WorldGame) {
 function graphFor(game: WorldGame): Graph {
   const previous = graphs.get(game);
   if (previous?.territory === game.territory && previous.revision === game.revision) return previous;
-  const labels = previous?.labels ?? new Uint32Array(SIZE), owners = [0], edges: Set<number>[] = [new Set()];
+  const labels = previous?.labels ?? new Uint32Array(SIZE), owners = [0], territory = game.territory;
   labels.fill(0);
+  // The four explicit neighbors avoid an inner direction loop/branch chain.
+  // Labels are assigned on enqueue, so every land cell enters the shared
+  // bounded queue exactly once. No diagonal or row-edge crossing is possible.
   for (let start = 0; start < SIZE; start++) {
-    const owner = game.territory[start];
+    const owner = territory[start];
     if (!owner || labels[start]) continue;
-    const component = owners.length; owners.push(owner); edges.push(new Set());
+    const component = owners.length; owners.push(owner);
     let read = 0, length = 1; queue[0] = start; labels[start] = component;
     while (read < length) {
       const cell = queue[read++], x = cell % COLS;
-      for (let direction = 0; direction < 4; direction++) {
-        const next = direction === 0 ? x > 0 ? cell - 1 : -1 : direction === 1 ? x + 1 < COLS ? cell + 1 : -1
-          : direction === 2 ? cell >= COLS ? cell - COLS : -1 : cell + COLS < SIZE ? cell + COLS : -1;
-        if (next < 0 || labels[next] || game.territory[next] !== owner) continue;
-        labels[next] = component; queue[length++] = next;
-      }
+      let next = cell - 1;
+      if (x > 0 && !labels[next] && territory[next] === owner) { labels[next] = component; queue[length++] = next; }
+      next = cell + 1;
+      if (x + 1 < COLS && !labels[next] && territory[next] === owner) { labels[next] = component; queue[length++] = next; }
+      next = cell - COLS;
+      if (next >= 0 && !labels[next] && territory[next] === owner) { labels[next] = component; queue[length++] = next; }
+      next = cell + COLS;
+      if (next < SIZE && !labels[next] && territory[next] === owner) { labels[next] = component; queue[length++] = next; }
     }
-  }
-  for (let cell = 0; cell < SIZE; cell++) {
-    const a = labels[cell]; if (!a) continue;
-    const right = cell % COLS + 1 < COLS ? labels[cell + 1] : 0, below = cell + COLS < SIZE ? labels[cell + COLS] : 0;
-    if (right && right !== a) { edges[a].add(right); edges[right].add(a); }
-    if (below && below !== a) { edges[a].add(below); edges[below].add(a); }
   }
   const validSources = new Map<number, Source[]>();
   for (const source of initialSources()) if (game.territory[source.cell] === source.owner) {
@@ -145,8 +144,22 @@ function graphFor(game: WorldGame): Graph {
     list.push(source);
   }
   const graph: Graph = { territory: game.territory, revision: game.revision, labels, owners,
-    adjacent: edges.map(edge => [...edge]), sources: validSources, reach: new Map(), maps: new Map() };
+    sources: validSources, reach: new Map(), maps: new Map() };
   graphs.set(game, graph); return graph;
+}
+
+/** National supply needs only component seeds. Build cross-country edges only
+ * when a live alliance/access treaty actually asks for friendly passage. */
+function adjacentFor(graph: Graph): number[][] {
+  if (graph.adjacent) return graph.adjacent;
+  const labels = graph.labels, edges = graph.owners.map(() => new Set<number>());
+  for (let cell = 0; cell < SIZE; cell++) {
+    const a = labels[cell]; if (!a) continue;
+    const right = cell % COLS + 1 < COLS ? labels[cell + 1] : 0, below = cell + COLS < SIZE ? labels[cell + COLS] : 0;
+    if (right && right !== a) { edges[a].add(right); edges[right].add(a); }
+    if (below && below !== a) { edges[a].add(below); edges[below].add(a); }
+  }
+  return graph.adjacent = edges.map(edge => [...edge]);
 }
 
 function friendlyOwners(game: WorldGame, country: string): Set<number> {
@@ -178,9 +191,10 @@ function reachFor(game: WorldGame, country: string, graph: Graph): Reach {
   const reached = new Uint8Array(graph.owners.length);
   let read = 0, length = 0;
   for (const component of seeds) if (component && !reached[component]) { reached[component] = 1; queue[length++] = component; }
-  while (read < length) {
+  const adjacent = friendly.size > 1 && length ? adjacentFor(graph) : undefined;
+  while (adjacent && read < length) {
     const component = queue[read++];
-    for (const neighbor of graph.adjacent[component]) if (!reached[neighbor] && friendly.has(graph.owners[neighbor])) {
+    for (const neighbor of adjacent[component]) if (!reached[neighbor] && friendly.has(graph.owners[neighbor])) {
       reached[neighbor] = 1; queue[length++] = neighbor;
     }
   }

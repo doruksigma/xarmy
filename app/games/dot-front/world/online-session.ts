@@ -185,11 +185,11 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
       guestApplied = queued.seq;
     }
   };
-  const receive = (next: WorldRoomView, sent?: Extract<WorldRoomAction, { action: "sync" }>) => {
+  const receive = (next: WorldRoomView, sent?: Extract<WorldRoomAction, { action: "sync" }>, ownCheckpointedControl = false) => {
     const prior = room;
     // Responses are serialized, but an action can advance control while a host upload is in flight.
     const rejectedUpload = session.role === "host" && sent?.snapshotSeq !== undefined && next.snapshotSeq !== sent.snapshotSeq;
-    const changedControl = Boolean(prior && next.controlVersion !== prior.controlVersion);
+    const changedControl = Boolean(prior && next.controlVersion !== prior.controlVersion && !ownCheckpointedControl);
     const recovered = session.role === "host" && failures > 0;
     const initial = !prior;
     let decoded: WorldGame | null = null;
@@ -256,16 +256,48 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
     }
     return body;
   };
+  const matchesOwnControl = (next: WorldRoomView, control: ControlAction): boolean => {
+    if (!room || next.snapshotSeq !== room.snapshotSeq || next.status !== "playing" ||
+      next.hostCountry !== room.hostCountry || next.guestCountry !== room.guestCountry) return false;
+    if (control.action === "pause") return next.paused && next.speed === room.speed &&
+      next.controlVersion === room.controlVersion + Number(!room.paused);
+    return control.action === "speed" && next.paused === room.paused && next.speed === control.speed &&
+      next.controlVersion === room.controlVersion + Number(room.speed !== control.speed);
+  };
   async function pump() {
     if (disposed || closed || running) return;
     running = true; urgent = false;
     const action = activeAction = actions.shift(), started = now();
     let body: WorldRoomAction | undefined;
     try {
+      let checkpointedControl = false;
+      if (session.role === "host" && action && (action.value.action === "pause" || action.value.action === "speed") &&
+        game && room?.status === "playing" && !room.paused && !failures && environment.visible()) {
+        // Commit recent local orders before the server freezes its last frame.
+        // A speed change may span RAFs; an exactly acknowledged own control
+        // must not rewind those later frames or replay already applied inputs.
+        try {
+          const checkpoint = sync();
+          if (checkpoint.snapshot) {
+            retryUpload = checkpoint;
+            const next = await request(checkpoint);
+            if (disposed) return;
+            receive(next, checkpoint);
+            checkpointedControl = next.snapshotSeq === checkpoint.snapshotSeq &&
+              next.controlVersion === checkpoint.controlVersion && next.status === "playing";
+          }
+        } catch (error) {
+          // Pause remains available even if a local snapshot is too large or
+          // cannot be committed. Its canonical response performs safe rollback.
+          if (action.value.action !== "pause" || error instanceof RelayError && [401, 404, 410].includes(error.status)) throw error;
+          retryUpload = undefined;
+        }
+      }
       body = action?.value ?? sync();
       if (session.role === "host" && body.action === "sync" && body.snapshot) retryUpload = body;
       const next = await request(body);
-      if (!disposed) receive(next, body.action === "sync" ? body : undefined);
+      if (!disposed) receive(next, body.action === "sync" ? body : undefined,
+        Boolean(checkpointedControl && action && matchesOwnControl(next, action.value)));
       action?.resolve();
     } catch (error) {
       action?.reject(error);
