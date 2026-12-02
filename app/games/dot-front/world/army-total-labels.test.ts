@@ -19,6 +19,7 @@ test("world white totals sum all living national formations, including offscreen
   const match = game();
   match.units = [army(1, "germany", 289, 72), army(2, "germany", 450, 180, units.light.hp / 2),
     army(3, "germany", 273, 79, 0), army(4, "france", 274, 80, units.light.hp * .75)];
+  match.wars = [{ a: "germany", b: "france", at: 0 }];
   const view = viewOf(960, 600, { x: 283, y: 77, zoom: 14 }), before = structuredClone(match);
   assert.deepEqual([...worldArmyTotals(match)], [["germany", 15_000], ["france", 7_500]]);
   const labels = worldArmyTotalLabels(match, view, "germany", "france");
@@ -32,11 +33,13 @@ test("every playable 1936 country can show its own white total at its capital, i
   const match = game();
   for (const country of countries) {
     const capital = cities.find(city => city.id === country.capital)!;
-    match.units = [army(1, country.id, capital.x, capital.y)];
+    const opponent = country.id === "brazil" ? "germany" : "brazil";
+    match.units = [army(1, country.id, capital.x, capital.y), army(2, opponent, 450, 180)];
+    match.wars = [{ a: country.id, b: opponent, at: 0 }];
     const view = viewOf(834, 640, { x: capital.x, y: capital.y, zoom: 24 });
     const labels = worldArmyTotalLabels(match, view, country.id, country.id);
-    assert.equal(labels.length, 1, country.name);
-    const label = labels[0];
+    const label = labels.find(item => item.country === country.id)!;
+    assert.ok(label, country.name);
     assert.equal(label.country, country.id); assert.equal(label.text, "10.000");
     assert.equal(ownerAt(match.territory, toWorld(view, label)), countryIndexById.get(country.id), country.name);
     assert.ok(label.fontSize >= 20 && label.fontSize <= 36);
@@ -46,6 +49,7 @@ test("every playable 1936 country can show its own white total at its capital, i
 
 test("camera changes and same-clock territory-array replacement cannot leave totals on a foreign country's land", () => {
   const match = game(); match.units = [army(1, "germany", 289, 72), army(2, "france", 274, 80)];
+  match.wars = [{ a: "germany", b: "france", at: 0 }];
   const view = viewOf(960, 600, { x: 283, y: 77, zoom: 14 });
   const original = worldArmyTotalLabels(match, view, "germany", "france");
   assert.equal(original.length, 2);
@@ -64,6 +68,7 @@ test("global country totals remain bounded, prioritize the viewer and never over
     const capital = cities.find(city => city.id === country.capital)!;
     return army(index + 1, country.id, capital.x, capital.y);
   });
+  match.wars = countries.filter(country => country.id !== "germany").map(country => ({ a: "germany", b: country.id, at: 0 }));
   for (const width of [390, 960]) {
     const view = viewOf(width, 600, { x: 270, y: 165, zoom: 1 });
     const labels = worldArmyTotalLabels(match, view, "germany", "france");
@@ -74,4 +79,57 @@ test("global country totals remain bounded, prioritize the viewer and never over
       assert.ok(x.right + 8 <= y.left || x.left - 8 >= y.right || x.bottom + 8 <= y.top || x.top - 8 >= y.bottom);
     }
   }
+});
+
+test("peace and even a completed war justification show no white totals, including the viewer's own", () => {
+  const match = game(); match.units = [army(1, "germany", 289, 72), army(2, "france", 274, 80)];
+  const view = viewOf(960, 600, { x: 283, y: 77, zoom: 14 });
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france"), []);
+  match.justifications = [{ from: "germany", to: "france", started: -60, readyAt: 0 }];
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "germany"), []);
+  match.wars.push({ a: "germany", b: "france", at: 0 });
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france").map(label => label.country), ["germany", "france"],
+    "declaring war reveals both countries immediately without advancing the clock");
+  match.wars = [];
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "germany"), [], "ending the war cannot reuse old visible counters");
+});
+
+test("neutral selected countries and third-party wars stay hidden, and each online viewer sees only its own enemies", () => {
+  const match = game();
+  match.units = [army(1, "germany", 289, 72), army(2, "france", 274, 80), army(3, "poland", 301, 72), army(4, "uk", 269, 65)];
+  const view = viewOf(960, 600, { x: 285, y: 75, zoom: 9 });
+  match.wars = [{ a: "germany", b: "france", at: 0 }, { a: "poland", b: "uk", at: 0 }];
+  assert.deepEqual(worldArmyTotalLabels(match, view, "turkey", "germany"), [], "a peaceful online guest does not inherit the host's wars");
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "uk").map(label => label.country), ["germany", "france"]);
+  assert.deepEqual(worldArmyTotalLabels(match, view, "poland", "germany").map(label => label.country), ["poland", "uk"]);
+  match.wars.push({ a: "germany", b: "poland", at: 0 });
+  assert.deepEqual(worldArmyTotalLabels(match, view, "france", "poland").map(label => label.country), ["france", "germany"],
+    "a guest does not inherit the host country's extra opponent");
+});
+
+test("historical wars against defeated countries do not keep their counters or the viewer's counter visible", () => {
+  const match = game();
+  match.units = [army(1, "germany", 289, 72), army(2, "france", 274, 80), army(3, "poland", 301, 72)];
+  match.wars = [{ a: "germany", b: "france", at: 0 }, { a: "germany", b: "poland", at: 0 }];
+  const view = viewOf(960, 600, { x: 285, y: 75, zoom: 9 });
+  match.units[1].hp = 0;
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france").map(label => label.country), ["germany", "poland"]);
+  match.units[2].hp = 0;
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "germany"), [], "all opponents have fallen although the historical war records remain");
+});
+
+test("capitulated flags exclude administrative city owners and a defeated viewer immediately", () => {
+  const match = game(); match.units = [army(1, "germany", 289, 72), army(2, "france", 274, 80)];
+  match.wars = [{ a: "germany", b: "france", at: 0 }];
+  const view = viewOf(960, 600, { x: 283, y: 77, zoom: 14 });
+  assert.equal(worldArmyTotalLabels(match, view, "germany", "france").length, 2);
+  match.countries.france = { id: "france", money: 0, shortage: 0, artillery: 0, aircraft: 0, losses: 0, capitulated: true };
+  const paris = cities.find(city => city.id === "france-0")!;
+  match.cities = [{ ...paris, home: "france", owner: "france", capturing: null, progress: 0, production: 0 }];
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france"), [], "a capitulated administrative city owner is no active opponent");
+  match.countries.france.capitulated = false;
+  match.countries.germany = { id: "germany", money: 0, shortage: 0, artillery: 0, aircraft: 0, losses: 0, capitulated: true };
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france"), [], "a fallen viewer cannot show ongoing war counters");
+  match.countries.germany.capitulated = false; match.units = match.units.filter(unit => unit.country !== "germany");
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france"), [], "an eliminated viewer with no cities or surviving units is also hidden");
 });

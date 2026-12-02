@@ -61,6 +61,7 @@ test("world projection preserves picking under arbitrary camera zoom and viewpor
 test("1936 renders white national army totals on the map for bot and online viewers, including offscreen reserves", t => {
   environment(t);
   const game = campaign(); game.player = "germany";
+  game.wars = [{ a: "germany", b: "france", at: 0 }];
   game.units = [army(1, "germany", "light", 289, 72), army(2, "germany", "light", 291, 74),
     { ...army(3, "germany", "light", 290, 73), hp: units.light.hp / 2 }, army(4, "germany", "light", 450, 175),
     army(5, "france", "light", 274, 80), { ...army(6, "france", "light", 275, 81), hp: units.light.hp * .75 }];
@@ -176,7 +177,8 @@ test("viewport layers reuse text and outlines during live combat and invalidate 
     terrain: city.terrain, port: city.port, capturing: null, progress: 0, production: 0,
   }));
   assert.equal(game.cities.length, 2);
-  game.units = [army(1, "turkey", "light", 319, 99)];
+  game.units = [army(1, "turkey", "light", 319, 99), army(2, "france", "light", 274, 80)];
+  game.wars = [{ a: "turkey", b: "france", at: 0 }];
   game.units[0].hp -= 2; // Keep the aggregate number's width unchanged during this cache check.
   const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
   let view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 }), country = "turkey";
@@ -189,7 +191,8 @@ test("viewport layers reuse text and outlines during live combat and invalidate 
   game.cities[0].progress = 1; game.cities[0].capturing = "germany";
   paint(); assert.deepEqual(counts(), first, "moving armies, damage and capture progress never rerasterize static map layers");
   const liveLabels = canvas.calls.filter(call => call.method === "fillText");
-  assert.deepEqual(liveLabels.map(call => call.args[0]), ["9.375", "Türkiye"], "only the live whole-army number and its caption paint above the static atlas");
+  assert.deepEqual(liveLabels.map(call => call.args[0]), ["9.375", "Türkiye", "10.000", "Fransa"],
+    "live country totals include offscreen French reserves through its visible mandate territory");
   assert.ok(liveLabels.every(call => call.fill === "#ffffff"));
   assert.equal(canvas.calls.filter(call => call.method === "setTransform").length, 1);
   const imageAt = (surface: Canvas) => canvas.calls.findIndex(call => call.method === "drawImage" && call.args[0] === surface);

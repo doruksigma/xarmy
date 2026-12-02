@@ -63,24 +63,31 @@ function geometry(game: WorldGame, view: View, anchors: readonly WorldArmyAnchor
   const result = { key, owners: game.territory, points }; geometries.set(game, result); return result;
 }
 
-/** One readable white total per visible country. Crowded global views give
- * the local player, selected state and enemies first choice; zoom reveals the
- * smaller states. Layout is cached, but current casualties update every paint. */
+/** White totals appear only during the viewer's own active wars: the viewer
+ * and its surviving direct enemies. Peace, justifications and unrelated wars
+ * never expose a neutral country's army total. */
 export function worldArmyTotalLabels(game: WorldGame, view: View, viewer: string, selected: string | null,
   anchors: readonly WorldArmyAnchor[] = []): WorldArmyTotalLabel[] {
   if (view.scale <= 0 || view.width < 120 || view.height < 80) return [];
+  if (game.countries[viewer]?.capitulated) return [];
+  if (!game.wars.some(war => war.a === viewer || war.b === viewer)) return [];
   const totals = worldArmyTotals(game), alive = new Set(totals.keys());
   for (const city of game.cities) alive.add(city.owner);
-  const land = geometry(game, view, anchors), enemies = new Set<string>();
+  if (!alive.has(viewer)) return [];
+  const enemies = new Set<string>();
   for (const war of game.wars) {
-    if (war.a === viewer) enemies.add(war.b);
-    if (war.b === viewer) enemies.add(war.a);
+    if (war.a === viewer && alive.has(war.b) && !game.countries[war.b]?.capitulated) enemies.add(war.b);
+    if (war.b === viewer && alive.has(war.a) && !game.countries[war.a]?.capitulated) enemies.add(war.a);
   }
+  // Defeated countries may remain in the historical wars array. Once the
+  // viewer has no surviving opponent, even its own white number disappears.
+  if (!enemies.size) return [];
+  const land = geometry(game, view, anchors), selectedEnemy = selected && enemies.has(selected) ? selected : null;
   const area = new Map(anchors.map(anchor => [anchor.country, anchor.area]));
-  const priority = (country: string) => country === viewer ? 0 : country === selected ? 1 : enemies.has(country) ? 2 : 3;
-  const order = [...alive].filter(country => land.points.has(country)).sort((a, b) =>
+  const priority = (country: string) => country === viewer ? 0 : country === selectedEnemy ? 1 : 2;
+  const order = [viewer, ...enemies].filter(country => land.points.has(country)).sort((a, b) =>
     priority(a) - priority(b) || (area.get(b) ?? 0) - (area.get(a) ?? 0) || a.localeCompare(b));
-  const key = `${game.id}:${view.width}:${view.height}:${view.x}:${view.y}:${view.scale}:${viewer}:${selected ?? ""}:${order.map(country => `${country}/${formatSoldiers(totals.get(country) ?? 0).length}`).join(",")}`;
+  const key = `${game.id}:${view.width}:${view.height}:${view.x}:${view.y}:${view.scale}:${viewer}:${selectedEnemy ?? ""}:${order.map(country => `${country}/${formatSoldiers(totals.get(country) ?? 0).length}`).join(",")}`;
   const obstacles: WorldLabelBounds[] = [];
   for (const unit of game.units) {
     if (unit.hp <= 0) continue;

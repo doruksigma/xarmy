@@ -25,7 +25,7 @@ export const worldCopy = {
   draw: "Harekât çiz", drawing: "Haritada orduların ilerleyeceği oku çiz. Okun ucundaki çizgi hedef cepheyi gösterir; ordular bu cepheye yan yana yayılır.",
   drawHelp: "Ordu seç → Harekât çiz → haritada oku çiz. Birlikler ortak saldırı yönünde ayrı şeritlere yayılır. Tarafsız ülkelere saldırmak için önce savaş ilan et.",
   selected: "Seçili ordu", selectedStrength: "Seçili asker", total: "Toplam asker", dead: "Ölen", cities: "Şehir", armies: "Ordu", supply: "İkmal",
-  manpowerRules: "Haritadaki beyaz sayılar ülkelerin bütün yaşayan birliklerindeki toplam asker gücüdür; kamera dışında kalan birlikler de sayılır. Sayı hasarla azalır, takviyeyle artar. Sağ üstte kendi ülkenin toplamı ve kayıpları bulunur. Yakınlaştırarak küçük ülkelerin sayılarını görebilirsin.",
+  manpowerRules: "Barıştayken haritadaki beyaz asker sayıları gizlidir. Savaşa girince yalnızca kendi ülkenin ve savaşta olduğun ülkelerin toplam asker gücü görünür; kamera dışında kalan birlikler de sayılır. Tarafsız ülkelerin sayıları gösterilmez. Sağ üstte kendi ülkenin toplamı ve kayıpları her zaman görünür. Yakınlaştırarak küçük ülkelerin sayılarını görebilirsin.",
   forces: "Şehirler ve ordular",
   date: "Tarih", nextMonth: "Sonraki aya", seconds: "sn", pause: "Duraklat", paused: "Sefer duraklatıldı", resume: "Devam Et", speed: "Oyun hızı",
   save: "Seferi kaydet", saving: "Kaydediliyor…", saved: "Sefer bu tarayıcıya kaydedildi.", noSave: "Sefer kaydedilemedi; oynamaya devam edebilirsin.", loading: "Dünya kaydı kontrol ediliyor…",
