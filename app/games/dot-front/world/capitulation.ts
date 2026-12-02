@@ -197,6 +197,7 @@ export function resolveWorldCapitulations(game: WorldGame): readonly string[] {
         (owner === recipient || Boolean(enemies[formerOwner * stride + owner]) || previouslyFallen.has(formerOwner));
       const ground = ownerAt(game.territory, city) || coastalOccupier(game, city, eligible);
       const groundRecipient = eligible(ground) ? ground : recipient;
+      delete city.recruit;
       city.owner = countries[groundRecipient - 1].id; city.production = 0;
       city.capturing = null; city.progress = 0;
     } else if (city.capturing && fallen.has(city.capturing)) {

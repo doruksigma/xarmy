@@ -1,0 +1,232 @@
+import type { Point } from "../config";
+import { CELL, COLS, ROWS, cellPoint, cities as atlasCities, countries, countryIndexById, initialOwners, worldCell } from "./geography";
+import { worldInitialSupplyAnchors } from "./pockets";
+import type { WorldCity, WorldGame, WorldTreaty, WorldUnit, WorldWar } from "./types";
+
+const SIZE = COLS * ROWS;
+const queue = new Uint32Array(SIZE);
+type Source = { cell: number; owner: number; cities: string[] };
+let sources: Source[] | undefined;
+type TreatyStamp = { item: WorldTreaty; a: string; b: string; kind: WorldTreaty["kind"]; at: number; until?: number; active: boolean };
+type Diplomacy = { treaties: WorldGame["treaties"]; wars: WorldWar[]; treatyStates: TreatyStamp[]; warStates: { a: string; b: string }[] };
+type CityLookup = { cities: WorldCity[]; size: number; byId: Map<string, WorldCity> };
+type ReachDependencies = {
+  diplomacy: Diplomacy; lookup: CityLookup;
+  cities: { city: WorldCity; owner: string }[];
+  countries: { id: string; fallen: boolean }[];
+};
+type Reach = { key: string; reached: Uint8Array; base?: WorldCity; dependencies: ReachDependencies };
+type Graph = {
+  territory: Uint16Array; revision: number; labels: Uint32Array; owners: number[]; adjacent: number[][];
+  sources: Map<number, Source[]>; reach: Map<string, Reach>; maps: Map<string, { key: string; map: Uint8Array }>;
+};
+const graphs = new WeakMap<WorldGame, Graph>();
+const cityLookups = new WeakMap<WorldGame, CityLookup>();
+const diplomacies = new WeakMap<WorldGame, Diplomacy>();
+
+function treatyActive(treaty: WorldTreaty, elapsed: number) {
+  return treaty.at <= elapsed && (treaty.until === undefined || treaty.until > elapsed);
+}
+
+/** Most unit and renderer queries share exactly the same diplomacy. Validate
+ * small live records without allocating sets/strings; even same-step in-place
+ * edits and treaty expiry invalidate this token immediately. */
+function diplomacyFor(game: WorldGame): Diplomacy {
+  const previous = diplomacies.get(game), treaties = game.treaties;
+  let unchanged = Boolean(previous && previous.treaties === treaties && previous.wars === game.wars &&
+    previous.treatyStates.length === (treaties?.length ?? 0) && previous.warStates.length === game.wars.length);
+  if (unchanged && previous) {
+    for (let i = 0; i < previous.treatyStates.length; i++) {
+      const before = previous.treatyStates[i], now = treaties![i];
+      if (now !== before.item || now.a !== before.a || now.b !== before.b || now.kind !== before.kind ||
+        now.at !== before.at || now.until !== before.until || treatyActive(now, game.elapsed) !== before.active) { unchanged = false; break; }
+    }
+    if (unchanged) for (let i = 0; i < previous.warStates.length; i++) {
+      if (game.wars[i].a !== previous.warStates[i].a || game.wars[i].b !== previous.warStates[i].b) { unchanged = false; break; }
+    }
+    if (unchanged) return previous;
+  }
+  const current: Diplomacy = { treaties, wars: game.wars,
+    treatyStates: (treaties ?? []).map(item => ({ item, a: item.a, b: item.b, kind: item.kind, at: item.at, until: item.until, active: treatyActive(item, game.elapsed) })),
+    warStates: game.wars.map(war => ({ a: war.a, b: war.b })) };
+  diplomacies.set(game, current); return current;
+}
+
+function dependenciesCurrent(game: WorldGame, previous: ReachDependencies, diplomacy: Diplomacy, lookup: CityLookup): boolean {
+  if (previous.diplomacy !== diplomacy || previous.lookup !== lookup) return false;
+  for (const state of previous.cities) if (state.city.owner !== state.owner) return false;
+  for (const state of previous.countries) if (Boolean(game.countries[state.id]?.capitulated) !== state.fallen) return false;
+  return true;
+}
+
+function reachDependencies(game: WorldGame, country: string, sources: readonly Source[], diplomacy: Diplomacy, lookup: CityLookup): ReachDependencies {
+  const seen = new Set<string>(), cities: ReachDependencies["cities"] = [], related = new Set([country]);
+  for (const source of sources) for (const id of source.cities) if (!seen.has(id)) {
+    seen.add(id); const city = lookup.byId.get(id); if (city) cities.push({ city, owner: city.owner });
+  }
+  for (const treaty of game.treaties ?? []) {
+    const partner = treaty.kind === "alliance" ? treaty.a === country ? treaty.b : treaty.b === country ? treaty.a : null
+      : treaty.kind === "access" && treaty.b === country ? treaty.a : null;
+    if (partner) related.add(partner);
+  }
+  return { diplomacy, lookup, cities, countries: [...related].map(id => ({ id, fallen: Boolean(game.countries[id]?.capitulated) })) };
+}
+
+function localCell(point: Point, owners: ArrayLike<number>, owner: number, radius: number): number {
+  const direct = worldCell(point);
+  if (direct >= 0 && owners[direct] === owner) return direct;
+  let best = -1, squared = radius * radius + 1e-9;
+  const minX = Math.max(0, Math.floor((point.x - radius) / CELL)), maxX = Math.min(COLS - 1, Math.floor((point.x + radius) / CELL));
+  const minY = Math.max(0, Math.floor((point.y - radius) / CELL)), maxY = Math.min(ROWS - 1, Math.floor((point.y + radius) / CELL));
+  for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
+    const cell = y * COLS + x;
+    if (owners[cell] !== owner) continue;
+    const at = cellPoint(cell), distance = (at.x - point.x) ** 2 + (at.y - point.y) ** 2;
+    if (distance < squared || distance === squared && (best < 0 || cell < best)) { best = cell; squared = distance; }
+  }
+  return best;
+}
+
+function initialSources(): Source[] {
+  if (sources) return sources;
+  const anchors = worldInitialSupplyAnchors(), sourceCities = new Map<number, { priority: number; ids: string[] }>();
+  const capitals = new Set(countries.map(country => country.capital));
+  for (const city of atlasCities) {
+    const owner = countryIndexById.get(city.controller)!, cell = localCell(city, initialOwners, owner, .75);
+    if (cell < 0 || anchors[cell] !== owner) continue;
+    const priority = capitals.has(city.id) && city.country === city.controller ? 3 : city.port ? 2 : 1;
+    const previous = sourceCities.get(cell);
+    if (!previous || priority > previous.priority) sourceCities.set(cell, { priority, ids: [city.id] });
+    else if (priority === previous.priority) previous.ids.push(city.id);
+  }
+  sources = [];
+  for (let cell = 0; cell < SIZE; cell++) if (anchors[cell]) {
+    sources.push({ cell, owner: anchors[cell], cities: sourceCities.get(cell)?.ids ?? [] });
+  }
+  return sources;
+}
+
+function cityLookup(game: WorldGame) {
+  const previous = cityLookups.get(game);
+  if (previous?.cities === game.cities && previous.size === game.cities.length) return previous;
+  const current = { cities: game.cities, size: game.cities.length, byId: new Map(game.cities.map(city => [city.id, city])) };
+  cityLookups.set(game, current); return current;
+}
+
+function graphFor(game: WorldGame): Graph {
+  const previous = graphs.get(game);
+  if (previous?.territory === game.territory && previous.revision === game.revision) return previous;
+  const labels = previous?.labels ?? new Uint32Array(SIZE), owners = [0], edges: Set<number>[] = [new Set()];
+  labels.fill(0);
+  for (let start = 0; start < SIZE; start++) {
+    const owner = game.territory[start];
+    if (!owner || labels[start]) continue;
+    const component = owners.length; owners.push(owner); edges.push(new Set());
+    let read = 0, length = 1; queue[0] = start; labels[start] = component;
+    while (read < length) {
+      const cell = queue[read++], x = cell % COLS;
+      for (let direction = 0; direction < 4; direction++) {
+        const next = direction === 0 ? x > 0 ? cell - 1 : -1 : direction === 1 ? x + 1 < COLS ? cell + 1 : -1
+          : direction === 2 ? cell >= COLS ? cell - COLS : -1 : cell + COLS < SIZE ? cell + COLS : -1;
+        if (next < 0 || labels[next] || game.territory[next] !== owner) continue;
+        labels[next] = component; queue[length++] = next;
+      }
+    }
+  }
+  for (let cell = 0; cell < SIZE; cell++) {
+    const a = labels[cell]; if (!a) continue;
+    const right = cell % COLS + 1 < COLS ? labels[cell + 1] : 0, below = cell + COLS < SIZE ? labels[cell + COLS] : 0;
+    if (right && right !== a) { edges[a].add(right); edges[right].add(a); }
+    if (below && below !== a) { edges[a].add(below); edges[below].add(a); }
+  }
+  const validSources = new Map<number, Source[]>();
+  for (const source of initialSources()) if (game.territory[source.cell] === source.owner) {
+    let list = validSources.get(source.owner); if (!list) validSources.set(source.owner, list = []);
+    list.push(source);
+  }
+  const graph: Graph = { territory: game.territory, revision: game.revision, labels, owners,
+    adjacent: edges.map(edge => [...edge]), sources: validSources, reach: new Map(), maps: new Map() };
+  graphs.set(game, graph); return graph;
+}
+
+function friendlyOwners(game: WorldGame, country: string): Set<number> {
+  const own = countryIndexById.get(country), friendly = new Set<number>();
+  if (!own || game.countries[country]?.capitulated) return friendly;
+  friendly.add(own);
+  for (const treaty of game.treaties ?? []) {
+    if (treaty.at > game.elapsed || treaty.until !== undefined && treaty.until <= game.elapsed) continue;
+    const partner = treaty.kind === "alliance" ? treaty.a === country ? treaty.b : treaty.b === country ? treaty.a : null
+      : treaty.kind === "access" && treaty.b === country ? treaty.a : null;
+    if (!partner || game.countries[partner]?.capitulated || game.wars.some(war =>
+      war.a === country && war.b === partner || war.b === country && war.a === partner)) continue;
+    const owner = countryIndexById.get(partner); if (owner) friendly.add(owner);
+  }
+  return friendly;
+}
+
+function reachFor(game: WorldGame, country: string, graph: Graph): Reach {
+  const lookup = cityLookup(game), diplomacy = diplomacyFor(game), previous = graph.reach.get(country);
+  if (previous && dependenciesCurrent(game, previous.dependencies, diplomacy, lookup)) return previous;
+  const own = countryIndexById.get(country), friendly = friendlyOwners(game, country), sources = own ? graph.sources.get(own) ?? [] : [];
+  const dependencies = reachDependencies(game, country, sources, diplomacy, lookup);
+  const seeds: number[] = [];
+  if (own && friendly.has(own)) for (const source of sources) {
+    if (!source.cities.length || source.cities.some(id => lookup.byId.get(id)?.owner === country)) seeds.push(graph.labels[source.cell]);
+  }
+  const key = `${[...friendly].sort((a, b) => a - b).join(",")}|${seeds.join(",")}`;
+  if (previous?.key === key) { previous.dependencies = dependencies; return previous; }
+  const reached = new Uint8Array(graph.owners.length);
+  let read = 0, length = 0;
+  for (const component of seeds) if (component && !reached[component]) { reached[component] = 1; queue[length++] = component; }
+  while (read < length) {
+    const component = queue[read++];
+    for (const neighbor of graph.adjacent[component]) if (!reached[neighbor] && friendly.has(graph.owners[neighbor])) {
+      reached[neighbor] = 1; queue[length++] = neighbor;
+    }
+  }
+  const current: Reach = { key, reached, dependencies };
+  graph.reach.set(country, current); return current;
+}
+
+/** The cell must connect to an original national/colonial source through own
+ * or explicitly friendly ground. Sea and mere ceasefires never bridge supply. */
+export function worldPositionSupplied(game: WorldGame, country: string, point: Point): boolean {
+  const own = countryIndexById.get(country);
+  if (!own || game.countries[country]?.capitulated) return false;
+  const graph = graphFor(game), reach = reachFor(game, country, graph);
+  let cell = worldCell(point);
+  if (cell < 0) return false;
+  if (!game.territory[cell]) cell = localCell(point, game.territory, own, 1);
+  return cell >= 0 && Boolean(reach.reached[graph.labels[cell]]);
+}
+
+export function worldSupplied(game: WorldGame, unit: WorldUnit): boolean {
+  if (unit.hp <= 0 || game.countries[unit.country]?.capitulated) return false;
+  if (unit.kind !== "aircraft") return worldPositionSupplied(game, unit.country, unit);
+  // Aircraft keep their base's supply while crossing sea or bombing enemy land.
+  // City ownership is read live, so a lost last base takes effect immediately.
+  const own = countryIndexById.get(unit.country); if (!own) return false;
+  const graph = graphFor(game), reach = reachFor(game, unit.country, graph), lookup = cityLookup(game);
+  if (reach.base?.owner === unit.country && lookup.byId.get(reach.base.id) === reach.base) return true;
+  reach.base = undefined;
+  for (const city of game.cities) {
+    if (city.owner !== unit.country) continue;
+    const cell = localCell(city, game.territory, own, 1);
+    if (cell >= 0 && reach.reached[graph.labels[cell]]) { reach.base = city; return true; }
+  }
+  return false;
+}
+
+/** Only map layers allocate a full raster. Unit queries use the shared component
+ * graph and small country reachability arrays, not 92 copies of the world grid. */
+export function worldSupplyMap(game: WorldGame, country: string): Uint8Array {
+  const graph = graphFor(game), reach = reachFor(game, country, graph), previous = graph.maps.get(country);
+  if (previous?.key === reach.key) {
+    graph.maps.delete(country); graph.maps.set(country, previous); return previous.map;
+  }
+  const map = new Uint8Array(SIZE);
+  for (let cell = 0; cell < SIZE; cell++) map[cell] = reach.reached[graph.labels[cell]] ?? 0;
+  graph.maps.set(country, { key: reach.key, map });
+  if (graph.maps.size > 4) graph.maps.delete(graph.maps.keys().next().value!);
+  return map;
+}

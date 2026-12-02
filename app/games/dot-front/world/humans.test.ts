@@ -64,7 +64,10 @@ test("the guest's defense stance is not commandeered into an invasion but explic
 
 test("monthly matchmaking can target either human but never forges either human's declaration", () => {
   const game = fixture(), alive = new Set(["germany", "france", "poland", "italy"]);
-  game.cities = game.cities.filter(city => alive.has(city.owner)); game.units = game.units.filter(unit => alive.has(unit.country));
+  game.cities = game.cities.filter(city => alive.has(city.owner));
+  // Exercise human declaration ownership with balanced, eligible opponents;
+  // the military planner now rightly rejects a 3-vs-25 suicidal declaration.
+  game.units = [...alive].flatMap(country => game.units.filter(unit => unit.country === country && unit.kind === "light").slice(0, 2));
   game.elapsed = 120;
   const wave = monthlyWars(game);
   assert.equal(wave.length, 2); assert.equal(new Set(wave.flatMap(war => [war.a, war.b])).size, 4);

@@ -16,6 +16,7 @@ export interface Inputs {
   pause(): void;
   active?(): boolean;
   planMode?(): boolean;
+  planLimit?(): number;
   preview?(points: Point[]): void;
   plan?(points: Point[]): void;
   invalidate?(): void;
@@ -80,7 +81,7 @@ export function bindWorldInput(canvas: HTMLCanvasElement, handler: Inputs) {
     const last = routePoints.at(-1);
     if (last && dist(last, world) < (final ? 0.001 : 0.5)) return false;
     routePoints.push(world);
-    if (routePoints.length > MAX_ROUTE_POINTS) {
+    if (routePoints.length > Math.max(2, Math.min(MAX_ROUTE_POINTS, handler.planLimit?.() ?? MAX_ROUTE_POINTS))) {
       // Preserve endpoints and turns; remove the least significant interior bend.
       let remove = 1, smallest = Infinity;
       for (let i = 1; i < routePoints.length - 1; i++) {

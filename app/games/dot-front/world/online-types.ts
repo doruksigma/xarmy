@@ -1,3 +1,4 @@
+import type { WorldOptions } from "./types";
 import type { WorldCommand } from "./commands";
 import type { PackedWorld } from "./online-protocol";
 
@@ -10,6 +11,7 @@ export type WorldRoomSession = { code: string; token: string; role: WorldOnlineR
 export type WorldQueuedCommand = { seq: number; command: WorldCommand };
 export type WorldRoomView = {
   mode: "world-1936";
+  options?: WorldOptions;
   code: string; role: WorldOnlineRole; country: string;
   hostCountry: string; guestCountry: string | null;
   status: "waiting" | "playing" | "finished";
@@ -24,5 +26,6 @@ export type WorldRoomAction =
   | { action: "sync"; present: boolean; commands?: WorldQueuedCommand[];
       snapshot?: PackedWorld; snapshotSeq?: number; ack?: number; controlVersion?: number }
   | { action: "country"; country: string }
+  | { action: "options"; options: WorldOptions }
   | { action: "start" | "pause" | "resume" | "leave" | "resign" }
   | { action: "speed"; speed: WorldOnlineSpeed };

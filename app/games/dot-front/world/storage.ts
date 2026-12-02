@@ -4,6 +4,7 @@ import type { Order } from "../engine";
 import { JUSTIFY_SECONDS, MAX_WORLD_UNITS, MONTH_SECONDS } from "./engine";
 import { cities, countries, initialOwners, WORLD_HEIGHT, WORLD_WIDTH, worldCell, registerWorldCoastline } from "./geography";
 import type { WorldGame } from "./types";
+import { validTacticalState } from "./tactical-state";
 
 const DATABASE = "xarmy:dot-front:world-1936";
 const TIMEOUT = 10_000;
@@ -123,7 +124,7 @@ export function validWorld(value: unknown): value is WorldGame {
     // Validation above proves the immutable land/sea mask. Ownership may still
     // change; the pathfinder can safely reject travel between separate islands.
     registerWorldCoastline(game.territory);
-    return true;
+    return validTacticalState(game);
   } catch { return false; }
 }
 

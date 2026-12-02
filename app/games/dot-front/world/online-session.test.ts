@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorldGame } from "./engine";
+import { applyWorldCommand } from "./commands";
 import type { WorldGame } from "./types";
 import { connectRoom, createRoom, joinRoom, restoreRoomSession, clearRoomSession } from "./online-session";
 import type { OnlineEnvironment } from "./online-session";
-import { packWorld } from "./online-protocol";
+import { packWorld, unpackWorld } from "./online-protocol";
 import type { WorldRoomAction, WorldRoomSession, WorldRoomView } from "./online-types";
 import { WORLD_ONLINE_SESSION_KEY } from "./online-types";
 
@@ -100,6 +101,61 @@ test("host rolls back rejected control-version uploads and replays only unacknow
   await h.poll();
   const body = h.requests.at(-1)!.body;
   assert.equal(body.action === "sync" && body.ack, 1);
+  controller.dispose();
+});
+
+test("host rollback removes optimistic tactical fields absent from the accepted snapshot before replaying guest groups", async () => {
+  const match = campaign("rollback-optional-state"), remote = view(match), seen: WorldGame[] = [];
+  const blue = match.units.find(unit => unit.country === "germany")!, red = match.units.find(unit => unit.country === "france")!;
+  let reject = false;
+  const h = harness(body => {
+    if (reject && body.action === "sync" && body.snapshot) {
+      remote.controlVersion++; remote.paused = true; reject = false;
+    } else if (body.action === "resume") { remote.controlVersion++; remote.paused = false; }
+    else if (body.action === "sync" && body.snapshot) {
+      remote.snapshot = body.snapshot; remote.snapshotSeq = body.snapshotSeq!; remote.ack = body.ack!;
+    }
+    return response(remote);
+  });
+  const controller = connectRoom(host, { view() {}, status() {}, replaceSnapshot(value) { seen.push(value); } }, h.environment);
+  controller.attach(match); await h.poll();
+  controller.command({ kind: "group-create", ids: [blue.id], name: "Yerel grup", color: "#60a5fa" });
+  controller.command({ kind: "offer", target: "france", treaty: "alliance" });
+  assert.ok(applyWorldCommand(match, "france", { kind: "respond", offerId: match.offers![0].id, accept: true }));
+  controller.command({ kind: "offer", target: "france", treaty: "nonaggression" });
+  assert.equal(match.groups!.length, 1); assert.equal(match.treaties!.length, 1); assert.equal(match.offers!.length, 1);
+  remote.commands = [{ seq: 1, command: { kind: "group-create", ids: [red.id], name: "Misafir grubu", color: "#ff0000" } }];
+  remote.guestSeq = 1;
+  reject = true; await h.poll();
+  assert.deepEqual(match, unpackWorld(remote.snapshot));
+  for (const key of ["groups", "nextGroupId", "treaties", "offers", "nextOfferId"]) assert.equal(Object.hasOwn(match, key), false, key);
+  assert.ok(seen.every(snapshot => snapshot === match));
+  const resumed = controller.action({ action: "resume" }); await h.poll(); await resumed;
+  assert.equal(match.groups!.length, 1); assert.equal(match.groups![0].country, "france");
+  assert.equal(match.groups![0].id, 1); assert.equal(match.nextGroupId, 2);
+  assert.equal(match.offers, undefined); assert.equal(match.treaties, undefined);
+  await h.poll();
+  assert.equal(remote.ack, 1); assert.deepEqual(unpackWorld(remote.snapshot), match);
+  controller.dispose();
+});
+
+test("a newer guest snapshot clears removed tactical fields on the attached game instead of merging stale groups or offers", async () => {
+  const game = campaign("guest-removed-state"), blue = game.units.find(unit => unit.country === "germany")!;
+  assert.ok(applyWorldCommand(game, "germany", { kind: "group-create", ids: [blue.id], name: "Eski grup", color: "#60a5fa" }));
+  assert.ok(applyWorldCommand(game, "germany", { kind: "offer", target: "france", treaty: "alliance" }));
+  game.treaties = [{ kind: "access", a: "germany", b: "france", at: 0 }];
+  game.options = { difficulty: "normal", fog: false }; game.productionCursor = 2;
+  const remote = view(game, guest), seen: WorldGame[] = [], h = harness(() => response(remote));
+  const controller = connectRoom(guest, { view() {}, status() {}, replaceSnapshot(value) { seen.push(value); } }, h.environment);
+  controller.attach(game); await h.poll();
+  const newer = campaign("guest-removed-state"); newer.elapsed = .1;
+  remote.snapshot = packWorld(newer); remote.snapshotSeq++;
+  await h.poll();
+  assert.deepEqual(game, newer); assert.equal(seen.length, 2); assert.ok(seen.every(value => value === game));
+  for (const key of ["options", "groups", "nextGroupId", "treaties", "offers", "nextOfferId", "productionCursor"]) {
+    assert.equal(Object.hasOwn(game, key), false, key);
+  }
+  assert.deepEqual(game.humanCountries, ["germany", "france"]); assert.equal(game.player, "germany");
   controller.dispose();
 });
 

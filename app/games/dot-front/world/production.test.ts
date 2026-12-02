@@ -102,7 +102,15 @@ test("captured cities recruit for their new owner and blocked local ground is ex
   assert.equal(worldProductionSummary(game, "germany").reason, "occupied");
   const before = game.nextId; stepWorld(game, WORLD_STEP);
   assert.equal(game.nextId, before); assert.equal(city.production, CITY_PRODUCTION);
+  // Keep Germany alive while the newly isolated French city waits, so this
+  // logistics check is not ended by the separate two-player victory rule.
+  soldier(game, "germany", game.cities.find(item => item.id === "germany-0")!);
+  const waitingId = game.nextId;
   city.owner = "france";
+  stepWorld(game, WORLD_STEP);
+  assert.equal(game.nextId, waitingId, "an isolated captured city waits for a friendly supply connection");
+  assert.equal(city.production, CITY_PRODUCTION);
+  game.treaties = [{ kind: "access", a: "germany", b: "france", at: game.elapsed }];
   stepWorld(game, WORLD_STEP);
   assert.equal(game.units.at(-1)!.country, "france"); assert.equal(city.production, 0);
 });
@@ -190,5 +198,52 @@ test("first-deployment slots release after city loss, defeat or locally blocked 
     assert.equal(game.units.find(unit => unit.id === nextId)?.country, "germany", release);
     assert.equal(game.units.find(unit => unit.id === nextId)?.kind, "aircraft", release);
     assert.equal(game.countries.germany.aircraft, 0, release);
+  }
+});
+
+test("fogged support recruitment ignores hidden enemies and changes its rear city only after discovery", async () => {
+  const { worldPointVisible, worldUnitVisible } = await import("./visibility");
+  const { worldPositionSupplied } = await import("./logistics");
+  const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+  // Include an AI producer as well as the host: using game.player's sight for
+  // every country would incorrectly reveal the host's own army to Poland.
+  for (const producer of ["germany", "poland"]) {
+    const enemyCountry = producer === "germany" ? "poland" : "germany";
+    const baseline = fixture(); baseline.options = { difficulty: "normal", fog: true };
+    baseline.wars = [{ a: producer, b: enemyCountry, at: 0 }];
+    baseline.countries[producer].artillery = 60;
+    const capital = baseline.cities.find(city => city.id === countries.find(country => country.id === producer)!.capital)!;
+    const capitalPoint = worldRecruitmentPoint(baseline, producer, capital)!;
+    const local = baseline.cities.filter(city => {
+      if (city.owner !== producer) return false;
+      const point = worldRecruitmentPoint(baseline, producer, city);
+      return point && worldPositionSupplied(baseline, producer, point);
+    });
+    const candidates = baseline.cities.filter(city => city.owner === enemyCountry).flatMap(city => {
+      const point = worldRecruitmentPoint(baseline, enemyCountry, city);
+      if (!point || worldPointVisible(baseline, producer, point) || distance(point, capitalPoint) <= 16) return [];
+      const rear = local.filter(own => distance(own, point) >= 8)
+        .sort((a, b) => distance(a, point) - distance(b, point) || a.id.localeCompare(b.id))[0];
+      return rear && rear.id !== capital.id ? [{ point, rear }] : [];
+    });
+    assert.ok(candidates.length, `${producer}: real atlas has a hidden contact that would change rear-city ranking`);
+    const { point, rear } = candidates[0];
+    const hidden = structuredClone(baseline), discovered = structuredClone(baseline);
+    const hiddenEnemy = soldier(hidden, enemyCountry, point);
+    const discoveredEnemy = soldier(discovered, enemyCountry, point);
+    soldier(discovered, producer, { x: point.x, y: point.y + 6 }, "aircraft");
+    assert.equal(worldUnitVisible(hidden, producer, hiddenEnemy), false);
+    assert.equal(worldUnitVisible(discovered, producer, discoveredEnemy), true, "a real friendly scout reveals the contact");
+    const expectedRearPoint = worldRecruitmentPoint(discovered, producer, rear)!;
+    const recruits = [baseline, hidden, discovered].map(game => {
+      const nextId = game.nextId; stepWorld(game, WORLD_STEP);
+      const recruit = game.units.find(unit => unit.id >= nextId && unit.country === producer && unit.kind === "artillery");
+      assert.ok(recruit); assert.equal(game.countries[producer].artillery, 0);
+      return { x: recruit.x, y: recruit.y, kind: recruit.kind };
+    });
+    assert.deepEqual(recruits[1], recruits[0], `${producer}: an unseen army cannot redirect support recruitment`);
+    assert.ok(distance(recruits[0], capitalPoint) < .01, "without a known threat the capital remains the default");
+    assert.ok(distance(recruits[2], expectedRearPoint) < .01, "a discovered threat activates the actual rear-city ranking");
+    assert.notDeepEqual(recruits[2], recruits[0]);
   }
 });

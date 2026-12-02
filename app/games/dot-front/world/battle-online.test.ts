@@ -8,7 +8,7 @@ import type { Point } from "../config";
 import { startWorldBattle } from "./battle";
 import type { WorldBattleOptions, WorldHud } from "./battle";
 import type { WorldCommand } from "./commands";
-import { cities, countries, initialOwners } from "./geography";
+import { cities, countries, countryIndexById, initialOwners, worldCell } from "./geography";
 import type { WorldGame, WorldUnit } from "./types";
 
 // Controlled DOM/RAF integration checks. These do not replace browser or device QA.
@@ -221,4 +221,104 @@ test("disposing an online world battle releases RAF, pointer capture, cached can
   assert.equal(f.canvas.emit("contextmenu").defaultPrevented, false); assert.equal(f.frames.size, 0);
   assert.equal(f.hud.length, hudCount); assert.equal(f.canvas.paints, paints); assert.equal(f.saves.length, 0); assert.equal(f.pauses(), 0);
   assert.deepEqual(f.commands, []); assert.deepEqual(f.game, before);
+});
+
+test("world group selection is country-owned and touch defense lines relay a bounded polyline without mutating a guest", t => {
+  const f = battle(t);
+  f.game.groups = [
+    { id: 11, country: "turkey", name: "Kuzey", color: "#76b5ff", ids: [1, 2], order: "hold", line: [], nextUpdate: 0 },
+    { id: 12, country: "germany", name: "Batı", color: "#ff7070", ids: [3], order: "hold", line: [], nextUpdate: 0 },
+  ];
+  f.controller.selectGroup(12); assert.deepEqual(f.controller.selectedIds(), []);
+  f.controller.selectGroup(11); assert.deepEqual(f.controller.selectedIds(), [1, 2]); assert.equal(f.latest().selectedGroupId, 11);
+  f.controller.setLayer("military"); assert.equal(f.latest().layer, "military"); f.runFrame(100);
+  const before = structuredClone(f.game);
+  const points = Array.from({ length: 90 }, (_, index) => ({ x: turkeyCapital.x + index * .6, y: turkeyCapital.y + 2 + index % 2 }));
+  f.controller.drawGroupLine("defend"); assert.equal(f.latest().drawMode, "defend");
+  f.pointer("pointerdown", points[0], { pointerType: "touch", pointerId: 17 });
+  for (const point of points.slice(1, -1)) f.pointer("pointermove", point, { pointerType: "touch", pointerId: 17 });
+  f.pointer("pointerup", points.at(-1)!, { pointerType: "touch", pointerId: 17 });
+  assert.equal(f.commands.length, 1); const command = f.commands[0]; assert.equal(command.kind, "group-order");
+  if (command.kind === "group-order") {
+    assert.equal(command.groupId, 11); assert.equal(command.order, "defend"); assert.equal(command.line!.length, 32);
+    close(command.line![0].x, points[0].x); close(command.line!.at(-1)!.x, points.at(-1)!.x);
+  }
+  assert.equal(f.latest().drawing, false); assert.equal(f.canvas.captures.size, 0); assert.deepEqual(f.game, before);
+});
+
+test("pinch, a changed selection and hidden-tab pause cannot accidentally commit a group defense line", t => {
+  const f = battle(t); f.game.groups = [{ id: 11, country: "turkey", name: "Kuzey", color: "#76b5ff", ids: [1, 2], order: "defend", line: [], nextUpdate: 0 }];
+  f.controller.selectGroup(11); f.runFrame(100); f.controller.drawGroupLine("defend");
+  const first = { x: turkeyCapital.x, y: turkeyCapital.y + 2 }, second = { x: first.x + 3, y: first.y + 1 };
+  f.pointer("pointerdown", first, { pointerType: "touch", pointerId: 6 });
+  f.pointer("pointermove", second, { pointerType: "touch", pointerId: 6 });
+  f.pointer("pointerdown", second, { pointerType: "touch", pointerId: 7 });
+  f.pointer("pointerup", first, { pointerType: "touch", pointerId: 6 });
+  f.pointer("pointerup", second, { pointerType: "touch", pointerId: 7 });
+  assert.deepEqual(f.commands, []);
+  f.controller.selectAll(); assert.equal(f.latest().drawMode, null); assert.equal(f.latest().selectedGroupId, null);
+  f.controller.selectGroup(11); f.controller.drawGroupLine("defend");
+  f.pointer("pointerdown", first, { pointerType: "touch", pointerId: 8 });
+  f.document.hidden = true; f.document.emit("visibilitychange");
+  f.pointer("pointerup", second, { pointerType: "touch", pointerId: 8 });
+  assert.deepEqual(f.commands, []); assert.equal(f.latest().drawMode, null); assert.equal(f.canvas.captures.size, 0); assert.equal(f.frames.size, 0);
+});
+
+test("a direct order still controls one army and pauses only that army's group automation", t => {
+  const f = battle(t, { command: undefined });
+  f.game.groups = [{ id: 11, country: "turkey", name: "Kuzey", color: "#76b5ff", ids: [1, 2], order: "defend", line: [], nextUpdate: 0 }];
+  f.runFrame(100); f.tap(f.game.units[1], { pointerType: "touch" });
+  assert.deepEqual(f.controller.selectedIds(), [2]);
+  f.pointer("pointerdown", { x: f.game.units[1].x + 3, y: f.game.units[1].y + 2 }, { button: 2 });
+  assert.equal(f.game.units[1].order.mode, "move"); assert.equal(f.game.units[1].groupPaused, true);
+  assert.equal(Boolean(f.game.units[0].groupPaused), false); assert.equal(f.game.units[0].order.mode, "hold");
+  assert.equal(f.latest().groupPausedCount, 1);
+});
+
+test("selected condition averages are perspective-safe and hidden foreign cities cannot be opened", t => {
+  const f = battle(t); f.game.options = { difficulty: "normal", fog: true };
+  Object.assign(f.game.units[0], { morale: 60, experience: 20, entrenchment: .5, entrenching: true });
+  Object.assign(f.game.units[1], { morale: 80, experience: 40, entrenchment: .1, entrenching: false });
+  f.controller.selectAll(); close(f.latest().selectedMorale, 70); close(f.latest().selectedExperience, 30); close(f.latest().selectedEntrenchment, 30);
+  assert.equal(f.latest().selectedEntrenching, true, "aircraft do not affect the ground entrench toggle"); assert.equal(f.latest().selectedGroundCount, 1);
+  const hiddenCity = f.game.cities.find(city => city.owner === "germany")!;
+  f.controller.focusCountry("germany"); f.runFrame(100); f.tap(hiddenCity);
+  assert.equal(f.latest().selectedCity, null);
+  const ownCity = f.game.cities.find(city => city.owner === "turkey")!;
+  f.controller.focusCountry("turkey"); f.runFrame(200); f.tap(ownCity); assert.equal(f.latest().selectedCity, ownCity.id);
+});
+
+test("group capacity presentation blocks only a new surviving group and permits full-group replacement", t => {
+  const f = battle(t);
+  f.game.units = Array.from({ length: 13 }, (_, index) => army(index + 1, "turkey", "light", index * 2 + 1));
+  f.game.groups = f.game.units.slice(0, 12).map(unit => ({ id: unit.id, country: "turkey", name: `Grup ${unit.id}`,
+    color: "#76b5ff", ids: [unit.id], order: "hold", line: [], nextUpdate: 0 }));
+  f.runFrame(100); f.tap(f.game.units[12]); assert.equal(f.latest().groupCreationBlocked, true);
+  f.controller.selectGroup(1); assert.equal(f.latest().groupCreationBlocked, false, "moving every member replaces an existing group");
+  f.controller.selectAll(); assert.equal(f.latest().groupCreationBlocked, false, "merging all groups frees their former slots");
+});
+
+test("global group capacity reaches the UI as a boolean without publishing foreign group counts or names", t => {
+  const f = battle(t);
+  f.game.groups = [{ id: 1, country: "turkey", name: "Bizim grup", color: "#76b5ff", ids: [1], order: "hold", line: [], nextUpdate: 0 }];
+  for (let index = 0; index < 23; index++) {
+    const unit = army(index + 20, index < 12 ? "france" : "germany", "light", index + 30);
+    f.game.units.push(unit); f.game.groups.push({ id: index + 2, country: unit.country, name: `Gizli grup ${index}`, color: "#ff7070", ids: [unit.id], order: "hold", line: [], nextUpdate: 0 });
+  }
+  f.runFrame(100); f.tap(f.game.units[1]); assert.equal(f.latest().groupCreationBlocked, true);
+  assert.equal(JSON.stringify(f.latest()).includes("Gizli grup"), false);
+  f.controller.selectGroup(1); assert.equal(f.latest().groupCreationBlocked, false);
+});
+
+test("fogged conquered land selects its current political owner without revealing foreign troops or city details", t => {
+  const f = battle(t); f.game.options = { difficulty: "normal", fog: true };
+  const city = f.game.cities.find(item => item.owner === "germany")!;
+  city.owner = "france";
+  f.game.territory[worldCell(city)] = countryIndexById.get("france")!; f.game.revision++;
+  const foreign = army(20, "france", "light", 0); foreign.x = city.x; foreign.y = city.y; f.game.units.push(foreign);
+  f.controller.focusCountry("germany"); f.runFrame(100); f.tap(city);
+  assert.equal(f.latest().selectedCountry, "france", "public borders determine diplomacy selection even outside sight");
+  assert.equal(f.latest().selectedCity, null, "hidden city dynamics remain unavailable");
+  assert.equal(f.latest().selectedCount, 0, "political selection does not select an unseen foreign army");
+  assert.deepEqual(f.commands, []);
 });

@@ -1,0 +1,293 @@
+import { units } from "../config";
+import type { Point } from "../config";
+import { CELL, WORLD_HEIGHT, WORLD_WIDTH, cellPoint, countries, countryIndexById, ownerAt, worldCell } from "./geography";
+import { worldUnitVisible } from "./visibility";
+import type { WorldCity, WorldDifficulty, WorldGame, WorldUnit } from "./types";
+
+export type WorldAIContext = {
+  move(unit: WorldUnit, point: Point): boolean;
+  allowed(country: string): Set<number>;
+  visible(country: string, unit: WorldUnit): boolean;
+  supplied(unit: WorldUnit): boolean;
+  managed(unit: WorldUnit): boolean;
+};
+const profiles = {
+  easy: { slices: 40, period: 12, airPeriod: 5, reserve: .3, targets: 1, risk: 1.5 },
+  normal: { slices: 30, period: 9, airPeriod: 3, reserve: .2, targets: 3, risk: 1.8 },
+  hard: { slices: 20, period: 6, airPeriod: 2, reserve: .15, targets: 3, risk: 1.6 },
+} satisfies Record<WorldDifficulty, object>;
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+const ground = (unit: WorldUnit) => unit.kind === "light" || unit.kind === "heavy";
+const healthy = (unit: WorldUnit) => unit.hp / units[unit.kind].hp;
+const power = (army: readonly WorldUnit[]) => army.reduce((sum, unit) => sum +
+  (unit.kind === "artillery" ? 3 : unit.kind === "aircraft" ? 2 : unit.kind === "heavy" ? 2 : 1) *
+  (.25 + .75 * healthy(unit)) * (.5 + .5 * (unit.morale ?? 100) / 100), 0);
+const nearby = (army: readonly WorldUnit[], point: Point, range: number) => army.filter(unit => distance(unit, point) <= range);
+const human = (game: WorldGame, country: string) => (game.humanCountries ?? [game.player]).includes(country);
+const bounded = (point: Point): Point => ({ x: Math.max(.001, Math.min(WORLD_WIDTH - .001, point.x)),
+  y: Math.max(.001, Math.min(WORLD_HEIGHT - .001, point.y)) });
+const stableUnits = (a: WorldUnit, b: WorldUnit) => a.y - b.y || a.x - b.x || a.kind.localeCompare(b.kind) || a.id - b.id;
+const capitals = new Map(countries.map(country => [country.id, country.capital]));
+
+/** Snap only a small local footprint. nearestLand can scan the entire atlas;
+ * tactical candidates must never turn a coastal marker into a remote order. */
+function localLand(game: WorldGame, point: Point, owners: ReadonlySet<number>, radius = 2): Point | null {
+  const origin = bounded(point);
+  if (owners.has(ownerAt(game.territory, origin))) return origin;
+  for (let ring = CELL; ring <= radius; ring += CELL) {
+    for (let direction = 0; direction < 8; direction++) {
+      const candidate = bounded({ x: origin.x + Math.cos(direction * Math.PI / 4) * ring,
+        y: origin.y + Math.sin(direction * Math.PI / 4) * ring });
+      if (owners.has(ownerAt(game.territory, candidate))) return cellPoint(worldCell(candidate));
+    }
+  }
+  return null;
+}
+
+type Situation = {
+  army: WorldUnit[]; troops: WorldUnit[]; enemies: WorldUnit[]; home: WorldCity[]; targets: WorldCity[];
+  duties: Map<number, Point>; goals: Map<number, Point>;
+};
+
+function situation(game: WorldGame, country: string, foes: ReadonlySet<string>, context: WorldAIContext): Situation {
+  const army = game.units.filter(unit => unit.hp > 0 && unit.country === country);
+  const troops = army.filter(unit => ground(unit) && unit.stance !== "manual" && !unit.groupPaused && !context.managed(unit)).sort(stableUnits);
+  const enemies = game.units.filter(unit => unit.hp > 0 && foes.has(unit.country) && context.visible(country, unit));
+  const home = game.cities.filter(city => city.owner === country);
+  const targets = game.cities.filter(city => foes.has(city.owner) || game.countries[city.owner]?.capitulated);
+  const duties = new Map<number, Point>(), goals = new Map<number, Point>();
+  const result = { army, troops, enemies, home, targets, duties, goals };
+  // Human stances remain explicit: a defensive human army is never assigned
+  // an invasion just because the same planner also serves computer countries.
+  if (human(game, country)) return result;
+  const profile = profiles[game.options?.difficulty ?? "normal"];
+  const capital = home.find(city => capitals.get(country) === city.id);
+  const threats: { point: Point; enemies: WorldUnit[]; priority: number }[] = home.map(city => ({
+    point: city, enemies: nearby(enemies.filter(unit => unit.kind !== "aircraft"), city, 9),
+    priority: (city === capital ? 30 : 0) + city.progress,
+  })).filter(item => item.enemies.length).sort((a, b) => b.priority - a.priority);
+  // A battery under direct pressure gets an infantry screen, not more guns
+  // marching into the same exposed position.
+  for (const battery of army.filter(unit => unit.kind === "artillery")) {
+    const pressure = nearby(enemies.filter(unit => ground(unit)), battery, 8);
+    if (pressure.length) threats.push({ point: battery, enemies: pressure, priority: 5 });
+  }
+  const defenseLimit = Math.max(1, Math.ceil(troops.length * (threats.some(item => item.priority >= 30) ? .75 : .45)));
+  for (const threat of threats) {
+    if (duties.size >= defenseLimit) break;
+    const available = troops.filter(unit => !duties.has(unit.id) && distance(unit, threat.point) <= 24)
+      .sort((a, b) => distance(a, threat.point) - distance(b, threat.point) || stableUnits(a, b));
+    let gathered = 0;
+    for (const unit of available) {
+      if (duties.size >= defenseLimit || gathered >= power(threat.enemies) * 1.2) break;
+      const nearest = [...threat.enemies].sort((a, b) => distance(unit, a) - distance(unit, b) || stableUnits(a, b))[0];
+      duties.set(unit.id, nearest ?? threat.point); gathered += power([unit]);
+    }
+  }
+  const reserveCount = troops.length >= 4 ? Math.max(1, Math.floor(troops.length * profile.reserve)) : 0;
+  const anchor = capital ?? home[0];
+  if (anchor) {
+    const reserves = troops.filter(unit => !duties.has(unit.id)).sort((a, b) =>
+      distance(a, anchor) - distance(b, anchor) || stableUnits(a, b)).slice(0, reserveCount);
+    reserves.forEach((unit, index) => duties.set(unit.id, { x: anchor.x + Math.cos(index * 2.39996) * 1.1,
+      y: anchor.y + Math.sin(index * 2.39996) * 1.1 }));
+  }
+  if (game.options?.difficulty !== "easy") planFlanks(game, result, context);
+  const attackers = troops.filter(unit => !duties.has(unit.id));
+  if (!attackers.length || !targets.length) return result;
+  const center = attackers.reduce((sum, unit) => ({ x: sum.x + unit.x / attackers.length, y: sum.y + unit.y / attackers.length }), { x: 0, y: 0 });
+  const ranked = targets.map(city => ({ city, score: distance(center, city) + power(nearby(enemies, city, 9)) * 4 -
+    (city.capturing === country ? city.progress * .8 + 5 : 0) })).sort((a, b) => a.score - b.score || a.city.id.localeCompare(b.city.id))
+    .slice(0, Math.min(profile.targets, Math.max(1, Math.ceil(attackers.length / 3))));
+  const allocations = new Map<string, number>();
+  for (const unit of attackers) {
+    const rankedGoals = ranked.map(({ city }) => {
+      const committed = unit.order.mode === "move" && distance(unit.order.point, city) <= 1.5;
+      return { city, score: distance(unit, city) + power(nearby(enemies, city, 8)) * 3 + (allocations.get(city.id) ?? 0) * 4 -
+        (committed ? 8 : 0) - (city.capturing === country ? city.progress * .7 : 0) };
+    }).sort((a, b) => a.score - b.score || a.city.id.localeCompare(b.city.id));
+    const goal = rankedGoals[0].city, count = allocations.get(goal.id) ?? 0;
+    allocations.set(goal.id, count + 1);
+    // Stable geographic assignment survives nonsemantic spawn-ID changes and
+    // keeps the final positions inside the city's ordinary capture radius.
+    const angle = count * 2.39996, radius = count ? .65 : 0;
+    goals.set(unit.id, { x: goal.x + Math.cos(angle) * radius, y: goal.y + Math.sin(angle) * radius });
+  }
+  return result;
+}
+
+/** Inspect only a few visible contacts and eight nearby cells per contact.
+ * Closing a sampled weak gap is a physical troop order, never a territory edit.
+ */
+function planFlanks(game: WorldGame, state: Situation, context: WorldAIContext): void {
+  const available = state.troops.filter(unit => !state.duties.has(unit.id) && healthy(unit) >= .5 &&
+    (unit.morale ?? 100) >= 50 && context.supplied(unit));
+  if (available.length < 2) return;
+  const country = available[0].country, own = countryIndexById.get(country)!;
+  const budget = Math.min(2, Math.max(1, Math.floor(state.troops.length / 5)), available.length - 1);
+  const contacts = state.enemies.filter(ground).map(unit => ({ unit, distance: available.reduce((best, friend) =>
+    Math.min(best, distance(friend, unit)), Infinity) })).filter(item => item.distance <= 10)
+    .sort((a, b) => a.distance - b.distance || stableUnits(a.unit, b.unit)).slice(0, 6);
+  let assigned = 0;
+  const used = new Set<string>();
+  for (const { unit: enemy } of contacts) {
+    if (assigned >= budget) break;
+    if (power(nearby(state.army, enemy, 9)) < power(nearby(state.enemies, enemy, 6)) * 1.2) continue;
+    const ring = Array.from({ length: 8 }, (_, direction) => {
+      const point = bounded({ x: enemy.x + Math.cos(direction * Math.PI / 4) * 2.5,
+        y: enemy.y + Math.sin(direction * Math.PI / 4) * 2.5 });
+      return { point, owner: ownerAt(game.territory, point) };
+    });
+    const friendly = ring.filter(sample => sample.owner === own).length;
+    if (friendly < 5 || friendly === 8) continue;
+    const gaps = ring.filter((sample, index) => sample.owner === countryIndexById.get(enemy.country) &&
+      (ring[(index + 1) % 8].owner === own || ring[(index + 7) % 8].owner === own) &&
+      power(nearby(state.enemies, sample.point, 2)) < power(nearby(state.army, sample.point, 6)));
+    for (const gap of gaps.sort((a, b) => power(nearby(state.enemies, a.point, 3)) - power(nearby(state.enemies, b.point, 3)))) {
+      const key = `${worldCell(gap.point)}`;
+      if (used.has(key)) continue;
+      const flank = available.filter(unit => !state.duties.has(unit.id) && distance(unit, gap.point) <= 8)
+        .sort((a, b) => distance(a, gap.point) - distance(b, gap.point) || stableUnits(a, b))[0];
+      if (!flank) continue;
+      state.duties.set(flank.id, gap.point); used.add(key); assigned++; break;
+    }
+  }
+}
+
+function retreat(game: WorldGame, unit: WorldUnit, state: Situation, context: WorldAIContext): Point | null {
+  const own = new Set([countryIndexById.get(unit.country)!]);
+  const candidates: Point[] = [];
+  for (const radius of [2, 4, 7]) for (let direction = 0; direction < 8; direction++) {
+    const point = localLand(game, { x: unit.x + Math.cos(direction * Math.PI / 4) * radius,
+      y: unit.y + Math.sin(direction * Math.PI / 4) * radius }, own, .5);
+    if (point && context.supplied({ ...unit, ...point })) candidates.push(point);
+  }
+  for (const city of [...state.home].sort((a, b) => distance(unit, a) - distance(unit, b)).slice(0, 3)) {
+    const point = localLand(game, city, own, 1);
+    if (point && context.supplied({ ...unit, ...point })) candidates.push(point);
+  }
+  return candidates.sort((a, b) => power(nearby(state.enemies, a, 8)) * 10 + distance(unit, a) -
+    power(nearby(state.enemies, b, 8)) * 10 - distance(unit, b))[0] ?? null;
+}
+
+function objective(game: WorldGame, unit: WorldUnit, state: Situation, context: WorldAIContext): Point | null {
+  const profile = profiles[game.options?.difficulty ?? "normal"], own = new Set([countryIndexById.get(unit.country)!]);
+  const enemies = state.enemies.filter(other => other.kind !== "aircraft");
+  const pressure = nearby(state.enemies, unit, unit.kind === "artillery" ? 8 : 6);
+  if (unit.kind !== "aircraft" && (!context.supplied(unit) || (unit.morale ?? 100) < 30 ||
+      pressure.length && (healthy(unit) < .3 || power(pressure) > power(nearby(state.army, unit, 9)) * profile.risk))) {
+    const safe = retreat(game, unit, state, context); if (safe) return safe;
+  }
+  if (unit.kind === "aircraft") {
+    const targets = enemies.map(other => ({ unit: other, score: distance(unit, other) - nearby(enemies, other, 2).length * 2 -
+      (other.kind === "artillery" ? 5 : 0) })).sort((a, b) => a.score - b.score || stableUnits(a.unit, b.unit));
+    const target = targets[0]?.unit; if (!target) return null;
+    const phase = Math.floor(game.elapsed / 6) + state.army.filter(other => other.kind === "aircraft").sort(stableUnits).findIndex(other => other.id === unit.id);
+    return bounded({ x: target.x + Math.cos(phase) * 1.5, y: target.y + Math.sin(phase) * 1.5 });
+  }
+  if (unit.kind === "artillery") {
+    const target = [...enemies].sort((a, b) => distance(unit, a) - distance(unit, b) || stableUnits(a, b))[0];
+    if (!target) return null;
+    const rear = [...state.home].sort((a, b) => distance(target, a) - distance(target, b))[0] ?? unit;
+    const length = distance(rear, target) || 1;
+    return localLand(game, { x: target.x + (rear.x - target.x) * 10 / length,
+      y: target.y + (rear.y - target.y) * 10 / length }, own) ?? retreat(game, unit, state, context);
+  }
+  // Hold an arrived capture through its 24-second timer rather than chasing a
+  // newly spotted distant dot or another target's slightly better score.
+  const capturing = state.targets.find(city => city.capturing === unit.country && distance(unit, city) <= 1.45);
+  if (capturing) return localLand(game, capturing, context.allowed(unit.country));
+  const duty = state.duties.get(unit.id);
+  if (duty) return localLand(game, duty, context.allowed(unit.country));
+  if (human(game, unit.country) && unit.stance !== "attack") {
+    const target = enemies.filter(other => distance(unit, other) < 8 || distance(unit, other) < 12 && ownerAt(game.territory, other) === countryIndexById.get(unit.country))
+      .sort((a, b) => distance(unit, a) - distance(unit, b) || stableUnits(a, b))[0];
+    return target ? localLand(game, target, context.allowed(unit.country)) : null;
+  }
+  const planned = state.goals.get(unit.id);
+  if (planned) return localLand(game, planned, context.allowed(unit.country));
+  const target = [...state.targets, ...enemies].sort((a, b) => distance(unit, a) - distance(unit, b))[0];
+  return target ? localLand(game, target, context.allowed(unit.country)) : null;
+}
+
+/** Bounded planning only; the injected engine mover remains the single owner
+ * of pathfinding, diplomatic traversal and persistent order application. */
+export function runWorldAI(game: WorldGame, context: WorldAIContext): void {
+  if (game.result || game.elapsed + 1e-6 < game.nextAi) return;
+  game.nextAi = game.elapsed + .1;
+  const foes = new Map<string, Set<string>>();
+  for (const war of game.wars) {
+    if (game.countries[war.a]?.capitulated || game.countries[war.b]?.capitulated) continue;
+    for (const [from, to] of [[war.a, war.b], [war.b, war.a]]) {
+      let list = foes.get(from); if (!list) foes.set(from, list = new Set()); list.add(to);
+    }
+  }
+  const fallen = Object.values(game.countries).some(country => country.capitulated);
+  if (!foes.size && !fallen) return;
+  const profile = profiles[game.options?.difficulty ?? "normal"];
+  const phase = Math.floor((game.elapsed + 1e-6) / .1) % profile.slices;
+  const due = game.units.filter(unit => unit.hp > 0 && unit.stance !== "manual" && !unit.groupPaused && !context.managed(unit) &&
+    unit.nextOrder <= game.elapsed && unit.id % profile.slices === phase && !game.countries[unit.country]?.capitulated)
+    .sort((a, b) => a.nextOrder - b.nextOrder || stableUnits(a, b));
+  const situations = new Map<string, Situation>();
+  let paths = 0;
+  for (const unit of due) {
+    const enemies = foes.get(unit.country) ?? new Set<string>();
+    if (!enemies.size && !fallen) continue;
+    let state = situations.get(unit.country);
+    if (!state) { state = situation(game, unit.country, enemies, context); situations.set(unit.country, state); }
+    const goal = objective(game, unit, state, context); if (!goal) continue;
+    const period = unit.kind === "aircraft" ? profile.airPeriod : profile.period;
+    if (distance(unit, goal) < .45 || (unit.order.mode === "move" && unit.waypoint < unit.path.length && distance(unit.order.point, goal) < .8)) {
+      unit.nextOrder = game.elapsed + period; continue;
+    }
+    if (paths >= 4) break;
+    paths++;
+    const moved = context.move(unit, goal);
+    // Failed searches consume the same global budget, then retry later. An A*
+    // expansion limit is not evidence that a city is permanently unreachable.
+    unit.nextOrder = game.elapsed + (moved ? period : Math.min(period, 3));
+  }
+}
+
+/** Diplomacy applies treaty/alive eligibility; this score only orders otherwise
+ * legal candidates. There is no grant of stats, resources or additional wars. */
+export function createWorldWarScorer(game: WorldGame): (attacker: string, target: string, neighboring: boolean) => number {
+  const strength = new Map<string, number>(), fronts = new Map<string, number>(), threatened = new Set<string>(), capitalThreats = new Set<string>();
+  const observed = new Map<string, Map<string, number>>(), incursions = new Map<string, Set<string>>();
+  for (const unit of game.units) if (unit.hp > 0) strength.set(unit.country, (strength.get(unit.country) ?? 0) + power([unit]));
+  for (const war of game.wars) if (!game.countries[war.a]?.capitulated && !game.countries[war.b]?.capitulated) {
+    for (const country of [war.a, war.b]) fronts.set(country, (fronts.get(country) ?? 0) + 1);
+  }
+  for (const city of game.cities) if (city.capturing && city.capturing !== city.owner) {
+    threatened.add(city.owner);
+    if (city.progress > 0 && city.id === capitals.get(city.owner)) capitalThreats.add(city.owner);
+  }
+  if (game.options?.fog) for (const { id: viewer } of countries) {
+    if (human(game, viewer) || game.countries[viewer]?.capitulated) continue;
+    const seen = new Map<string, number>(), intruders = new Set<string>();
+    for (const unit of game.units) if (unit.hp > 0 && unit.country !== viewer && worldUnitVisible(game, viewer, unit)) {
+      seen.set(unit.country, (seen.get(unit.country) ?? 0) + power([unit]));
+      if (ground(unit) && ownerAt(game.territory, unit) === countryIndexById.get(viewer)) intruders.add(unit.country);
+    }
+    observed.set(viewer, seen); incursions.set(viewer, intruders);
+  }
+  else for (const unit of game.units) if (unit.hp > 0 && ground(unit)) {
+    const viewer = countries[ownerAt(game.territory, unit) - 1]?.id;
+    if (!viewer || viewer === unit.country) continue;
+    let intruders = incursions.get(viewer); if (!intruders) incursions.set(viewer, intruders = new Set());
+    intruders.add(unit.country);
+  }
+  return (attacker, target, neighboring) => {
+    if (attacker === target || human(game, attacker) || game.countries[attacker]?.capitulated || game.countries[target]?.capitulated) return -Infinity;
+    if ((fronts.get(attacker) ?? 0) >= 3 || capitalThreats.has(attacker) || !neighboring && !incursions.get(attacker)?.has(target)) return -Infinity;
+    const enemy = game.options?.fog ? observed.get(attacker)?.get(target) ?? 0 : strength.get(target) ?? 0;
+    const ratio = ((strength.get(attacker) ?? 0) + 1) / (enemy + 1);
+    if (ratio < .4) return -Infinity;
+    return (neighboring ? 5 : -4) + Math.max(-3, Math.min(2, Math.log2(ratio))) - (fronts.get(attacker) ?? 0) * 2 - (threatened.has(attacker) ? 4 : 0);
+  };
+}
+
+export function worldWarDesirability(game: WorldGame, attacker: string, target: string, neighboring: boolean): number {
+  return createWorldWarScorer(game)(attacker, target, neighboring);
+}

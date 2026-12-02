@@ -1,7 +1,9 @@
 import { applyWorldCommand, canApplyWorldCommand, isWorldCommand } from "./commands";
 import type { WorldCommand } from "./commands";
+import { validWorldOptions } from "./options";
+import type { WorldOptions } from "./types";
 import type { WorldGame } from "./types";
-import { MAX_WORLD_BODY_BYTES, packWorld, unpackWorld } from "./online-protocol";
+import { MAX_WORLD_BODY_BYTES, packWorld, replaceWorldSnapshot, unpackWorld } from "./online-protocol";
 import type { WorldRoomAccess, WorldRoomAction, WorldRoomSession, WorldRoomView, WorldQueuedCommand } from "./online-types";
 import { WORLD_ONLINE_SESSION_KEY } from "./online-types";
 import { countryIndexById } from "./geography";
@@ -112,7 +114,7 @@ function validRoom(value: unknown, session?: WorldRoomSession): value is WorldRo
     (room.role === "host" || room.role === "guest") && countryIndexById.has(room.hostCountry) &&
     (room.guestCountry === null || countryIndexById.has(room.guestCountry) && room.guestCountry !== room.hostCountry) &&
     room.country === (room.role === "host" ? room.hostCountry : room.guestCountry) &&
-    countryIndexById.has(room.country) &&
+    countryIndexById.has(room.country) && (!("options" in room) || validWorldOptions(room.options)) &&
     ["waiting", "playing", "finished"].includes(room.status) && integer(room.revision) && integer(room.controlVersion) &&
     integer(room.snapshotSeq) && integer(room.guestSeq) && integer(room.ack) && room.ack <= room.guestSeq &&
     typeof room.paused === "boolean" && [.5, 1, 2, 3].includes(room.speed) &&
@@ -137,9 +139,10 @@ async function access(path: string, body: unknown, signal: AbortSignal | undefin
     remember(session); return { session, room: data.room };
   } finally { environment.clearTimer(timer); signal?.removeEventListener("abort", cancel); }
 }
-export function createRoom(country: string, signal?: AbortSignal, environment = browserEnvironment()) {
+export function createRoom(country: string, signal?: AbortSignal, environment = browserEnvironment(), options?: WorldOptions) {
   if (!countryIndexById.has(country)) return Promise.reject(new Error("Geçersiz ülke."));
-  return access(BASE, { country }, signal, environment);
+  if (options !== undefined && !validWorldOptions(options)) return Promise.reject(new Error("Geçersiz sefer ayarları."));
+  return access(BASE, { country, ...(options ? { options } : {}) }, signal, environment);
 }
 export function joinRoom(code: string, country: string, signal?: AbortSignal, environment = browserEnvironment()) {
   const normalized = code.trim().toUpperCase();
@@ -170,7 +173,7 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
   const restore = (snapshot: WorldGame) => {
     // Both roles keep the attached object stable. The guest's view country is
     // UI state, never a rewrite of the host's canonical game.player identity.
-    if (game) Object.assign(game, snapshot); else game = snapshot;
+    if (game) replaceWorldSnapshot(game, snapshot); else game = snapshot;
     callbacks.replaceSnapshot?.(game);
   };
   const applyGuest = () => {
@@ -319,7 +322,7 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
     },
     action(value) {
       if (disposed || closed) return Promise.reject(new Error("Oda bağlantısı kapalı."));
-      if (session.role === "guest" && ["start", "resume", "speed"].includes(value.action)) return Promise.reject(new Error("Bu kontrol oda sahibine ait."));
+      if (session.role === "guest" && ["start", "resume", "speed", "options"].includes(value.action)) return Promise.reject(new Error("Bu kontrol oda sahibine ait."));
       if (value.action === "country" && (room && room.status !== "waiting" || !countryIndexById.has(value.country))) {
         return Promise.reject(new Error("Ülke yalnızca lobide değiştirilebilir."));
       }

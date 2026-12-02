@@ -8,6 +8,6 @@ export async function POST(request: Request) {
   return roomResponse(async () => {
     checkRoomOrigin(request);
     const body = await worldRoomJson(request);
-    return createWorldRoom(body.country);
+    return createWorldRoom(body.country, body.options);
   }, 201);
 }

@@ -5,13 +5,14 @@ import Link from "next/link";
 import { AudioControls } from "../audio-controls";
 import { unlockAudio } from "../audio";
 import { DEFAULT_SOUND_MIX } from "../audio-types";
-import { CITY_PRODUCTION } from "../config";
 import type { SoundMix } from "../audio-types";
 import { readSettings, saveSettings } from "../storage";
 import { countries, cities } from "./geography";
-import { countryAlive, createWorldGame, summaryWorld, warBetween, worldProductionSummary, worldRecruitmentPoint } from "./engine";
+import { createWorldGame, summaryWorld, worldProductionSummary } from "./engine";
 import { loadWorld, saveWorld } from "./storage";
-import type { WorldGame } from "./types";
+import type { WorldGame, WorldOptions, WorldMapLayer } from "./types";
+import type { WorldCommand } from "./commands";
+import { DiplomacyPanel, GroupControls, WorldOptionsControls } from "./strategy-panels";
 import { startWorldBattle, startWorldPreview } from "./battle";
 import type { WorldHud } from "./battle";
 import type { WorldOnlineBinding } from "./online-bridge";
@@ -26,9 +27,9 @@ const nameOf = (id: string) => countryById.get(id)?.name ?? id;
 const flagOf = (id: string) => countryById.get(id)?.flag ?? "";
 const countdown = (seconds: number) => seconds > 0 ? `${Math.ceil(seconds)} ${copy.seconds}` : copy.readySupport;
 
-function ProductionStatus({ value }: { value: ReturnType<typeof worldProductionSummary> }) {
-  return <div aria-label={copy.production}>
-    <p><strong>{copy.production}</strong> · {copy.readyCities}: {value.readyCities} · {copy.worldArmies}: {value.worldUsed}/{value.worldLimit}</p>
+function ProductionStatus({ value, hideWorldCount = false }: { value: ReturnType<typeof worldProductionSummary>; hideWorldCount?: boolean }) {
+  return <div className={styles.productionStatus} aria-label={copy.production}>
+    <p><strong>{copy.production}</strong> · {copy.readyCities}: {value.readyCities} · {hideWorldCount ? <>{copy.worldArmyLimit}: {value.worldLimit}</> : <>{copy.worldArmies}: {value.worldUsed}/{value.worldLimit}</>}</p>
     <p role="status">{copy.productionReasons[value.reason as keyof typeof copy.productionReasons]}{value.reason === "supply" && <> {copy.nextRecruit}: {value.nextKind && copy[value.nextKind]} · {copy.requiredSupply}: {value.neededSupply} ({Math.max(0, value.capacity - value.used)}).</>}</p>
   </div>;
 }
@@ -55,6 +56,8 @@ function CountryPreview({ country, onSelect }: { country: string; onSelect: (val
 
 export default function WorldClient({ onBack, online }: { onBack: () => void; online?: WorldOnlineBinding }) {
   const [country, setCountry] = useState("germany");
+  const [campaignOptions, setCampaignOptions] = useState<WorldOptions>({ difficulty: "normal", fog: false });
+  const [diplomacyOpen, setDiplomacyOpen] = useState(true);
   const [soloGame, setGame] = useState<WorldGame | null>(null), [saved, setSaved] = useState<WorldGame | null>(null);
   const game = online?.game ?? soloGame, network = Boolean(online), role = online?.role;
   const viewer = online?.country ?? game?.player ?? country;
@@ -115,8 +118,9 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
 
   function launch(state: WorldGame) {
     if (sound) unlockAudio();
-    setHud(null); setPaused(document.hidden); setSpeed(1); setMulti(false); setMessage(""); setGame(state);
+    setHud(null); setPaused(document.hidden); setSpeed(1); setMulti(false); setMessage(""); setGame(state); setDiplomacyOpen(true);
   }
+  function command(value: WorldCommand) { battle.current?.command(value); }
   function pause(value: boolean) {
     if (network) {
       if (value) { battle.current?.setPaused(true); setPaused(true); }
@@ -156,7 +160,8 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
           <h2>{copy.choose}</h2>
           <CountryPicker value={country} onChange={setCountry} />
           <div className={styles.countryIdentity} role="status" aria-label={copy.chosenCountry}><span className={styles.flag} aria-hidden="true">{selected.flag}</span><div><span>{copy.chosenCountry}</span><strong>{selected.name}</strong><span>{capital?.name}</span></div></div>
-          <button className={styles.primary} onClick={() => launch(createWorldGame(country))}>{selected.name} · {copy.start}</button>
+          <WorldOptionsControls value={campaignOptions} onChange={setCampaignOptions} />
+          <button className={styles.primary} onClick={() => launch(createWorldGame(country, undefined, undefined, campaignOptions))}>{selected.name} · {copy.start}</button>
           {saved && <div className={styles.savedCampaign}><p>{copy.savedCountry}: <strong>{nameOf(saved.player)}</strong></p><button onClick={() => { setCountry(saved.player); launch(saved); }}>{copy.continue} · {nameOf(saved.player)}</button></div>}
           <p>{copy.opening}</p><p>{copy.calendar}</p>
           <p className={styles.muted} role="status">{loaded ? storageMessage : copy.loading}</p>
@@ -164,22 +169,22 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
         <div className={styles.setupMap}><CountryPreview country={country} onSelect={setCountry} /><p className={styles.muted}>{copy.peaceIntro}</p><p className={styles.muted}>{copy.aiIntro}</p></div>
       </div>
       <p className={styles.muted}>{copy.history} <a href="/dot-front/WORLD-MAP-SOURCES.md" target="_blank" rel="noreferrer">{copy.sources}</a></p>
-      <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.manpowerRules}</p><p>{copy.drawHelp}</p><p>{copy.supportRules}</p><p>{copy.capitulationRules}</p></details>
+      <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.manpowerRules}</p><p>{copy.drawHelp}</p><p>{copy.groupHelp}</p><p>{copy.diplomacyHelp}</p><p>{copy.roleHelp}</p>{Object.entries(copy.unitRoles).map(([kind, text]) => <p key={kind}>{text}</p>)}<p>{copy.supportRules}</p><p>{copy.capitulationRules}</p></details>
     </section>;
   }
 
   const live: WorldHud = hud ?? { ...summaryWorld(game, new Set(), viewer), selectedCountry: viewer, selectedCity: null, drawing: false,
-    selectedKinds: { light: 0, heavy: 0, artillery: 0, aircraft: 0 } };
-  const targetId = live.selectedCountry ?? viewer, target = countryById.get(targetId)!;
-  const justification = game.justifications.find(item => item.from === viewer && item.to === targetId);
-  const atWar = targetId !== viewer && warBetween(game, viewer, targetId);
-  const targetFallen = !countryAlive(game, targetId);
-  const remaining = justification ? Math.max(0, justification.readyAt - game.elapsed) : 0;
-  const own = targetId === viewer, canCommand = !paused && !onlinePaused && !live.result, hasSelected = live.selectedCount > 0;
+    drawMode: null, layer: "political", selectedGroupId: null, selectedMorale: 0, selectedExperience: 0, selectedEntrenchment: 0,
+    selectedEntrenching: false, selectedGroundCount: 0, groupPausedCount: 0, groupCreationBlocked: false, selectedKinds: { light: 0, heavy: 0, artillery: 0, aircraft: 0 } };
+  const targetId = live.selectedCountry ?? viewer;
+  const canCommand = !paused && !onlinePaused && !live.result, hasSelected = live.selectedCount > 0;
   const selectedCity = game.cities.find(city => city.id === live.selectedCity);
+  const ownGroups = (game.groups ?? []).filter(group => group.country === viewer);
+  const ownReport = game.countries[viewer];
+  const visibleEvents = game.options?.fog ? game.events.filter(event => event.kind !== "capture") : game.events;
   return <section className={styles.shell} aria-labelledby="world-title">
     <div className={styles.navigation}><button className={styles.back} onClick={() => leave(true)}>{online ? copy.onlineLeave : copy.back}</button>{!online && <button onClick={() => leave(false)}>{copy.newCampaign}</button>}</div>
-    {online && <p role="status">{copy.onlineMode} · {copy.onlineRoom} {online.room.code} · {online.connected ? copy.onlineConnected : online.connectionMessage || copy.onlineReconnecting}</p>}
+    {online && <p role="status">{copy.onlineMode} · {copy.onlineRoom} {online.room.code} · {online.room.status === "finished" || live.result ? copy.onlineFinished : online.connected ? copy.onlineConnected : online.connectionMessage || copy.onlineReconnecting}</p>}
     <div className={styles.titleRow}><div><p className={styles.eyebrow}>{copy.eyebrow}</p><h1 id="world-title">{flagOf(viewer)} {nameOf(viewer)}</h1></div><p>{copy.calendar}</p></div>
     <section ref={arena} className={`${styles.arena}${wide ? ` ${styles.wide}` : ""}`} aria-label={copy.title}>
       <header className={styles.hud}>
@@ -192,14 +197,19 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
       <div className={styles.commandBar}>
         <button disabled={!canCommand} onClick={() => battle.current?.selectAll()}>{copy.selectAll}</button>
         <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.deselect()}>{copy.clear}</button>
-        <button disabled={!canCommand || !hasSelected} aria-pressed={live.drawing} onClick={() => battle.current?.draw(!live.drawing)}>{copy.draw}</button>
+        <button disabled={!canCommand || !hasSelected} aria-pressed={live.drawMode === "plan"} onClick={() => battle.current?.draw(live.drawMode !== "plan")}>{copy.draw}</button>
         <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.stance("attack")}>{copy.attack}</button>
         <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.stance("defend")}>{copy.defend}</button>
         <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.stance("hold")}>{copy.hold}</button>
+        <button disabled={!canCommand || !live.selectedGroundCount} aria-pressed={live.selectedEntrenching} onClick={() => { const ids = new Set(battle.current?.selectedIds() ?? []); command({ kind: "entrench", ids: game.units.filter(unit => ids.has(unit.id) && unit.kind !== "aircraft").map(unit => unit.id), enabled: !live.selectedEntrenching }); }}>{live.selectedEntrenching ? copy.stopEntrench : copy.entrench}</button>
+        <button aria-expanded={diplomacyOpen} aria-controls="world-diplomacy" onClick={() => setDiplomacyOpen(value => !value)}>{copy.diplomacyToggle}</button>
         <button disabled={!canCommand} aria-pressed={multi} onClick={() => setMulti(value => !value)}>{copy.multi}</button>
       </div>
-      {live.drawing && <p className={styles.planHint} role="status">{copy.drawing}</p>}
-      <div className={styles.board}>
+      <GroupControls groups={ownGroups} selectedGroupId={live.selectedGroupId} selectedCount={live.selectedCount} pausedCount={live.groupPausedCount}
+        canCommand={canCommand} creationBlocked={live.groupCreationBlocked} selectedIds={() => battle.current?.selectedIds() ?? []} command={command}
+        onSelect={id => battle.current?.selectGroup(id)} onDraw={order => battle.current?.drawGroupLine(order)} />
+      {live.drawing && <div className={styles.planHint} role="status"><p>{live.drawMode === "defend" ? copy.defendDrawing : live.drawMode === "advance" ? copy.advanceDrawing : copy.drawing}</p><button onClick={() => battle.current?.draw(false)}>{copy.cancelDrawing}</button></div>}
+      <div className={`${styles.board}${diplomacyOpen ? "" : ` ${styles.boardExpanded}`}`}>
         <div className={styles.stage}>
           <canvas ref={canvas} className={styles.canvas} tabIndex={0} aria-label={copy.mapLabel} />
           <canvas ref={mini} width={180} height={110} className={styles.minimap} aria-label={copy.minimap}
@@ -212,35 +222,29 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
             onKeyDown={event => {
               if (event.key === "Escape" && !live.result) { event.preventDefault(); event.stopPropagation(); if (role !== "guest") pause(false); }
               if (event.key === "Tab") {
-                const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+                const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), summary, input:not(:disabled), select:not(:disabled), [tabindex="0"]'));
                 if (event.shiftKey && (document.activeElement === buttons[0] || document.activeElement === event.currentTarget)) { event.preventDefault(); buttons.at(-1)?.focus(); }
                 else if (!event.shiftKey && document.activeElement === buttons.at(-1)) { event.preventDefault(); buttons[0]?.focus(); }
               }
             }}>
             <h2 id="world-dialog">{live.result ? live.result === "draw" ? copy.drawResult : copy[live.result] : copy.paused}</h2>
-            {live.result ? <p>{copy.cities}: {live.cityCount} · {copy.total}: {number.format(live.soldiers)} · {copy.dead}: {number.format(live.fallen)}</p>
+            {live.result ? <div className={styles.resultStats}>
+              <p>{copy.duration}: {Math.floor(game.elapsed / 60)}:{String(Math.floor(game.elapsed % 60)).padStart(2, "0")}</p>
+              <p>{copy.cities}: {live.cityCount} · {copy.total}: {number.format(live.soldiers)} · {copy.dead}: {number.format(live.fallen)}</p>
+              <p>{copy.capturedCities}: {ownReport.capturedCities ?? 0} · {copy.lostCities}: {ownReport.lostCities ?? 0} · {copy.successfulPockets}: {ownReport.successfulPockets ?? 0}</p>
+              {visibleEvents.length > 0 && <details><summary>{copy.resultHistory}</summary><ol>{visibleEvents.slice(0, 5).map(event => <li key={event.id}>{event.text}</li>)}</ol></details>}
+            </div>
               : online && role === "guest" ? <p>{copy.onlineWaitHost}</p>
                 : <button className={styles.primary} disabled={Boolean(online && (!online.connected || !online.room.guestPresent || !online.room.hostPresent))} onClick={() => { if (sound) unlockAudio(); pause(false); }}>{copy.resume}</button>}
             <button onClick={() => leave(false)}>{online ? copy.onlineLeave : copy.menu}</button>
           </div></div>}
         </div>
-        <aside className={styles.diplomacy} aria-label={copy.diplomacy}>
-          <h2>{copy.diplomacy}</h2>
-          <label>{copy.diplomacyCountry}<select value={targetId} onChange={event => battle.current?.chooseCountry(event.target.value)}>{countries.map(item => <option key={item.id} value={item.id}>{item.flag} {item.name}</option>)}</select></label>
-          <div className={styles.countryIdentity}><span className={styles.flag} aria-hidden="true">{target.flag}</span><div><strong>{target.name}</strong><span className={atWar ? styles.war : undefined}>{targetFallen ? copy.fallenCountry : own ? copy.ownCountry : atWar ? copy.atWar : copy.peace}</span></div></div>
-          <button onClick={() => battle.current?.focusCountry(targetId)}>{copy.focus}</button>
-          {target.subjectOf && <p>{copy.subject}: {nameOf(target.subjectOf)}</p>}
-          {!own && !atWar && !targetFallen && <div className={styles.warActions}>
-            {!justification ? <button disabled={!canCommand} onClick={() => battle.current?.justify(targetId)}>{copy.justify}</button>
-              : remaining > 0 ? <><p role="status">{copy.justifying}: {countdown(remaining)}</p><progress aria-label={copy.justifying} max={30} value={30 - remaining} /></>
-                : <><p>{copy.ready}</p><button className={styles.danger} disabled={!canCommand} onClick={() => battle.current?.declare(targetId)}>{copy.declare}</button></>}
-          </div>}
-          {selectedCity && <div className={styles.cityInfo}><strong>{selectedCity.name}</strong><span>{copy.ownedBy}: {nameOf(selectedCity.owner)}</span><span>{copy.production}: {countdown(CITY_PRODUCTION - selectedCity.production)}</span>{!worldRecruitmentPoint(game, selectedCity.owner, selectedCity) && <p>{copy.cityGroundLost}</p>}<button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.sendToCity()}>{copy.sendHere}</button></div>}
-          {!own && <ProductionStatus value={worldProductionSummary(game, targetId)} />}
-          <h3>{copy.wars}</h3>{live.wars.length ? <ul className={styles.warList}>{live.wars.map(id => <li key={id}><button onClick={() => battle.current?.focusCountry(id)}>{flagOf(id)} {nameOf(id)}</button></li>)}</ul> : <p>{copy.noWars}</p>}
-        </aside>
+        {diplomacyOpen && <DiplomacyPanel game={game} viewer={viewer} targetId={targetId} selectedCity={selectedCity}
+          canCommand={canCommand} hasSelected={hasSelected} command={command} onChoose={id => battle.current?.chooseCountry(id)}
+          onFocus={id => battle.current?.focusCountry(id)} onSend={() => battle.current?.sendToCity()} />}
       </div>
       <div className={styles.toolbar}>
+        <label>{copy.mapLayer}<select value={live.layer} onChange={event => battle.current?.setLayer(event.target.value as WorldMapLayer)}>{(["political", "military", "supply", "terrain"] as const).map(layer => <option value={layer} key={layer}>{copy.layers[layer]}</option>)}</select></label>
         <button disabled={!canCommand} onClick={() => pause(true)}>{copy.pause}</button>
         <label>{copy.speed}<select aria-label={copy.speed} value={speed} disabled={Boolean(online && (role !== "host" || !online.connected))} onChange={event => {
           const value = Number(event.target.value) as .5 | 1 | 2 | 3;
@@ -252,14 +256,15 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
       </div>
       <div className={styles.inspector} aria-label={copy.selected}>
         <span>{copy.selected}: <b>{live.selectedCount}</b></span><span>{copy.selectedStrength}: <b>{number.format(live.selectedSoldiers)}</b></span>
+        {hasSelected && <><span>{copy.morale}: <b>{Math.round(live.selectedMorale)}%</b></span><span>{copy.experience}: <b>{Math.round(live.selectedExperience)}/100</b></span><span>{copy.entrenchment}: <b>{Math.round(live.selectedEntrenchment)}%</b></span></>}
         <span>{copy.light} {live.selectedKinds.light} · {copy.heavy} {live.selectedKinds.heavy} · {copy.artillery} {live.selectedKinds.artillery} · {copy.aircraft} {live.selectedKinds.aircraft}</span>
       </div>
       <div className={styles.support} aria-label={copy.support}><strong>{copy.support}</strong><span>{copy.artillery}: <b>{live.artillery}</b> · {copy.next}: {countdown(live.artilleryIn)}</span><span>{copy.aircraft}: <b>{live.aircraft}</b> · {copy.next}: {countdown(live.aircraftIn)}</span></div>
-      <ProductionStatus value={live.production} />
+      <ProductionStatus value={live.production} hideWorldCount={game.options?.fog} />
       {message && <p className={styles.message} role="status">{message}</p>}
     </section>
     <div className={styles.bottomRow}><p className={styles.muted} role="status">{online ? copy.onlinePersistence : storageMessage || copy.autoSave}</p><p className={styles.muted}>{copy.history} <a href="/dot-front/WORLD-MAP-SOURCES.md" target="_blank" rel="noreferrer">{copy.sources}</a></p></div>
-    <details className={styles.help}><summary>{copy.events}</summary>{game.events.length ? <ol>{game.events.slice(0, 10).map(event => <li key={event.id}>{event.text}</li>)}</ol> : <p>{copy.noEvents}</p>}</details>
-    <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.manpowerRules}</p><p>{copy.drawHelp}</p><p>{copy.peaceIntro}</p><p>{copy.supportRules}</p><p>{copy.capitulationRules}</p><p>{copy.aiIntro}</p></details>
+    <details className={styles.help}><summary>{copy.events}</summary>{visibleEvents.length ? <ol>{visibleEvents.slice(0, 10).map(event => <li key={event.id}>{event.text}</li>)}</ol> : <p>{copy.noEvents}</p>}</details>
+    <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.manpowerRules}</p><p>{copy.drawHelp}</p><p>{copy.groupHelp}</p><p>{copy.conditionHelp}</p><p>{copy.roleHelp}</p>{Object.entries(copy.unitRoles).map(([kind, text]) => <p key={kind}>{text}</p>)}<p>{copy.diplomacyHelp}</p><p>{copy.peaceIntro}</p><p>{copy.supportRules}</p><p>{copy.capitulationRules}</p><p>{copy.aiIntro}</p></details>
   </section>;
 }

@@ -5,9 +5,11 @@ import WorldClient from "./client";
 import { CountryPicker } from "./country-picker";
 import { countries } from "./geography";
 import { clearRoomSession, connectRoom, createRoom, joinRoom, restoreRoomSession } from "./online-session";
+import { replaceWorldSnapshot } from "./online-protocol";
 import type { ControlAction, OnlineController } from "./online-session";
 import type { WorldCommand } from "./commands";
-import type { WorldGame } from "./types";
+import type { WorldGame, WorldOptions } from "./types";
+import { WorldOptionsControls } from "./strategy-panels";
 import type { WorldRoomSession, WorldRoomView } from "./online-types";
 import type { WorldOnlineBinding } from "./online-bridge";
 import { worldOnlineCopy as copy } from "./online-copy";
@@ -21,6 +23,7 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 
 export default function WorldOnlineClient({ onBack }: { onBack: () => void }) {
   const [country, setCountry] = useState("germany"), [code, setCode] = useState("");
+  const [options, setOptions] = useState<WorldOptions>({ difficulty: "normal", fog: false });
   const [session, setSession] = useState<WorldRoomSession | null>(null);
   const [room, setRoom] = useState<WorldRoomView | null>(null), [game, setGame] = useState<WorldGame | null>(null);
   const [connection, setConnection] = useState<Connection>("reconnecting"), [connectionMessage, setConnectionMessage] = useState("");
@@ -89,7 +92,7 @@ export default function WorldOnlineClient({ onBack }: { onBack: () => void }) {
           stableGame.current = snapshot; gameId.current = snapshot.id;
           online.attach(snapshot); setGame(snapshot);
         } else if (stableGame.current !== snapshot) {
-          Object.assign(stableGame.current, snapshot);
+          replaceWorldSnapshot(stableGame.current, snapshot);
         }
       },
     });
@@ -105,7 +108,7 @@ export default function WorldOnlineClient({ onBack }: { onBack: () => void }) {
     setError(""); setNotice(""); setPending(kind);
     const abort = new AbortController(); accessAbort.current = abort;
     try {
-      const access = kind === "create" ? await createRoom(country, abort.signal) : await joinRoom(code, country, abort.signal);
+      const access = kind === "create" ? await createRoom(country, abort.signal, undefined, options) : await joinRoom(code, country, abort.signal);
       if (!mounted.current || abort.signal.aborted) return;
       currentRoom.current = access.room; setRoom(access.room); setSession(access.session);
     } catch (failure) { if (mounted.current && !abort.signal.aborted) setError(errorMessage(failure)); }
@@ -179,6 +182,7 @@ export default function WorldOnlineClient({ onBack }: { onBack: () => void }) {
       {!session ? <div className={styles.onlineAccess}>
         <div className={styles.onlineCard}>
           <h2>{copy.create}</h2><p>{copy.createHint}</p>
+          <WorldOptionsControls value={options} disabled={locked} onChange={setOptions} />
           <button className={styles.primary} disabled={locked} onClick={() => void enter("create")}>{pending === "create" ? copy.loading : `${countryName(country)} · ${copy.create}`}</button>
         </div>
         <form className={styles.onlineCard} onSubmit={event => { event.preventDefault(); void enter("join"); }}>
@@ -200,10 +204,12 @@ export default function WorldOnlineClient({ onBack }: { onBack: () => void }) {
         </div>
         <p role="status">{connectionLabel}{connectionMessage ? ` ${connectionMessage}` : ""}</p>
         {room?.status === "waiting" ? <>
+          <WorldOptionsControls value={room.options ?? { difficulty: "normal", fog: false }} disabled={session.role !== "host" || !connected || locked}
+            onChange={value => { void control({ action: "options", options: value }).catch(() => {}); }} />
           <p>{!room.guestJoined ? copy.waitingGuest : session.role === "guest" ? copy.waitingHost : bothPresent ? copy.ready : copy.absent}</p>
           {session.role === "host" && <button className={styles.primary} disabled={!connected || !room.guestJoined || !bothPresent || locked}
             onClick={() => { void control({ action: "start" }).catch(() => {}); }}>{busy ? copy.working : copy.start}</button>}
-        </> : <p role="status">{copy.loading}</p>}
+        </> : <p role="status">{room?.status === "finished" ? copy.finished : copy.loading}</p>}
         <button disabled={leaving} onClick={() => void leave()}>{leaving ? copy.leaving : copy.leave}</button>
         <p>{copy.leaveHint}</p>
       </div>}

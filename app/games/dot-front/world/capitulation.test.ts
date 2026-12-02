@@ -387,6 +387,9 @@ test("a coastal surrendered city follows its local occupier and actually recruit
   assert.ok(Math.hypot(point.x - city.x, point.y - city.y) <= 1);
   city.production = 60; const firstId = game.nextId;
   stepWorld(game, WORLD_STEP);
+  assert.ok(!game.units.some(unit => unit.id >= firstId && unit.country === "spain"), "a coastal enclave still needs a friendly land supply route");
+  game.treaties = [{ kind: "access", a: "germany", b: "spain", at: game.elapsed }];
+  stepWorld(game, WORLD_STEP);
   const recruit = game.units.find(unit => unit.id >= firstId && unit.country === "spain"); assert.ok(recruit);
   assert.ok(Math.hypot(recruit.x - city.x, recruit.y - city.y) <= 1);
   assert.equal(city.production, 0); assert.ok(validWorld(game));

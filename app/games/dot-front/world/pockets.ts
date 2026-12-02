@@ -76,6 +76,9 @@ function initialAnchors(): Uint16Array {
 
 type Candidate = { owner: number; captor: number; cells: Uint32Array };
 
+/** Initial disconnected homelands/colonies each keep their historical supply anchor. */
+export const worldInitialSupplyAnchors = initialAnchors;
+
 /** Resolve physical enclosures at most once per second after occupation changes.
  * Returns the number of transferred land cells, never annexes neutral countries,
  * and leaves original disconnected territories supplied by their own anchors. */
@@ -168,6 +171,8 @@ export function resolveWorldPockets(game: WorldGame): number {
     }
   }
   for (const candidate of approved) {
+    const winner = game.countries[countryIds[candidate.captor]];
+    winner.successfulPockets = (winner.successfulPockets ?? 0) + 1;
     for (const cell of candidate.cells) game.territory[cell] = candidate.captor;
   }
   game.revision++;
@@ -205,6 +210,7 @@ export function resolveWorldPockets(game: WorldGame): number {
       if (same && affected) captor = current;
     }
     if (!captor || captor === owner || !atWar[owner * STRIDE + captor]) continue;
+    delete city.recruit;
     city.owner = countryIds[captor]; city.capturing = null; city.progress = 0; city.production = 0;
     game.events.unshift({ id: game.nextEvent++, at: game.elapsed, kind: "capture",
       text: `${countryNames[captor]}, ${city.name} şehrini kuşatmayla ele geçirdi.` });

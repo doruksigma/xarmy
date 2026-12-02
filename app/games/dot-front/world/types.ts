@@ -5,10 +5,13 @@ export type WorldUnit = Point & {
   id: number; country: string; kind: Kind; hp: number; cooldown: number;
   stance: "manual" | "attack" | "defend"; order: Order; path: Point[];
   waypoint: number; replan: number; nextOrder: number; pocketed: boolean;
+  experience?: number; morale?: number; entrenchment?: number; lastCombat?: number;
+  entrenching?: boolean; groupPaused?: boolean;
 };
 export type WorldCity = Point & {
   id: string; name: string; home: string; owner: string; terrain: string; port: boolean;
   capturing: string | null; progress: number; production: number;
+  recruit?: Kind;
 };
 export type WorldCountry = {
   id: string; money: number; shortage: number; artillery: number; aircraft: number; losses: number;
@@ -18,7 +21,21 @@ export type WorldCountry = {
   productionCursor?: number;
   /** First deployed reinforcements: bit1 ground, bit2 artillery; absent in older campaigns. */
   recruitmentMilestones?: number;
+  capturedCities?: number; lostCities?: number; successfulPockets?: number;
 };
+export type WorldDifficulty = "easy" | "normal" | "hard";
+export type WorldOptions = { difficulty: WorldDifficulty; fog: boolean };
+export type WorldGroupOrder = "defend" | "advance" | "hold" | "retreat" | "reserve";
+export type WorldArmyGroup = {
+  id: number; country: string; name: string; color: string; ids: number[];
+  order: WorldGroupOrder; line: Point[]; nextUpdate: number;
+};
+export type WorldTreatyKind = "alliance" | "nonaggression" | "access" | "ceasefire";
+/** Access is directional: a grants passage to b. Other treaties are bilateral. */
+export type WorldTreaty = { kind: WorldTreatyKind; a: string; b: string; at: number; until?: number };
+export type WorldOfferKind = WorldTreatyKind | "peace";
+export type WorldOffer = { id: number; from: string; to: string; kind: WorldOfferKind; at: number; expires: number };
+export type WorldMapLayer = "political" | "military" | "supply" | "terrain";
 export type WorldWar = { a: string; b: string; at: number };
 export type WorldJustification = { from: string; to: string; started: number; readyAt: number };
 export type WorldEvent = { id: number; at: number; text: string; kind: "war" | "capture" | "info" };
@@ -33,4 +50,7 @@ export type WorldGame = {
   result: "won" | "lost" | "draw" | null;
   /** Next country to receive a free world army slot. */
   productionCursor?: number;
+  options?: WorldOptions;
+  groups?: WorldArmyGroup[]; nextGroupId?: number;
+  treaties?: WorldTreaty[]; offers?: WorldOffer[]; nextOfferId?: number;
 };

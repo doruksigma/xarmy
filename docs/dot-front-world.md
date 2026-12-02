@@ -2,6 +2,8 @@
 
 Dünya modu hem **bota karşı tek oyunculu seferi** hem **oda koduyla iki insan oyuncuyu** destekler. Mevcut [klasik bot ve oda kodlu Dot Front](dot-front.md), ana sayfa ve diğer oyunlar korunur. Next.js / React / TypeScript içinde, ilgili rotada gerektiğinde yüklenen istemci bileşenleri ve HTML5 Canvas kullanılır.
 
+Güncel ordu grupları, taktik ikmal, moral/mevzilenme, diplomasi ve isteğe bağlı savaş sisi kuralları için [1936 taktik yönetim rehberine](dot-front-world-tactics.md) bakın. Aşağıdaki önceki sürüm ölçümleri tarihsel kayıttır; güncel doğrulama sonuçları yeni rehberdedir.
+
 | Mod | Sayfa yolu | Simülasyon |
 | --- | --- | --- |
 | Bota karşı dünya seferi | `/games/dot-front/world` | Oyuncunun tarayıcısı |
@@ -45,11 +47,11 @@ Hazır şehir ve destek istekleri ülke içinde kalıcı döngüsel sırayla iş
 | Topçu | 60 oyun saniyesi | Ülke başına bir |
 | Uçak | 10 oyun saniyesi | Ülke başına bir |
 
-Şehirlerin hafif/zırhlı türü atlas sırasına göre belirlenir; her beş şehirden biri zırhlı çıkarır. Destekler arka şehirden doğar. Barışta başkent veya uygun ilk şehir kullanılır; savaşta mümkünse düşmandan en az 8 birim uzaklıktaki, cepheye yakın güvenli şehir seçilir. Böyle bir şehir yoksa düşmandan en uzak sahip olunan şehir kullanılır. Şehrin hemen yakınında ülkenin kontrol ettiği kara kalmamışsa asker başka kıtaya taşınarak doğmaz; üretim bekler.
+Otomatik seçimde şehirlerin hafif/zırhlı türü atlas sırasına göre belirlenir; her beş şehirden biri zırhlı çıkarır. Oyuncu kendi şehrinde hafif, zırhlı, topçu veya uçak seçebilir; şehir sayacı her tür için 60 saniyedir ve seçim değişince ilerleme korunur. Ülkenin 10 saniyelik uçak ve 60 saniyelik topçu destek sayaçları ayrıca sürer. Şehrin hem yerel geçilebilir doğum alanına hem dost topraklardan bir ikmal dayanağına bağlantısı gerekir. Destekler arka şehirden doğar. Barışta başkent veya uygun ilk şehir kullanılır; savaşta mümkünse düşmandan en az 8 birim uzaklıktaki, cepheye yakın güvenli şehir seçilir. Böyle bir şehir yoksa düşmandan en uzak sahip olunan şehir kullanılır. Şehrin hemen yakınında ülkenin kontrol ettiği kara kalmamışsa asker başka kıtaya taşınarak doğmaz; üretim bekler.
 
 Temel birlik değerleri klasik Dot Front ile aynı `config.ts` dosyasından gelir:
 
-- **Topçu:** 22 can, 14 birim menzil ve 24 saniye atış aralığı. Bir salvo, 3 birimlik patlama alanındaki en fazla beş geçerli düşman kara birliğini tamamen yok eder. Dostlar ve uçaklar etkilenmez. Otomatik hareketinde arka mevzi arar.
+- **Topçu:** 22 can, 14 birim menzil ve 12 saniye atış aralığı. Bir salvo, 3 birimlik patlama alanındaki en fazla beş geçerli düşman kara birliğine 18 temel hasar verir; tam güçlü orduları tek salvoda yok etmez. Arazi, moral, deneyim ve mevzi hasarı sınırlandırır. Dostlar ve uçaklar etkilenmez. Otomatik hareketinde arka mevzi arar. Bu denge yalnız Dünya Seferi içindir; klasik haritaların kuralları değişmedi.
 - **Uçak:** 100 can, 3,2 birim menzil ve 8 saniye atış aralığı. Otomatik bombardımanı 1,8 birimlik alanda en fazla iki düşman kara hedefine ayrı ayrı 24 hasar verir. Doğal kayıp saniyede 0,1 candır; başka hasar yoksa yaklaşık 1.000 oyun saniyesi, yani 16 dakika 40 saniye dayanır. Hafif/zırhlı atışların uçaksavar hasarı normalin %35'idir.
 - **Hafif/zırhlı ordular:** Şehir ele geçirmeyi yürütür; topçu ve uçak bu ele geçirme sayacını ilerletmez. Hafif, ağır ve topçu fiziksel kara işgali yapabilir; uçak araziyi boyamaz.
 

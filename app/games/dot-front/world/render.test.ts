@@ -5,6 +5,7 @@ import { units } from "../config";
 import { createWorldRenderer, toWorld, viewOf } from "./render";
 import { cities, countries, initialOwners, countryIndexById, COLS, ROWS, CELL } from "./geography";
 import type { WorldGame, WorldUnit } from "./types";
+import { invalidateWorldVisibility } from "./visibility";
 
 type Paint = { method: string; args: unknown[]; fill: unknown; stroke: unknown; font: unknown };
 class Canvas {
@@ -82,6 +83,111 @@ test("1936 renders white national army totals on the map for bot and online view
     renderer.dispose();
   }
   assert.deepEqual(game, before, "viewers and labels cannot change the campaign or authoritative host player");
+});
+
+test("fog hides unseen sprites, selection rings, enemy routes, effects and minimap markers without last-seen traces", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas(), mini = new Canvas();
+  game.options = { difficulty: "normal", fog: true }; game.wars = [{ a: "turkey", b: "germany", at: 0 }];
+  const hidden = army(3, "germany", "heavy", 330, 99);
+  hidden.order = { mode: "route", points: [{ x: 330, y: 99 }, { x: 335, y: 105 }], next: 0 };
+  hidden.hp /= 2; hidden.morale = 20; hidden.entrenchment = .8;
+  game.units = [army(1, "turkey", "light", 319, 99), army(2, "germany", "light", 323, 99), hidden];
+  const renderer = createWorldRenderer(canvas.element(), mini.element()); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 325, y: 99, zoom: 12 });
+  const flashes = [
+    { kind: "light" as const, country: "germany", from: { x: 323, y: 99 }, to: { x: 319, y: 99 }, expires: .18 },
+    { kind: "artillery" as const, country: "germany", from: { x: 330, y: 99 }, to: { x: 319, y: 99 }, expires: .8 },
+  ];
+  renderer.paint(game, view, new Set([hidden.id]), "germany", null, [], flashes);
+  assert.deepEqual(canvas.calls.filter(call => call.method === "fill").map(call => call.fill), ["#3700ff", "#ff0000"]);
+  assert.equal(canvas.calls.some(call => call.method === "arc" && call.args[0] === hidden.x), false);
+  assert.equal(canvas.calls.some(call => call.method === "fill" && call.fill === "#f2da90"), false, "a hostile selected ID never reveals its plan");
+  assert.equal(canvas.calls.some(call => call.method === "stroke" && ["#ffd27a", "#d9bb81"].includes(String(call.stroke))), false);
+  assert.deepEqual(mini.calls.filter(call => call.method === "fillRect").map(call => call.fill), ["#3700ff", "#ff0000"]);
+  assert.ok(env.canvases.some(surface => surface.calls.some(call => call.method === "fillRect" && call.fill === "#08162270")), "unseen map areas receive a bounded fog layer");
+  const before = mini.calls.length; hidden.x++; invalidateWorldVisibility(game);
+  canvas.calls = []; renderer.paint(game, view, new Set([hidden.id]), "germany", null, [], []);
+  assert.equal(mini.calls.length, before, "hidden movement cannot move a minimap marker or invalidate its visible-unit hash");
+  game.units[1].x = 332; invalidateWorldVisibility(game);
+  canvas.calls = []; renderer.paint(game, view, new Set(), null, null, [], []);
+  assert.deepEqual(canvas.calls.filter(call => call.method === "fill").map(call => call.fill), ["#3700ff"], "an enemy leaving sight leaves no last-seen sprite");
+  game.options.fog = false;
+  canvas.calls = []; renderer.paint(game, view, new Set(), null, null, [], []);
+  assert.deepEqual(canvas.calls.filter(call => call.method === "fill").map(call => call.fill), ["#3700ff", "#ff0000", "#ff0000"]);
+});
+
+test("map layers change actual terrain and supply painting, reuse supply rasters and clean up optional layers", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas();
+  game.cities = cities.filter(city => city.country === "turkey").map(city => ({ ...city, home: city.country, owner: city.controller,
+    capturing: null, progress: 0, production: 0 }));
+  game.units = [army(1, "turkey", "light", 319, 99)];
+  const foreign = initialOwners.indexOf(countryIndexById.get("germany")!);
+  game.territory[foreign] = countryIndexById.get("turkey")!; game.revision++;
+  const renderer = createWorldRenderer(canvas.element(), null), view = viewOf(960, 600, { x: 319, y: 99, zoom: 12 });
+  renderer.paint(game, view, new Set(), null, null, [], [], { layer: "political" });
+  renderer.paint(game, view, new Set(), null, null, [], [], { layer: "military" });
+  assert.ok(env.canvases[0].calls.some(call => call.method === "fill" && call.fill === "#527cab"));
+  renderer.paint(game, view, new Set(), null, null, [], [], { layer: "terrain" });
+  assert.ok(env.canvases[0].calls.some(call => call.method === "fillRect" && call.fill === "#cfb479"));
+  renderer.paint(game, view, new Set(), null, null, [], [], { layer: "supply" });
+  const supply = env.canvases.find(surface => surface.calls.some(call => call.method === "fillRect" && call.fill === "#50bc7c70"))!;
+  assert.ok(supply); assert.ok(supply.calls.some(call => call.method === "fillRect" && call.fill === "#e860548a"), "an isolated captured cell receives the disconnected color");
+  const calls = supply.calls.length;
+  game.units[0].x += .1; game.elapsed += .1;
+  renderer.paint(game, view, new Set(), null, null, [], [], { layer: "supply" });
+  assert.equal(supply.calls.length, calls, "army movement does not rebuild the topology raster");
+  renderer.dispose(); assert.ok(env.canvases.every(surface => surface.width === 1 && surface.height === 1));
+});
+
+test("own army groups draw colored orders and aggregate badges while close zoom shows morale and entrenchment", t => {
+  environment(t);
+  const game = campaign(), canvas = new Canvas();
+  const own = army(1, "turkey", "light", 319, 99); own.morale = 30; own.entrenchment = .75;
+  game.units = [own, army(2, "turkey", "light", 450, 240), army(3, "germany", "light", 320, 100)];
+  game.groups = [
+    { id: 1, country: "turkey", name: "Anadolu", color: "#39c89a", ids: [1, 2], order: "defend", line: [{ x: 316, y: 97 }, { x: 322, y: 100 }], nextUpdate: 0 },
+    { id: 2, country: "germany", name: "SECRET", color: "#fa00ff", ids: [3], order: "advance", line: [{ x: 320, y: 100 }, { x: 323, y: 103 }], nextUpdate: 0 },
+  ];
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  renderer.paint(game, viewOf(960, 600, { x: 319, y: 99, zoom: 3 }), new Set(), null, null, [], [], { layer: "military" });
+  assert.ok(canvas.calls.some(call => call.method === "fillText" && call.args[0] === "Anadolu · 20.000"));
+  assert.ok(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#39c89a"));
+  assert.equal(canvas.calls.some(call => call.args[0] === "SECRET" || call.stroke === "#fa00ff"), false, "enemy group intentions are private even without fog");
+  assert.equal(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#d9bb81"), false);
+  canvas.calls = [];
+  renderer.paint(game, viewOf(960, 600, { x: 319, y: 99, zoom: 20 }), new Set([1]), null, null, [], [], { selectedGroup: 1 });
+  assert.ok(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#d9bb81"));
+  assert.ok(canvas.calls.some(call => call.method === "fillRect" && call.fill === "#f18e75"));
+  canvas.calls = []; game.groups = [];
+  renderer.paint(game, viewOf(960, 600, { x: 319, y: 99, zoom: 20 }), new Set([1]), null, null,
+    [{ x: 317, y: 97 }, { x: 322, y: 101 }], [], { previewKind: "defend" });
+  assert.ok(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#8fe4c0"));
+  assert.equal(canvas.calls.some(call => call.method === "fill" && call.fill === "#ffe49a"), false, "a defense preview is the actual held line, not an offensive arrow");
+});
+
+test("group order lines stay below armies while their name and strength cards stay above armies and explosions", t => {
+  environment(t);
+  const game = campaign(), canvas = new Canvas();
+  game.wars = [{ a: "turkey", b: "germany", at: 0 }];
+  game.units = [army(1, "turkey", "light", 319, 99), army(2, "turkey", "aircraft", 319.2, 99), army(3, "germany", "heavy", 320, 99)];
+  game.groups = [{ id: 1, country: "turkey", name: "Anadolu", color: "#39c89a", ids: [1, 2], order: "defend",
+    line: [{ x: 316, y: 97 }, { x: 322, y: 100 }], nextUpdate: 0 }];
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  renderer.paint(game, viewOf(960, 600, { x: 319, y: 99, zoom: 3 }), new Set(), null, null, [],
+    [{ from: game.units[0], to: game.units[2], kind: "artillery", country: "turkey", expires: .8 }]);
+  const line = canvas.calls.findIndex(call => call.method === "stroke" && call.stroke === "#39c89a");
+  const ground = canvas.calls.findIndex(call => call.method === "fill" && call.fill === "#3700ff");
+  const lastUnit = canvas.calls.reduce((last, call, index) => call.method === "fill" && ["#3700ff", "#ff0000"].includes(String(call.fill)) ? index : last, -1);
+  const blast = canvas.calls.reduce((last, call, index) => call.method === "stroke" && call.stroke === "#ffd27a" ? index : last, -1);
+  const card = canvas.calls.findIndex(call => call.method === "fillRect" && call.fill === "#14252aee");
+  const badge = canvas.calls.findIndex(call => call.method === "fillText" && call.args[0] === "Anadolu · 20.000");
+  const total = canvas.calls.findIndex(call => call.method === "fillText" && String(call.font).startsWith("700 "));
+  assert.ok(line >= 0 && line < ground);
+  assert.ok(lastUnit > ground && blast > lastUnit && card > blast && badge > card,
+    "a crowded formation or artillery flash cannot paint over the group card");
+  assert.ok(total > badge, "reserved white country totals retain the top information layer");
+  assert.equal(canvas.calls.filter(call => call.method === "stroke" && call.stroke === "#39c89a").length, 1,
+    "moving cards above formations does not draw or recompute the order line twice");
 });
 
 test("an online guest sees its own country in blue and only its own declared enemies in red without mutating the host snapshot", t => {

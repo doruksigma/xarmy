@@ -85,6 +85,38 @@
 .toolbar label { flex-direction: row; align-items: center; font-size: .78rem; }
 .toolbar select { min-width: 66px; }
 .board { display: grid; grid-template-columns: minmax(0, 1fr) 255px; min-width: 0; }
+.boardExpanded { grid-template-columns: minmax(0, 1fr); }
+.campaignOptions { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.campaignOptions legend { padding: 0 5px; color: var(--gold); font-size: .85rem; }
+.campaignOptions p { margin: 0; font-size: .75rem; line-height: 1.5; color: var(--muted); }
+.shell .checkLabel { flex-direction: row; align-items: center; }
+.checkLabel input { width: 20px; height: 20px; min-height: 20px; accent-color: var(--gold); }
+.groupPanel { border-bottom: 1px solid var(--line); background: #142831; font-size: .8rem; }
+.groupPanel > summary { min-height: 44px; cursor: pointer; padding: 12px; color: var(--gold); }
+.groupContent { display: grid; gap: 10px; padding: 0 12px 12px; min-width: 0; }
+.groupContent > label { max-width: 480px; }
+.groupContent p { margin: 0; color: var(--muted); line-height: 1.5; max-width: 110ch; }
+.groupFields { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0; }
+.groupFields > label:first-child { flex: 1 1 180px; max-width: 360px; }
+.groupFields input:not([type="color"]), .groupFields select { min-width: 0; width: 100%; }
+.groupFields input[type="color"] { width: 54px; padding: 4px; }
+.groupFields button, .groupActions button { font-size: .78rem; }
+.groupHeading, .groupActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.groupSwatch { width: 14px; height: 14px; border: 1px solid #fff; border-radius: 3px; flex: none; }
+.groupHeading span:last-child { color: var(--muted); }
+.planHint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.planHint p { margin: 0; flex: 1 1 220px; }
+.planHint button { font-size: .78rem; }
+.treatySection { border-top: 1px solid var(--line); margin-top: 12px; }
+.offer { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: .8rem; }
+.offer p { margin: 6px 0; }
+.cityInfo progress { width: 100%; accent-color: var(--gold); }
+.resultStats p { margin: 0 0 10px; }
+.productionStatus { padding: 9px 12px; font-size: .8rem; line-height: 1.5; color: var(--muted); }
+.productionStatus p { margin: 0 0 4px; }
+.productionStatus strong { color: var(--paper); }
+.resultStats details, .resultStats li { font-size: .8rem; line-height: 1.5; }
+.dialog { max-height: calc(100% - 16px); overflow-y: auto; }
 .stage { position: relative; min-width: 0; height: clamp(350px, 64dvh, 720px); background: #2997f9; overflow: hidden; }
 .canvas { width: 100%; height: 100%; display: block; touch-action: none; }
 .minimap { position: absolute; right: 8px; bottom: 8px; width: min(180px, 32%); height: auto; aspect-ratio: 18 / 11; border: 1px solid #cbd6bd; background: #2997f9; cursor: pointer; touch-action: none; }

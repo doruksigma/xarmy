@@ -5,6 +5,7 @@ import { worldArmyTotalLabels, worldArmyTotals } from "./army-total-labels";
 import { countries, cities, countryIndexById, initialOwners, ownerAt } from "./geography";
 import { toWorld, viewOf } from "./render";
 import type { WorldGame, WorldUnit } from "./types";
+import { invalidateWorldVisibility } from "./visibility";
 
 function game(): WorldGame {
   return { version: 1, id: "world-totals", player: "germany", elapsed: 0, nextId: 1, seed: 1, month: 0, nextAi: 0,
@@ -132,4 +133,23 @@ test("capitulated flags exclude administrative city owners and a defeated viewer
   assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france"), [], "a fallen viewer cannot show ongoing war counters");
   match.countries.germany.capitulated = false; match.units = match.units.filter(unit => unit.country !== "germany");
   assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france"), [], "an eliminated viewer with no cities or surviving units is also hidden");
+});
+
+test("fog reports only sighted enemy strength with a seen caption and hidden reserves never affect label placement", () => {
+  const match = game(); match.options = { difficulty: "normal", fog: true };
+  match.wars = [{ a: "germany", b: "france", at: 0 }];
+  match.units = [army(1, "germany", 285, 77), army(2, "germany", 400, 200),
+    army(3, "france", 280, 78, units.light.hp / 2), army(4, "france", 480, 280)];
+  const view = viewOf(960, 600, { x: 283, y: 77, zoom: 14 });
+  const first = worldArmyTotalLabels(match, view, "germany", "france");
+  assert.deepEqual(first.map(label => [label.country, label.text, label.seen]), [["germany", "20.000", false], ["france", "5.000", true]]);
+  assert.equal(first[1].name, "Fransa (görülen)");
+  match.units[3].hp /= 4; match.units[3].x += 2; invalidateWorldVisibility(match);
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france"), first, "unseen movements and casualties cannot influence displayed strength or positions");
+  match.units[2].x = 480; invalidateWorldVisibility(match);
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france").map(label => label.country), ["germany"], "an entirely unseen enemy has no numeric counter");
+  match.options.fog = false;
+  const complete = worldArmyTotalLabels(match, view, "germany", "france");
+  assert.equal(complete.find(label => label.country === "france")?.text, "7.500");
+  assert.equal(complete.find(label => label.country === "france")?.name, "Fransa");
 });

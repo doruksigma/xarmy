@@ -3,7 +3,7 @@ import test from "node:test";
 import { units } from "../config";
 import { createWorldGame, issueWorldPlan, stepWorld, WORLD_STEP } from "./engine";
 import { cities, countries, countryIndexById, initialOwners, nearestLand } from "./geography";
-import { MAX_WORLD_BODY_BYTES, MAX_WORLD_SNAPSHOT_BYTES, packWorld, unpackWorld, WORLD_ATLAS_BASE } from "./online-protocol";
+import { MAX_WORLD_BODY_BYTES, MAX_WORLD_SNAPSHOT_BYTES, packWorld, replaceWorldSnapshot, unpackWorld, WORLD_ATLAS_BASE } from "./online-protocol";
 import { validWorld } from "./storage";
 import type { WorldGame, WorldUnit } from "./types";
 
@@ -13,6 +13,25 @@ const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)
 const wire = (game: WorldGame) => JSON.parse(JSON.stringify(packWorld(game)));
 const land = initialOwners.findIndex(owner => owner > 0);
 const otherOwner = (cell: number) => initialOwners[cell] === 1 ? 2 : 1;
+
+test("stable snapshot replacement removes absent optional fields but preserves incoming state and legacy shape", () => {
+  const target = fixture(), identity = target, legacy = fixture(), sourceBefore = structuredClone(legacy);
+  Object.assign(target, { options: { difficulty: "hard", fog: true }, groups: [], nextGroupId: 8,
+    treaties: [], offers: [], nextOfferId: 9, productionCursor: 3, humanCountries: ["germany", "france"] });
+  replaceWorldSnapshot(target, legacy);
+  assert.equal(target, identity); assert.deepEqual(target, legacy); assert.deepEqual(legacy, sourceBefore);
+  for (const key of ["options", "groups", "nextGroupId", "treaties", "offers", "nextOfferId", "productionCursor", "humanCountries"]) {
+    assert.equal(Object.hasOwn(target, key), false, key);
+  }
+  const newer = fixture();
+  newer.options = { difficulty: "easy", fog: true }; newer.groups = []; newer.nextGroupId = 1;
+  newer.treaties = []; newer.offers = []; newer.nextOfferId = 1; newer.productionCursor = 0;
+  newer.humanCountries = ["germany", "france"];
+  replaceWorldSnapshot(target, newer);
+  assert.deepEqual(target, newer); assert.ok(validWorld(target));
+  replaceWorldSnapshot(target, target);
+  assert.deepEqual(target, newer, "The already-attached callback object is safe to replace with itself");
+});
 
 test("world snapshots use empty sparse deltas at peace and preserve every original city and army", () => {
   const game = fixture(), packed = packWorld(game), decoded = unpackWorld(JSON.parse(JSON.stringify(packed)));
@@ -182,6 +201,79 @@ test("600 actual planned ground orders fit the wire budget without simplifying s
   const representativeCas = ["EVAL", "compare-and-swap", 1, "xarmy:dot-front:room:123456", record, record, 1_800_000_000_000];
   assert.ok(bytes(representativeCas) < 1024 * 1024, "both escaped old/new 600-unit snapshots leave room for the actual Redis CAS metadata");
   assert.deepEqual(unpackWorld(JSON.parse(JSON.stringify(packed))), game);
+});
+
+function repeatedPlanFixture() {
+  const game = fixture(), berlin = cities.find(city => city.id === "germany-0")!;
+  const point = nearestLand(berlin, new Set([countryIndexById.get("germany")!]), game.territory)!;
+  const army = game.units.filter(unit => unit.country === "germany").slice(0, 3);
+  army.forEach(unit => Object.assign(unit, point));
+  assert.ok(issueWorldPlan(game, army.map(unit => unit.id), [point, { x: point.x + 1, y: point.y + .5 }, { x: point.x + 2, y: point.y }]));
+  return { game, ids: army.map(unit => unit.id) };
+}
+
+test("repeated route axes are pooled losslessly while legacy inline packets and independent restored arrays remain supported", () => {
+  const { game, ids } = repeatedPlanFixture(), before = structuredClone(game), packed = packWorld(game);
+  assert.equal(packed.planAxes!.length, 1); assert.deepEqual(game, before);
+  for (const id of ids) {
+    const order = packed.units.find(unit => unit.id === id)!.order;
+    assert.ok(order.mode === "route" && order.plan && "axisIndex" in order.plan);
+    assert.equal(order.plan.axisIndex, 0); assert.equal(Object.hasOwn(order.plan, "axis"), false);
+  }
+  const decoded = unpackWorld(JSON.parse(JSON.stringify(packed)))!;
+  assert.deepEqual(decoded, game); assert.equal(Object.hasOwn(decoded, "planAxes"), false);
+  const first = decoded.units.find(unit => unit.id === ids[0])!.order, second = decoded.units.find(unit => unit.id === ids[1])!.order;
+  assert.ok(first.mode === "route" && first.plan && second.mode === "route" && second.plan);
+  assert.notEqual(first.plan.axis, second.plan.axis); assert.notEqual(first.plan.axis[0], second.plan.axis[0]);
+  const originalX = second.plan.axis[0].x; first.plan.axis[0].x += .125;
+  assert.equal(second.plan.axis[0].x, originalX); assert.equal(packed.planAxes![0][0].x, originalX);
+  const { planAxes, ...legacy } = packed; void planAxes;
+  legacy.units = structuredClone(game.units);
+  assert.deepEqual(unpackWorld(legacy), game, "Previously stored inline-axis packets still restore exactly");
+  assert.ok(bytes(packed) < bytes(legacy));
+});
+
+test("axis dictionaries reject ambiguous, missing, unused, duplicate and out-of-bounds references before hydration", () => {
+  const { game, ids } = repeatedPlanFixture(), packed = packWorld(game);
+  const mutations: [string, (packet: ReturnType<typeof packWorld>) => void][] = [
+    ["missing dictionary", packet => { delete packet.planAxes; }],
+    ["empty dictionary", packet => { packet.planAxes = []; }],
+    ["unbounded dictionary", packet => { packet.planAxes = Array(601).fill(packet.planAxes![0]); }],
+    ["sparse dictionary", packet => { packet.planAxes = new Array(1); }],
+    ["empty axis", packet => { packet.planAxes![0] = []; }],
+    ["unbounded axis", packet => { packet.planAxes![0] = Array(129).fill({ x: 1, y: 1 }); }],
+    ["sparse axis", packet => { packet.planAxes![0] = new Array(1); }],
+    ["outside map", packet => { packet.planAxes![0][0].x = 540; }],
+    ["unknown point field", packet => { Object.assign(packet.planAxes![0][0], { country: "germany" }); }],
+    ["duplicate axis", packet => { packet.planAxes!.push(structuredClone(packet.planAxes![0])); }],
+    ["unused axis", packet => { packet.planAxes!.push([{ x: 1, y: 1 }]); }],
+    ...[-1, .5, 1, NaN, Number.MAX_SAFE_INTEGER].map(index => [`index ${index}`, (packet: ReturnType<typeof packWorld>) => {
+      const order = packet.units.find(unit => unit.id === ids[0])!.order;
+      if (order.mode === "route" && order.plan) Object.assign(order.plan, { axisIndex: index });
+    }] as [string, (packet: ReturnType<typeof packWorld>) => void]),
+    ["ambiguous inline axis", packet => {
+      const order = packet.units.find(unit => unit.id === ids[0])!.order;
+      if (order.mode === "route" && order.plan) Object.assign(order.plan, { axis: packet.planAxes![0] });
+    }],
+    ["unknown plan field", packet => {
+      const order = packet.units.find(unit => unit.id === ids[0])!.order;
+      if (order.mode === "route" && order.plan) Object.assign(order.plan, { futurePlanState: true });
+    }],
+  ];
+  for (const [label, mutate] of mutations) {
+    const packet = structuredClone(packed); mutate(packet);
+    assert.equal(unpackWorld(packet), null, label);
+  }
+  assert.deepEqual(unpackWorld(packed), game, "Rejected packet variants never mutate the valid packet");
+});
+
+test("wire-only axis fields never leak into saves or silently discard unknown future plan metadata", () => {
+  const { game, ids } = repeatedPlanFixture();
+  const reserved = structuredClone(game); Object.assign(reserved, { planAxes: [] });
+  assert.throws(() => packWorld(reserved), /wire state/);
+  const order = game.units.find(unit => unit.id === ids[0])!.order;
+  assert.ok(order.mode === "route" && order.plan); Object.assign(order.plan, { futurePlanState: 1 });
+  assert.throws(() => packWorld(game), /plan state/);
 });
 
 test("valid but excessive paths fail explicitly rather than truncating live or received state", () => {

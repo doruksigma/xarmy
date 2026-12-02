@@ -1,8 +1,10 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { createWorldGame } from "../app/games/dot-front/world/engine";
 import { countries } from "../app/games/dot-front/world/geography";
+import { DEFAULT_WORLD_OPTIONS, validWorldOptions } from "../app/games/dot-front/world/options";
+import type { WorldOptions } from "../app/games/dot-front/world/types";
 import type { WorldGame } from "../app/games/dot-front/world/types";
-import { isWorldCommand } from "../app/games/dot-front/world/commands";
+import { isWorldCommand, canApplyWorldCommand } from "../app/games/dot-front/world/commands";
 import type { WorldCommand } from "../app/games/dot-front/world/commands";
 import { packWorld, unpackWorld, MAX_WORLD_BODY_BYTES } from "../app/games/dot-front/world/online-protocol";
 import type { PackedWorld } from "../app/games/dot-front/world/online-protocol";
@@ -28,7 +30,7 @@ type RoomRecord = {
   createdAt: number; expiresAt: number; revision: number; controlVersion: number;
   status: WorldRoomView["status"]; paused: boolean; speed: WorldOnlineSpeed;
   host: Presence; guest: Presence; snapshot: PackedWorld | null; snapshotSeq: number;
-  commands: WorldQueuedCommand[]; guestSeq: number; ack: number;
+  commands: WorldQueuedCommand[]; guestSeq: number; ack: number; options?: WorldOptions;
 };
 type RoomChange<R> = { record?: RoomRecord; result: R };
 
@@ -105,7 +107,7 @@ function view(room: RoomRecord, role: WorldOnlineRole, now: number, departedCoun
     // session can validate the acknowledgement. The stored lobby slot is empty.
     hostCountry: room.hostCountry, guestCountry: room.guestCountry ?? (role === "guest" ? departedCountry ?? null : null),
     status: room.status, revision: room.revision, controlVersion: room.controlVersion,
-    paused: room.paused, speed: room.speed,
+    paused: room.paused, speed: room.speed, options: { ...(room.options ?? DEFAULT_WORLD_OPTIONS) },
     hostPresent: present(room.host, now), guestPresent: Boolean(room.guestHash && present(room.guest, now)),
     guestJoined: Boolean(room.guestHash), snapshot: room.snapshot, snapshotSeq: room.snapshotSeq,
     commands: role === "host" ? room.commands : [], guestSeq: room.guestSeq, ack: room.ack,
@@ -118,14 +120,16 @@ function pauseDisconnected(room: RoomRecord, now: number): boolean {
   return true;
 }
 
-export async function createWorldRoom(input: unknown): Promise<WorldRoomAccess> {
+export async function createWorldRoom(input: unknown, optionsInput?: unknown): Promise<WorldRoomAccess> {
   const country = countryOf(input);
+  if (optionsInput !== undefined && !validWorldOptions(optionsInput)) throw new RoomError(400, "Geçersiz sefer ayarları.");
+  const options = { ...(optionsInput as WorldOptions | undefined ?? DEFAULT_WORLD_OPTIONS) };
   for (let attempt = 0; attempt < 30; attempt++) {
     const code = String(randomInt(100000, 1000000)), token = newToken(), now = Date.now();
     const record: RoomRecord = {
       protocol: "dot-front-world-1", code, hostCountry: country, guestCountry: null, hostHash: tokenHash(token), guestHash: null,
       createdAt: now, expiresAt: now + LIFETIME, revision: 1, controlVersion: 1,
-      status: "waiting", paused: true, speed: 1,
+      status: "waiting", paused: true, speed: 1, options,
       host: { present: true, seen: now }, guest: { present: false, seen: 0 },
       snapshot: null, snapshotSeq: 0, commands: [], guestSeq: 0, ack: 0,
     };
@@ -157,22 +161,12 @@ export async function getWorldRoom(input: unknown, token: string): Promise<World
 }
 
 function cleanCommand(command: WorldCommand): WorldCommand {
-  if (command.kind === "move") return { kind: "move", ids: [...command.ids], point: { x: command.point.x, y: command.point.y } };
-  if (command.kind === "plan") return { kind: "plan", ids: [...command.ids], axis: command.axis.map(point => ({ x: point.x, y: point.y })) };
-  if (command.kind === "stance") return { kind: "stance", ids: [...command.ids], stance: command.stance };
-  return { kind: command.kind, target: command.target };
+  // isWorldCommand has already strictly validated every key and bounded field.
+  return structuredClone(command);
 }
-
 function ownCommand(game: WorldGame, country: string, command: WorldCommand): void {
-  // Stale, already-dead IDs are safe no-ops. Every still-living selected unit
-  // must belong to the authenticated guest, including mixed selection lists.
-  if ("ids" in command) {
-    const selected = new Set(command.ids);
-    if (game.units.some(unit => selected.has(unit.id) && unit.hp > 0 && unit.country !== country))
-      throw new RoomError(403, "Yalnızca kendi ülkene ait birliklere emir verebilirsin.");
-  } else if (command.target === country) {
-    throw new RoomError(400, "Diplomasi hedefi başka bir ülke olmalıdır.");
-  }
+  if ("target" in command && command.target === country) throw new RoomError(400, "Diplomasi hedefi başka bir ülke olmalıdır.");
+  if (!canApplyWorldCommand(game, country, command)) throw new RoomError(403, "Bu ülke, birlik, grup veya teklif üzerinde yetkin yok.");
 }
 
 function queueGuest(room: RoomRecord, commands: unknown): void {
@@ -204,6 +198,9 @@ function acceptSnapshot(room: RoomRecord, body: Record<string, unknown>): void {
   if (!snapshot || !previous || snapshot.id !== previous.id || snapshot.player !== room.hostCountry ||
       snapshot.humanCountries?.length !== 2 || snapshot.humanCountries[0] !== room.hostCountry ||
       snapshot.humanCountries[1] !== room.guestCountry || snapshot.elapsed < previous.elapsed) throw new RoomError(400, "Geçersiz maç durumu.");
+  const selectedOptions = room.options ?? DEFAULT_WORLD_OPTIONS, incomingOptions = snapshot.options ?? DEFAULT_WORLD_OPTIONS;
+  if (selectedOptions.difficulty !== incomingOptions.difficulty || selectedOptions.fog !== incomingOptions.fog)
+    throw new RoomError(400, "Sefer ayarları maç sırasında değiştirilemez.");
   // A paused world does not continue advancing through a matching-version upload.
   if (room.paused && snapshot.elapsed > previous.elapsed + 1e-6) return;
   room.snapshot = packWorld(snapshot); room.snapshotSeq = body.snapshotSeq;
@@ -260,13 +257,18 @@ export async function actInWorldRoom(input: unknown, token: string, body: unknow
       if (country === (host ? room.guestCountry : room.hostCountry)) throw new RoomError(409, "İki oyuncu farklı ülkeler seçmelidir.");
       if (host) room.hostCountry = country; else room.guestCountry = country;
       touch(room, role, true, now);
+    } else if (body.action === "options") {
+      if (!host) throw new RoomError(403, "Sefer ayarlarını yalnızca oda sahibi değiştirebilir.");
+      if (room.status !== "waiting") throw new RoomError(409, "Sefer ayarları yalnızca maç başlamadan değişir.");
+      if (!validWorldOptions(body.options)) throw new RoomError(400, "Geçersiz sefer ayarları.");
+      room.options = { ...body.options }; touch(room, role, true, now);
     } else if (body.action === "start") {
       if (!host) throw new RoomError(403, "Maçı yalnızca oda sahibi başlatabilir.");
       touch(room, "host", true, now);
       if (room.status === "finished") throw new RoomError(409, "Bu maç sona erdi.");
       if (room.status === "waiting") {
         if (!room.guestHash || !present(room.host, now) || !present(room.guest, now)) throw new RoomError(409, "Başlamak için iki oyuncunun da bağlı olması gerekiyor.");
-        room.snapshot = packWorld(createWorldGame(room.hostCountry, `world-online:${code}:${room.createdAt}`, [room.hostCountry, room.guestCountry!]));
+        room.snapshot = packWorld(createWorldGame(room.hostCountry, `world-online:${code}:${room.createdAt}`, [room.hostCountry, room.guestCountry!], room.options ?? DEFAULT_WORLD_OPTIONS));
         room.snapshotSeq = 1; room.status = "playing"; room.paused = false; room.controlVersion++;
       }
     } else if (body.action === "pause") {

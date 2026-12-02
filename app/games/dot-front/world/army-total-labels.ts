@@ -3,12 +3,14 @@ import type { Point } from "../config";
 import { countries, cities, countryIndexById, ownerAt } from "./geography";
 import type { WorldGame } from "./types";
 import type { View } from "./render";
+import { visibleWorldUnits } from "./visibility";
+import { worldCopy } from "./copy";
 
 export type WorldArmyAnchor = Point & { country: string; area: number };
 export type WorldLabelBounds = { left: number; right: number; top: number; bottom: number };
 export type WorldArmyTotalLabel = {
   country: string; soldiers: number; text: string; name: string; x: number; y: number;
-  fontSize: number; angle: number; bounds: WorldLabelBounds; clearOfUnits: boolean; ownedFootprint: boolean;
+  fontSize: number; angle: number; bounds: WorldLabelBounds; clearOfUnits: boolean; ownedFootprint: boolean; seen?: boolean;
 };
 const ANGLE = .24, COS = Math.cos(ANGLE), SIN = Math.sin(ANGLE);
 const capitals = new Map(countries.map(country => [country.id, cities.find(city => city.id === country.capital)!]));
@@ -71,7 +73,9 @@ export function worldArmyTotalLabels(game: WorldGame, view: View, viewer: string
   if (view.scale <= 0 || view.width < 120 || view.height < 80) return [];
   if (game.countries[viewer]?.capitulated) return [];
   if (!game.wars.some(war => war.a === viewer || war.b === viewer)) return [];
-  const totals = worldArmyTotals(game), alive = new Set(totals.keys());
+  const allTotals = worldArmyTotals(game), alive = new Set(allTotals.keys());
+  const visible = visibleWorldUnits(game, viewer);
+  const totals = game.options?.fog ? worldArmyTotals({ units: [...visible] }) : allTotals;
   for (const city of game.cities) alive.add(city.owner);
   if (!alive.has(viewer)) return [];
   const enemies = new Set<string>();
@@ -85,11 +89,12 @@ export function worldArmyTotalLabels(game: WorldGame, view: View, viewer: string
   const land = geometry(game, view, anchors), selectedEnemy = selected && enemies.has(selected) ? selected : null;
   const area = new Map(anchors.map(anchor => [anchor.country, anchor.area]));
   const priority = (country: string) => country === viewer ? 0 : country === selectedEnemy ? 1 : 2;
-  const order = [viewer, ...enemies].filter(country => land.points.has(country)).sort((a, b) =>
+  const order = [viewer, ...enemies].filter(country => land.points.has(country) &&
+    (country === viewer || !game.options?.fog || totals.has(country))).sort((a, b) =>
     priority(a) - priority(b) || (area.get(b) ?? 0) - (area.get(a) ?? 0) || a.localeCompare(b));
-  const key = `${game.id}:${view.width}:${view.height}:${view.x}:${view.y}:${view.scale}:${viewer}:${selectedEnemy ?? ""}:${order.map(country => `${country}/${formatSoldiers(totals.get(country) ?? 0).length}`).join(",")}`;
+  const key = `${game.id}:${Boolean(game.options?.fog)}:${view.width}:${view.height}:${view.x}:${view.y}:${view.scale}:${viewer}:${selectedEnemy ?? ""}:${order.map(country => `${country}/${formatSoldiers(totals.get(country) ?? 0).length}`).join(",")}`;
   const obstacles: WorldLabelBounds[] = [];
-  for (const unit of game.units) {
+  for (const unit of visible) {
     if (unit.hp <= 0) continue;
     const point = screenPoint(view, unit), radius = Math.max(9, view.scale * .25);
     if (point.x + radius < 0 || point.x - radius > view.width || point.y + radius < 0 || point.y - radius - 6 > view.height) continue;
@@ -116,7 +121,9 @@ export function worldArmyTotalLabels(game: WorldGame, view: View, viewer: string
   for (const country of order) {
     if (labels.length >= limit) break;
     const soldiers = totals.get(country) ?? 0, text = formatSoldiers(soldiers), fullName = countryById.get(country)!.name;
-    const name = fullName.length > 24 ? `${fullName.slice(0, 23)}…` : fullName;
+    const seen = Boolean(game.options?.fog && country !== viewer), maximum = seen ? 18 : 24;
+    const countryName = fullName.length > maximum ? `${fullName.slice(0, maximum - 1)}…` : fullName;
+    const name = seen ? `${countryName} (${worldCopy.seenStrength})` : countryName;
     const preferredFont = Math.min(priority(country) < 2 ? 36 : 30, Math.max(24, view.width / 30));
     let chosen: WorldArmyTotalLabel | undefined;
     // First fit the complete text footprint on owned territory; for a small
@@ -140,7 +147,7 @@ export function worldArmyTotalLabels(game: WorldGame, view: View, viewer: string
           }
           const covered = obstacles.reduce((count, box) => count + Number(overlaps(bounds, box, 5)), 0);
           if (covered < leastUnits) {
-            chosen = { country, soldiers, text, name, x: point.x, y: point.y, fontSize, angle: ANGLE, bounds, clearOfUnits: covered === 0, ownedFootprint: strict };
+            chosen = { country, soldiers, text, name, x: point.x, y: point.y, fontSize, angle: ANGLE, bounds, clearOfUnits: covered === 0, ownedFootprint: strict, seen };
             leastUnits = covered;
           }
           if (!covered) break;

@@ -7,7 +7,7 @@ import { actInWorldRoom, createWorldRoom, getWorldRoom, joinWorldRoom, worldRoom
 import { actInRoom, createRoom, getRoom, joinRoom, roomResponse } from "./dot-front-room";
 import { cities, countries, countryIndexById, nearestLand } from "../app/games/dot-front/world/geography";
 import { packWorld, unpackWorld, MAX_WORLD_BODY_BYTES, MAX_WORLD_SNAPSHOT_BYTES } from "../app/games/dot-front/world/online-protocol";
-import { issueWorldPlan } from "../app/games/dot-front/world/engine";
+import { issueWorldPlan, stepWorld } from "../app/games/dot-front/world/engine";
 import { units } from "../app/games/dot-front/config";
 import { applyWorldCommand } from "../app/games/dot-front/world/commands";
 import type { WorldCommand } from "../app/games/dot-front/world/commands";
@@ -403,4 +403,200 @@ test("oversized queued plans roll back only the rejected batch and never prevent
   const readable = await getWorldRoom(code, host.token); assert.equal(readable.guestSeq, accepted); assert.equal(readable.commands.length, accepted);
   assert.equal((await actInWorldRoom(code, guest.token, { action: "pause" })).paused, true);
   assert.equal(gameOf(await actInWorldRoom(code, guest.token, { action: "leave" })).result, "won");
+});
+
+test("world room creation validates tactical options and both lobby roles receive the same copied settings", async () => {
+  const defaults = await createWorldRoom("germany");
+  assert.deepEqual(defaults.room.options, { difficulty: "normal", fog: false });
+  const options = { difficulty: "hard", fog: true };
+  const host = await createWorldRoom("germany", options), guest = await joinWorldRoom(host.room.code, "france");
+  options.difficulty = "easy"; options.fog = false;
+  assert.deepEqual(host.room.options, { difficulty: "hard", fog: true });
+  assert.deepEqual(guest.room.options, host.room.options);
+  assert.deepEqual((await getWorldRoom(host.room.code, host.token)).options, host.room.options);
+  for (const invalid of [null, [], {}, { difficulty: "hard" }, { difficulty: "normal", fog: 1 },
+    { difficulty: "impossible", fog: false }, { difficulty: "hard", fog: true, damage: 999 }]) {
+    await assert.rejects(createWorldRoom("germany", invalid), status(400));
+  }
+});
+
+test("only the lobby host changes tactical options and neither later actions nor forged snapshots change them", async () => {
+  const { host, guest, code } = await pair(false), initial = await rawRoom(code);
+  await assert.rejects(actInWorldRoom(code, guest.token, { action: "options", options: { difficulty: "hard", fog: true } }), status(403));
+  await assert.rejects(actInWorldRoom(code, host.token, { action: "options", options: { difficulty: "hard", fog: "yes" } }), status(400));
+  assert.equal(await rawRoom(code), initial);
+  const selected = { difficulty: "easy", fog: true };
+  const lobby = await actInWorldRoom(code, host.token, { action: "options", options: selected });
+  assert.deepEqual(lobby.options, selected);
+  assert.deepEqual((await getWorldRoom(code, guest.token)).options, selected);
+  const room = await actInWorldRoom(code, host.token, { action: "start" });
+  assert.deepEqual(gameOf(room).options, selected);
+  const started = await rawRoom(code);
+  await assert.rejects(actInWorldRoom(code, host.token, { action: "options", options: { difficulty: "normal", fog: false } }), status(409));
+  await assert.rejects(actInWorldRoom(code, guest.token, { action: "options", options: selected }), status(403));
+  for (const options of [{ difficulty: "hard", fog: true }, { difficulty: "easy", fog: false }, undefined]) {
+    const game = gameOf(room);
+    if (options) game.options = options as NonNullable<typeof game.options>; else delete game.options;
+    await assert.rejects(actInWorldRoom(code, host.token, upload(room, packWorld(game))), status(400));
+  }
+  assert.equal(await rawRoom(code), started);
+  assert.deepEqual(gameOf(await getWorldRoom(code, guest.token)).options, selected);
+});
+
+test("guest tactical intents relay losslessly, apply in order and survive acknowledgement, pause and simulation resume", async () => {
+  const { host, guest, room, code } = await pair(), initial = gameOf(room);
+  const hostArmy = initial.units.filter(unit => unit.country === "germany").slice(0, 2);
+  const guestArmy = initial.units.filter(unit => unit.country === "france").slice(0, 5);
+  const city = initial.cities.find(item => item.owner === "france")!; city.production = 37.5;
+  assert.ok(applyWorldCommand(initial, "germany", { kind: "group-create", ids: hostArmy.map(unit => unit.id), name: "Ev sahibi", color: "#60a5fa" }));
+  assert.ok(applyWorldCommand(initial, "france", { kind: "group-create", ids: [guestArmy[0].id], name: "Yedek", color: "#ff0000" }));
+  assert.ok(applyWorldCommand(initial, "germany", { kind: "offer", target: "france", treaty: "alliance" }));
+  const incomingOffer = initial.offers![0].id, newGroupId = initial.nextGroupId!;
+  await actInWorldRoom(code, host.token, upload(room, packWorld(initial)));
+  const commands: WorldCommand[] = [
+    { kind: "group-create", ids: [guestArmy[1].id, guestArmy[2].id], name: "Kuzey Fransız Ordusu", color: "#f59e0b" },
+    { kind: "group-order", groupId: newGroupId, order: "advance", line: [{ x: city.x, y: city.y }, { x: city.x + 2, y: city.y + 1 }] },
+    { kind: "group-edit", groupId: newGroupId, name: "Öncü birlik", color: "#aabbcc" },
+    { kind: "group-assign", groupId: newGroupId, ids: [guestArmy[3].id] },
+    { kind: "production", cityId: city.id, recruit: "heavy" },
+    { kind: "offer", target: "germany", treaty: "nonaggression" },
+    { kind: "respond", offerId: incomingOffer, accept: true },
+    { kind: "entrench", ids: [guestArmy[1].id], enabled: true },
+  ];
+  const batch = JSON.parse(JSON.stringify(commands.map((command, index) => ({ seq: index + 1, command }))));
+  const sent = await actInWorldRoom(code, guest.token, { action: "sync", present: true, commands: batch });
+  assert.equal(sent.guestSeq, commands.length); assert.deepEqual(sent.commands, []);
+  const queued = await getWorldRoom(code, host.token);
+  assert.deepEqual(queued.commands, batch);
+  assert.deepEqual(JSON.parse(await rawRoom(code)).commands, batch);
+  const game = gameOf(queued), originalHost = structuredClone(game.units.filter(unit => unit.country === "germany"));
+  for (const item of queued.commands) assert.ok(applyWorldCommand(game, queued.guestCountry!, item.command));
+  const group = game.groups!.find(item => item.id === newGroupId)!;
+  assert.equal(group.country, "france"); assert.equal(group.name, "Öncü birlik"); assert.equal(group.color, "#aabbcc");
+  assert.equal(group.order, "advance"); assert.deepEqual(group.line, commands[1].kind === "group-order" ? commands[1].line : []);
+  assert.deepEqual(group.ids, [guestArmy[1].id, guestArmy[2].id, guestArmy[3].id]);
+  assert.equal(game.units.find(unit => unit.id === guestArmy[1].id)!.entrenching, true);
+  assert.equal(game.units.find(unit => unit.id === guestArmy[1].id)!.groupPaused, true);
+  assert.equal(game.cities.find(item => item.id === city.id)!.recruit, "heavy");
+  assert.equal(game.cities.find(item => item.id === city.id)!.production, 37.5);
+  assert.ok(game.treaties!.some(item => item.kind === "alliance" && item.a === "germany" && item.b === "france"));
+  assert.ok(game.offers!.some(item => item.kind === "nonaggression" && item.from === "france" && item.to === "germany"));
+  assert.deepEqual(game.units.filter(unit => unit.country === "germany"), originalHost);
+  const accepted = await actInWorldRoom(code, host.token, upload(queued, packWorld(game)));
+  assert.equal(accepted.ack, commands.length); assert.deepEqual(accepted.commands, []);
+  assert.deepEqual(gameOf(await getWorldRoom(code, guest.token)), game);
+  await actInWorldRoom(code, guest.token, { action: "sync", present: true, commands: batch });
+  assert.deepEqual((await getWorldRoom(code, host.token)).commands, [], "Acknowledged retries cannot create a second group or offer");
+  const paused = await actInWorldRoom(code, guest.token, { action: "pause" });
+  assert.equal(paused.paused, true);
+  const pausedGame = gameOf(paused); assert.deepEqual(pausedGame, game);
+  const resumed = await actInWorldRoom(code, host.token, { action: "resume" });
+  const reloaded = gameOf(resumed);
+  stepWorld(game, .1); stepWorld(reloaded, .1);
+  assert.deepEqual(reloaded, game, "The actual persisted tactical state resumes deterministically");
+  const advanced = await actInWorldRoom(code, host.token, upload(resumed, packWorld(reloaded)));
+  assert.equal(gameOf(advanced).elapsed, .1);
+  assert.deepEqual(gameOf(await getWorldRoom(code, guest.token)), game);
+});
+
+test("relay rejects foreign groups, offer recipients, cities and mixed entrenchment before committing any batch prefix", async () => {
+  const { host, guest, room, code } = await pair(), game = gameOf(room);
+  const own = game.units.find(unit => unit.country === "france")!, foreign = game.units.find(unit => unit.country === "germany")!;
+  const foreignCity = game.cities.find(city => city.owner === "germany")!;
+  assert.ok(applyWorldCommand(game, "germany", { kind: "group-create", ids: [foreign.id], name: "Ev sahibi grubu", color: "#60a5fa" }));
+  assert.ok(applyWorldCommand(game, "france", { kind: "offer", target: "germany", treaty: "alliance" }));
+  const foreignGroup = game.groups![0].id, offer = game.offers![0].id;
+  const accepted = await actInWorldRoom(code, host.token, upload(room, packWorld(game))), original = await rawRoom(code);
+  const attempts: WorldCommand[] = [
+    { kind: "group-create", ids: [own.id, foreign.id], name: "Karışık", color: "#ffffff" },
+    { kind: "group-edit", groupId: foreignGroup, name: "Ele geçir", color: "#ffffff" },
+    { kind: "group-assign", groupId: foreignGroup, ids: [own.id] },
+    { kind: "group-order", groupId: foreignGroup, order: "retreat" },
+    { kind: "group-delete", groupId: foreignGroup },
+    { kind: "entrench", ids: [own.id, foreign.id], enabled: true },
+    { kind: "production", cityId: foreignCity.id, recruit: "aircraft" },
+    { kind: "respond", offerId: offer, accept: true },
+    { kind: "configure", options: { difficulty: "hard", fog: true } },
+  ];
+  for (const command of attempts) {
+    await assert.rejects(actInWorldRoom(code, guest.token, { action: "sync", present: true, commands: [
+      { seq: 1, command: { kind: "entrench", ids: [own.id], enabled: true } }, { seq: 2, command },
+    ] }), status(403));
+    assert.equal(await rawRoom(code), original, command.kind);
+  }
+  const final = await getWorldRoom(code, host.token);
+  assert.equal(final.guestSeq, 0); assert.equal(final.ack, 0); assert.deepEqual(final.commands, []);
+  assert.deepEqual(final.snapshot, accepted.snapshot);
+});
+
+test("new relay command shapes reject extra actors and invalid tactical payloads without consuming sequence numbers", async () => {
+  const { host, guest, room, code } = await pair(), own = gameOf(room).units.find(unit => unit.country === "france")!;
+  const commands: unknown[] = [
+    { kind: "group-create", ids: [own.id], name: "Ordu", color: "#ffffff", country: "germany" },
+    { kind: "group-order", groupId: 1, order: "advance", line: Array(33).fill({ x: 1, y: 1 }) },
+    { kind: "entrench", ids: [own.id], enabled: "yes" },
+    { kind: "production", cityId: "france-0", recruit: "free-heavy" },
+    { kind: "offer", target: "germany", treaty: "annex" },
+    { kind: "respond", offerId: 1, accept: true, from: "germany" },
+  ];
+  const original = await rawRoom(code);
+  for (const command of commands) {
+    await assert.rejects(actInWorldRoom(code, guest.token, { action: "sync", present: true, commands: [{ seq: 1, command }] }), status(400));
+    assert.equal(await rawRoom(code), original);
+  }
+  assert.equal((await getWorldRoom(code, host.token)).guestSeq, 0);
+});
+
+test("600 planned armies with full tactical state fit snapshot and room rewrite limits without dropping data", async context => {
+  const { host, guest, room, code } = await pair(), game = gameOf(room), berlin = sixHundred(game);
+  const paris = nearestLand(cities.find(city => city.id === "france-0")!, new Set([countryIndexById.get("france")!]), game.territory)!;
+  for (const [index, unit] of game.units.entries()) {
+    if (index >= 300) Object.assign(unit, { country: "france", ...paris });
+    Object.assign(unit, { experience: 35.25, morale: 71.5, entrenchment: .25, lastCombat: 0, entrenching: false, groupPaused: false });
+  }
+  for (const country of ["germany", "france"]) {
+    const army = game.units.filter(unit => unit.country === country), origin = country === "germany" ? berlin : paris;
+    for (let index = 0; index < 12; index++) {
+      assert.ok(applyWorldCommand(game, country, { kind: "group-create", ids: army.slice(index * 25, index * 25 + 25).map(unit => unit.id),
+        name: `${country} cephe grubu ${index + 1}`, color: "#60a5fa" }));
+      const group = game.groups!.at(-1)!;
+      assert.ok(applyWorldCommand(game, country, { kind: "group-order", groupId: group.id, order: "advance",
+        line: Array.from({ length: 32 }, (_, point) => ({ x: origin.x + point / 16, y: origin.y + Math.sin(point / 8) * .2 })) }));
+    }
+    const axis = Array.from({ length: 128 }, (_, index) => ({ x: origin.x + index / 128 * 2, y: origin.y + Math.sin(index / 10) * .2 }));
+    assert.ok(issueWorldPlan(game, army.map(unit => unit.id), axis, country));
+  }
+  assert.equal(game.groups!.length, 24); assert.ok(game.groups!.every(group => group.line.length === 32));
+  assert.ok(game.units.every(unit => unit.order.mode === "route" && unit.groupPaused));
+  game.treaties = [];
+  for (let a = 0; a < countries.length && game.treaties.length < 512; a++) {
+    for (let b = a + 1; b < countries.length && game.treaties.length < 512; b++) {
+      game.treaties.push({ kind: "nonaggression", a: countries[a].id, b: countries[b].id, at: 0, until: 120 });
+    }
+  }
+  game.offers = countries.filter(country => country.id !== "germany").slice(0, 64).map((country, index) => ({
+    id: index + 1, from: country.id, to: "germany", kind: "alliance", at: 0, expires: 120,
+  }));
+  game.nextOfferId = 65;
+  for (const city of game.cities) city.recruit = "heavy";
+  for (const country of Object.values(game.countries)) Object.assign(country, { capturedCities: 20, lostCities: 8, successfulPockets: 3 });
+  const packet = packWorld(game), snapshotBytes = jsonBytes(packet);
+  assert.ok(snapshotBytes < MAX_WORLD_SNAPSHOT_BYTES);
+  const stored = JSON.parse(await rawRoom(code));
+  context.diagnostic(`Raw array-grid save: ${jsonBytes({ ...game, territory: Array.from(game.territory) })} bytes; units ${jsonBytes(packet.units)}; paths ${jsonBytes(packet.units.map(unit => unit.path))}; orders ${jsonBytes(packet.units.map(unit => unit.order))}; groups ${jsonBytes(packet.groups)}; cities ${jsonBytes(packet.cities)}`);
+  context.diagnostic(`Routes: ${game.units.reduce((sum, unit) => sum + unit.path.length, 0)} path points, ${game.units.reduce((sum, unit) => sum + (unit.order.mode === "route" ? unit.order.points.length : 0), 0)} guide points; readiness fields ${jsonBytes(game.units.map(({ experience, morale, entrenchment, lastCombat, entrenching, groupPaused }) => ({ experience, morale, entrenchment, lastCombat, entrenching, groupPaused })))}`);
+  for (const [treaties, offers] of [[512, 64], [64, 8], [16, 2], [10, 4], [0, 0]]) {
+    const variant = { ...packet, treaties: packet.treaties!.slice(0, treaties), offers: packet.offers!.slice(0, offers) };
+    const future = JSON.stringify({ ...stored, snapshot: variant });
+    context.diagnostic(`${treaties} treaties/${offers} offers: ${jsonBytes(variant)} snapshot bytes, ${Buffer.byteLength(future)} stored record bytes, ${jsonBytes([future, future]) + 4096} projected rewrite bytes`);
+  }
+  const accepted = await actInWorldRoom(code, host.token, upload(room, packet));
+  assert.deepEqual(gameOf(await getWorldRoom(code, guest.token)), game);
+  const raw = await rawRoom(code), wire = ["EVAL", "compare-and-swap", 1, `xarmy:dot-front:room:${code}`, raw, raw, accepted.expiresAt];
+  const rewriteBytes = jsonBytes(wire) + 4096;
+  assert.ok(rewriteBytes < MAX_WORLD_ROOM_WIRE_BYTES);
+  context.diagnostic(`600-army tactical snapshot: ${snapshotBytes} bytes; escaped two-record rewrite plus reserve: ${rewriteBytes} bytes`);
+  assert.equal((await actInWorldRoom(code, guest.token, { action: "pause" })).paused, true);
+  assert.equal((await actInWorldRoom(code, host.token, { action: "resume" })).paused, false);
+  assert.deepEqual(gameOf(await getWorldRoom(code, guest.token)), game);
 });
