@@ -836,7 +836,7 @@ function audibleDuel() {
   return { match, blue, red };
 }
 
-test("support HUD uses the local team's treasury, force types and independent clocks", () => {
+test("support HUD uses local force types and independent clocks without a money system", () => {
   const match = createMatch("normal", "support-hud", false, "plains");
   match.economy = [{ money: 998, shortage: 0 }, { money: 0, shortage: 4 }];
   match.support = [{ artillery: 10, aircraft: 5 }, { artillery: 58, aircraft: 7 }];
@@ -845,9 +845,7 @@ test("support HUD uses the local team's treasury, force types and independent cl
   const aircraft = { ...red, id: match.nextId++, kind: "aircraft" as const, hp: units.aircraft.hp };
   match.units.push(artillery, aircraft);
   const hud = summary(match, new Set([artillery.id, aircraft.id]), null, false, 2);
-  assert.equal(hud.economy.money, 0); assert.equal(hud.economy.shortage, 4);
-  assert.equal(hud.economy.income, 25);
-  assert.ok(hud.economy.upkeep > 10);
+  assert.equal("economy" in hud, false, "legacy wallet data is not exposed in the HUD");
   assert.deepEqual(hud.armyKinds, { light: 20, heavy: 5, artillery: 1, aircraft: 1 });
   assert.equal(hud.support.artilleryIn, 2); assert.equal(hud.support.aircraftIn, 3);
   assert.equal(match.cities.find(city => city.id === hud.support.cityId)?.owner, 2);
@@ -870,7 +868,7 @@ test("an overlapping aircraft is selected above ground troops and survives HUD s
   const snapshot = structuredClone(match); snapshot.economy[0].money = 13;
   snapshot.support[0] = { artillery: 59, aircraft: 2 }; snapshot.units.find(unit => unit.id === aircraft.id)!.hp -= 3;
   battle.replaceSnapshot(snapshot);
-  assert.equal(hud.aircraft, 1); assert.equal(hud.economy.money, 13);
+  assert.equal(hud.aircraft, 1); assert.equal("economy" in hud, false);
   assert.equal(hud.support.artilleryIn, 1); assert.equal(hud.support.aircraftIn, 8);
 });
 

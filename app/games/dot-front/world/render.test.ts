@@ -6,7 +6,7 @@ import { createWorldRenderer, toWorld, viewOf } from "./render";
 import { cities, countries, initialOwners, countryIndexById, COLS, ROWS, CELL } from "./geography";
 import type { WorldGame, WorldUnit } from "./types";
 
-type Paint = { method: string; args: unknown[]; fill: unknown; stroke: unknown };
+type Paint = { method: string; args: unknown[]; fill: unknown; stroke: unknown; font: unknown };
 class Canvas {
   width = 960; height = 600; calls: Paint[] = [];
   state: Record<string, unknown> = {};
@@ -14,7 +14,7 @@ class Canvas {
     get: (state, key: string) => {
       if (key === "createImageData") return (width: number, height: number) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) });
       if (key === "measureText") return (text: string) => ({ width: text.length * Number(String(state.font ?? "12px").match(/[\d.]+(?=px)/)?.[0] ?? 12) * .52 });
-      return state[key] ?? ((...args: unknown[]) => this.calls.push({ method: key, args, fill: state.fillStyle, stroke: state.strokeStyle }));
+      return state[key] ?? ((...args: unknown[]) => this.calls.push({ method: key, args, fill: state.fillStyle, stroke: state.strokeStyle, font: state.font }));
     },
     set: (state, key: string, value) => { state[key] = value; return true; },
   });
@@ -56,6 +56,31 @@ test("world projection preserves picking under arbitrary camera zoom and viewpor
     const decoded = toWorld(view, { x: point.x * view.scale + view.x, y: point.y * view.scale + view.y });
     assert.ok(Math.hypot(point.x - decoded.x, point.y - decoded.y) < 1e-10);
   }
+});
+
+test("1936 renders white national army totals on the map for bot and online viewers, including offscreen reserves", t => {
+  environment(t);
+  const game = campaign(); game.player = "germany";
+  game.units = [army(1, "germany", "light", 289, 72), army(2, "germany", "light", 291, 74),
+    { ...army(3, "germany", "light", 290, 73), hp: units.light.hp / 2 }, army(4, "germany", "light", 450, 175),
+    army(5, "france", "light", 274, 80), { ...army(6, "france", "light", 275, 81), hp: units.light.hp * .75 }];
+  const before = structuredClone(game);
+  for (const viewer of [undefined, "france"]) for (const [width, height] of [[960, 600], [390, 500], [834, 640]]) {
+    const canvas = new Canvas(), renderer = createWorldRenderer(canvas.element(), null, viewer);
+    const view = viewOf(width, height, { x: 283, y: 77, zoom: 14 });
+    renderer.paint(game, view, new Set(), "germany", null, [], []);
+    const labels = canvas.calls.filter(call => call.method === "fillText" && String(call.font).startsWith("700 "));
+    assert.deepEqual(labels.map(call => call.args[0]).sort(), ["17.500", "35.000"], `${viewer ?? "bot"}: ${width}×${height}`);
+    for (const label of labels) {
+      assert.equal(label.fill, "#ffffff");
+      const size = Number(String(label.font).match(/[\d.]+(?=px)/)![0]);
+      assert.ok(size * view.scale >= 20 && size * view.scale <= 36);
+    }
+    const captions = canvas.calls.filter(call => call.method === "fillText" && String(call.font).startsWith("600 "));
+    assert.deepEqual(captions.map(call => call.args[0]).sort(), ["Almanya", "Fransa"]);
+    renderer.dispose();
+  }
+  assert.deepEqual(game, before, "viewers and labels cannot change the campaign or authoritative host player");
 });
 
 test("an online guest sees its own country in blue and only its own declared enemies in red without mutating the host snapshot", t => {
@@ -152,6 +177,7 @@ test("viewport layers reuse text and outlines during live combat and invalidate 
   }));
   assert.equal(game.cities.length, 2);
   game.units = [army(1, "turkey", "light", 319, 99)];
+  game.units[0].hp -= 2; // Keep the aggregate number's width unchanged during this cache check.
   const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
   let view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 }), country = "turkey";
   const paint = () => { canvas.calls = []; renderer.paint(game, view, new Set([1]), country, null, [], []); };
@@ -162,7 +188,9 @@ test("viewport layers reuse text and outlines during live combat and invalidate 
   game.elapsed += .5; game.units[0].x += .1; game.units[0].hp--;
   game.cities[0].progress = 1; game.cities[0].capturing = "germany";
   paint(); assert.deepEqual(counts(), first, "moving armies, damage and capture progress never rerasterize static map layers");
-  assert.equal(canvas.calls.some(call => call.method === "fillText" || call.method === "strokeText"), false);
+  const liveLabels = canvas.calls.filter(call => call.method === "fillText");
+  assert.deepEqual(liveLabels.map(call => call.args[0]), ["9.375", "Türkiye"], "only the live whole-army number and its caption paint above the static atlas");
+  assert.ok(liveLabels.every(call => call.fill === "#ffffff"));
   assert.equal(canvas.calls.filter(call => call.method === "setTransform").length, 1);
   const imageAt = (surface: Canvas) => canvas.calls.findIndex(call => call.method === "drawImage" && call.args[0] === surface);
   const frontier = canvas.calls.findIndex(call => call.method === "stroke" && call.stroke === "#ffb89b");

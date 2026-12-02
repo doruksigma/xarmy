@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { disconnectRearSupply } from "./test-fixtures";
 import { GRACE, POCKET_GRACE, STEP, units } from "./config";
 import { createMatch, step } from "./engine";
 import type { Match, Unit } from "./engine";
@@ -75,8 +76,7 @@ test("capacity attrition counts blue and red deaths equally, including the previ
 
 test("disconnected-supply attrition counts both sides without adding combat or enclosure deaths", () => {
   const { match, blue, red } = duel();
-  match.territory.owners = match.territory.owners.map(owner => owner ? 3 - owner : 0);
-  match.territory.revision++;
+  disconnectRearSupply(match);
   Object.assign(blue, { x: 100.5, y: 45.5 }); Object.assign(red, { x: 40.5, y: 45.5 });
   match.elapsed = POCKET_GRACE;
   for (const unit of match.units) { unit.hp = .05; unit.pocketed = true; unit.pocketTime = POCKET_GRACE; }

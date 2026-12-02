@@ -207,7 +207,7 @@ export default function DotFront() {
             <span>{copy.openingCities}</span><span>{copy.openingArmy}</span>
             <span>{copy.openingComposition}</span><span>{copy.openingArmoredCities}</span>
             <span>{copy.automaticRecruitment}</span><span>{copy.openingFront}</span>
-            <span>{copy.openingSupport}</span><span>{copy.openingEconomy}</span>
+            <span>{copy.openingSupport}</span><span>{copy.openingCapitulation}</span>
           </div>
           <p className={styles.selectedMap}><strong>{copy.maps[settings.map].name}</strong>{copy.maps[settings.map].detail}</p>
         </div>
@@ -234,7 +234,7 @@ export default function DotFront() {
       </fieldset>
       {saved && <p className={styles.note}>{copy.saveMap}: {copy.maps[saved.map].name} · {copy[saved.difficulty]} · {timeLabel(Math.floor(saved.elapsed))}</p>}
       {panel === "how" && <div className={styles.details}>
-        <h2>{copy.how}</h2><p>{copy.goal}</p><p>{copy.manpowerRules}</p><p>{copy.armoredRules}</p><p>{copy.artilleryRules}</p><p>{copy.aircraftRules}</p><p>{copy.supportRules}</p><p>{copy.economyRules}</p><p>{copy.logistics}</p><p>{copy.frontRules}</p><p>{copy.pocketRules}</p><p>{copy.routeRules}</p><p>{copy.paceRules}</p><p>{copy.terrainRules}</p><p>{copy.controls}</p><p>{copy.touch}</p>
+        <h2>{copy.how}</h2><p>{copy.goal}</p><p>{copy.manpowerRules}</p><p>{copy.armoredRules}</p><p>{copy.artilleryRules}</p><p>{copy.aircraftRules}</p><p>{copy.supportRules}</p><p>{copy.capitulationRules}</p><p>{copy.logistics}</p><p>{copy.frontRules}</p><p>{copy.pocketRules}</p><p>{copy.routeRules}</p><p>{copy.paceRules}</p><p>{copy.terrainRules}</p><p>{copy.controls}</p><p>{copy.touch}</p>
         <p className={styles.note}>{copy.tutorialMap}</p>
         <button onClick={() => newMatch(true)}>{copy.tutorial}</button>
       </div>}

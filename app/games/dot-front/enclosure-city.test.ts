@@ -6,6 +6,7 @@ import { createMatch, step } from "./engine";
 import type { City, Match } from "./engine";
 import { validMatch } from "./storage";
 import { isSupplied, resolveEnclosures, TERRITORY_COLS, TERRITORY_SPACING, territoryOwner } from "./territory";
+import { disconnectRearSupply } from "./test-fixtures";
 
 function fixture(captor: Team) {
   const state = createMatch("normal", `engulfed-city-${captor}`, false, "plains");
@@ -136,8 +137,8 @@ test("a saved already-completed pocket repairs its stale city without another te
 test("an entirely enemy-colored capture area without a grounded supply connection cannot take a city", () => {
   for (const captor of [1, 2] as const) {
     const { state, city } = fixture(captor), owner = city.owner;
-    state.territory.owners = state.territory.owners.map(value => value ? 3 - value : 0);
-    state.territory.revision++;
+    for (let y = row(city) - 4; y <= row(city) + 4; y++) for (let x = col(city) - 4; x <= col(city) + 4; x++) paint(state, x, y, captor);
+    disconnectRearSupply(state);
     assert.equal(territoryOwner(state, city), captor); assert.equal(isSupplied(state, captor, city), false);
     advance(state, 1);
     assert.equal(city.owner, owner); assert.deepEqual(city.build, { kind: "heavy", elapsed: 59 });

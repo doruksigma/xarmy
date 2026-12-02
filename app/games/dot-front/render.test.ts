@@ -8,8 +8,9 @@ import { colors, landscapeCanvas, render, resize, toWorld, viewOf } from "./rend
 import { getMap } from "./terrain";
 import { TERRITORY_COLS } from "./territory";
 import { battlePlanGeometry, battlePlanWidth } from "./battle-plan";
+import { copy } from "./copy";
 
-type Paint = { method: string; args: unknown[]; fill: unknown; stroke: unknown; width: unknown; alpha: unknown };
+type Paint = { method: string; args: unknown[]; fill: unknown; stroke: unknown; width: unknown; alpha: unknown; font: unknown };
 class Canvas {
   width = 300; height = 150; clientWidth = 960; clientHeight = 600;
   dataset: Record<string, string> = {};
@@ -18,13 +19,16 @@ class Canvas {
   private state: Record<string, unknown> = {};
   context = new Proxy(this.state, {
     get: (state, key: string) => state[key] ?? ((...args: unknown[]) => {
-      this.calls.push({ method: key, args, fill: state.fillStyle, stroke: state.strokeStyle, width: state.lineWidth, alpha: state.globalAlpha });
+      this.calls.push({ method: key, args, fill: state.fillStyle, stroke: state.strokeStyle, width: state.lineWidth, alpha: state.globalAlpha, font: state.font });
     }),
     set: (state, key: string, value) => { state[key] = value; return true; },
   });
   getContext(_kind?: string, options?: CanvasRenderingContext2DSettings) { this.contextOptions.push(options); return this.context; }
   element() { return this as unknown as HTMLCanvasElement; }
 }
+const frontTexts = (canvas: Canvas) => canvas.calls.filter(call => call.method === "fillText" &&
+  String(call.font).startsWith("600 ") && call.args[0] !== copy.soldiers);
+const totalTexts = (canvas: Canvas) => canvas.calls.filter(call => call.method === "fillText" && String(call.font).startsWith("700 "));
 class Drawing {
   calls: { method: string; args: number[] }[] = [];
   moveTo(...args: number[]) { this.calls.push({ method: "moveTo", args }); }
@@ -100,7 +104,8 @@ test("zoomed rendering crops visible terrain, skips an empty overlay and culls d
   }
   const circles = canvas.calls.filter(call => call.method === "arc" && Number(call.args[2]) >= .48);
   assert.ok(circles.length >= 2, "the heavy soldier keeps an outer ring");
-  assert.ok(circles.every(call => call.args[0] === 72 && call.args[1] === 45));
+  assert.ok(circles.every(call => call.args[0] === 72 && call.args[1] === 45 || Number(call.args[2]) === 3 / view.scale),
+    "only the visible troop and aggregate ownership marker can draw circles");
   assert.ok(canvas.calls.some(call => call.method === "fill" && call.fill === colors[1]), "heavy troops retain their team fill");
 });
 
@@ -185,16 +190,44 @@ test("regional front badges total nearby armies, update after damage and exclude
   const terrain = landscapeCanvas(match.map), view = viewOf(960, 600, { x: 72, y: 45, zoom: 1 });
   const paint = () => render(canvas.element(), mini.element(), terrain, view, match, new Set(), null, [], null);
   paint();
-  const labels = canvas.calls.filter(call => call.method === "fillText");
+  const labels = frontTexts(canvas);
   assert.deepEqual(labels.map(call => call.args[0]), ["Cephe", "15.000", "10.000"]);
   assert.ok(labels.every(call => call.fill === "#ffffff"));
   assert.equal(mini.calls.some(call => call.method === "fillText"), false, "the overview remains label-free");
   canvas.calls = []; first.hp = units.light.hp / 4; paint();
-  assert.deepEqual(canvas.calls.filter(call => call.method === "fillText").map(call => call.args[0]), ["Cephe", "7.500", "10.000"]);
+  assert.deepEqual(frontTexts(canvas).map(call => call.args[0]), ["Cephe", "7.500", "10.000"]);
   canvas.calls = []; second.x = 10; paint();
-  const moved = canvas.calls.filter(call => call.method === "fillText");
+  const moved = frontTexts(canvas);
   assert.deepEqual(moved.map(call => call.args[0]), ["Cephe", "2.500", "10.000"]);
   assert.deepEqual(moved[0].args.slice(1), labels[0].args.slice(1), "the card stays attached to the front while army positions change");
+});
+
+test("classic battle canvas shows large whole-army figures alongside small local front totals on desktop and phone", t => {
+  environment(t);
+  const match = createMatch("normal", "territory-and-sector-totals", false, "plains");
+  const blue = match.units.filter(unit => unit.team === 1), red = match.units.filter(unit => unit.team === 2);
+  match.units = [
+    { ...blue[0], x: 67.5, y: 43.5 },
+    { ...blue[1], x: 68.5, y: 45.5, hp: units.light.hp / 2 },
+    { ...blue[2], x: 66.5, y: 47.5 },
+    { ...blue[3], x: 20.5, y: 45.5 },
+    { ...red[0], x: 76.5, y: 43.5 },
+    { ...red[1], x: 77.5, y: 47, hp: units.light.hp * .75 },
+  ];
+  for (const [width, height] of [[960, 600], [390, 500], [834, 700]]) {
+    const canvas = new Canvas(), mini = new Canvas();
+    const view = viewOf(width, height, { x: 72, y: 45, zoom: 1 });
+    render(canvas.element(), mini.element(), landscapeCanvas(match.map), view, match, new Set(), null, [], null);
+    assert.deepEqual(frontTexts(canvas).map(call => call.args[0]), ["Cephe", "25.000", "17.500"]);
+    const totals = totalTexts(canvas);
+    assert.deepEqual(totals.map(call => call.args[0]), ["35.000", "17.500"], `${width}×${height}: rear armies count in the large map totals`);
+    for (const call of totals) {
+      assert.equal(call.fill, "#ffffff");
+      const size = Number(String(call.font).split(" ")[1].replace("px", ""));
+      assert.ok(size * view.scale >= 20 && size * view.scale <= 40);
+    }
+    assert.equal(mini.calls.some(call => call.method === "fillText"), false);
+  }
 });
 
 test("individual dots never receive numeric labels, including selected armies at detail zoom", t => {
@@ -204,13 +237,16 @@ test("individual dots never receive numeric labels, including selected armies at
   match.units = [ordinary, picked];
   const terrain = landscapeCanvas(match.map), overview = viewOf(960, 600, { x: 72, y: 45, zoom: 1 });
   render(canvas.element(), null, terrain, overview, match, new Set(), null, [], null);
-  assert.equal(canvas.calls.some(call => call.method === "fillText"), false);
+  assert.deepEqual(totalTexts(canvas).map(call => call.args[0]), ["15.000"]);
+  assert.equal(frontTexts(canvas).length, 0);
   canvas.calls = [];
   render(canvas.element(), null, terrain, overview, match, new Set([picked.id]), null, [], null);
-  assert.equal(canvas.calls.some(call => call.method === "fillText"), false);
+  assert.deepEqual(totalTexts(canvas).map(call => call.args[0]), ["15.000"]);
+  assert.equal(frontTexts(canvas).length, 0);
   canvas.calls = [];
   render(canvas.element(), null, terrain, viewOf(960, 600, { x: 12, y: 45, zoom: 3 }), match, new Set([ordinary.id, picked.id]), null, [], null);
-  assert.equal(canvas.calls.some(call => call.method === "fillText"), false);
+  assert.deepEqual(totalTexts(canvas).map(call => call.args[0]), ["15.000"]);
+  assert.equal(frontTexts(canvas).length, 0);
 });
 
 test("a narrow phone view anchors regional totals to its visible frontier even when the sector midpoint is offscreen", t => {
@@ -220,7 +256,7 @@ test("a narrow phone view anchors regional totals to its visible frontier even w
   const view = viewOf(360, 540, { x: 72, y: 45, zoom: 16 });
   assert.ok(36 * view.scale + view.y < 0, "the normal sector midpoint is outside this viewport");
   render(canvas.element(), null, landscapeCanvas(match.map), view, match, new Set(), null, [], null);
-  const labels = canvas.calls.filter(call => call.method === "fillText");
+  const labels = frontTexts(canvas);
   assert.deepEqual(labels.map(call => call.args[0]), ["Cephe", "10.000", "10.000"]);
   for (const label of labels) {
     const x = Number(label.args[1]) * view.scale + view.x, y = Number(label.args[2]) * view.scale + view.y;
@@ -228,7 +264,8 @@ test("a narrow phone view anchors regional totals to its visible frontier even w
   }
   canvas.calls = [];
   render(canvas.element(), null, landscapeCanvas(match.map), viewOf(360, 540, { x: 20, y: 45, zoom: 16 }), match, new Set(), null, [], null);
-  assert.equal(canvas.calls.some(call => call.method === "fillText"), false, "fronts outside the camera are culled");
+  assert.equal(frontTexts(canvas).length, 0, "fronts outside the camera are culled");
+  assert.deepEqual(totalTexts(canvas).map(call => call.args[0]), ["10.000"], "the visible blue territory still shows its whole-army total");
 });
 
 test("short mobile views clamp and separate regional badges instead of stacking every sector", t => {
@@ -262,7 +299,8 @@ test("support silhouettes keep team colors, aircraft overlay ground formations a
   assert.ok(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#ffffff"), "selected aircraft retain a white selection ring");
   const health = canvas.calls.filter(call => call.method === "fillRect" && call.fill === colors[1]);
   assert.ok(health.some(call => Math.abs(Number(call.args[2]) - Math.max(.95, 22 / view.scale) / 2) < 1e-8), "aircraft health uses its own low maximum");
-  assert.equal(canvas.calls.some(call => call.method === "fillText"), false, "support dots do not regain individual numeric labels");
+  assert.equal(frontTexts(canvas).length, 0, "support dots do not regain individual numeric labels");
+  assert.deepEqual(totalTexts(canvas).map(call => call.args[0]), ["5.000"], "only the visible blue territory gets its aggregate, including aircraft");
 });
 
 test("aircraft remain visible above impassable water and support markers cull outside the camera", t => {

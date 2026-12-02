@@ -11,6 +11,7 @@ import { frontStrength } from "./front-strength";
 import type { FrontStrength } from "./front-strength";
 import { copy } from "./copy";
 import { battlePlanGeometry, battlePlanWidth } from "./battle-plan";
+import { armyTotalLabels } from "./army-total-labels";
 
 export const colors = ["#858b8d", "#3700ff", "#ff0000"];
 const terrainColors = { field: "#a4c242", forest: "#38802f", rock: "#8c9089", water: "#2997f9", bridge: "#c5b57e" };
@@ -470,6 +471,36 @@ function drawFrontStrength(ctx: CanvasRenderingContext2D, match: Match, field: F
       ctx.fillStyle = "#ffffff"; ctx.fillText(text, x + 18 / view.scale, y);
     }
   }
+  return occupied;
+}
+
+function drawArmyTotals(ctx: CanvasRenderingContext2D, match: Match, view: View, reserved: readonly Bounds[]) {
+  for (const label of armyTotalLabels(match, view, reserved)) {
+    ctx.save();
+    ctx.translate((label.x - view.x) / view.scale, (label.y - view.y) / view.scale);
+    ctx.rotate(label.angle);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    ctx.font = `700 ${label.fontSize / view.scale}px monospace`;
+    ctx.strokeStyle = "#18211bd9"; ctx.lineWidth = 3.5 / view.scale;
+    ctx.strokeText(label.text, 0, 7 / view.scale);
+    ctx.fillStyle = "#ffffff"; ctx.fillText(label.text, 0, 7 / view.scale);
+    ctx.font = `600 ${10 / view.scale}px sans-serif`;
+    const captionY = -(label.fontSize * .5 + 4) / view.scale;
+    ctx.lineWidth = 2.5 / view.scale;
+    ctx.strokeText(copy.soldiers, 0, captionY); ctx.fillText(copy.soldiers, 0, captionY);
+    // The total is anchored to territory, with the same ownership shapes as
+    // local front badges; no individual formation receives a number.
+    const markerX = -(Math.max(76, label.text.length * label.fontSize * .63) / 2 + 1) / view.scale;
+    ctx.fillStyle = colors[label.team]; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.2 / view.scale;
+    if (label.team === 1) {
+      circle(ctx, { x: markerX, y: captionY }, 3 / view.scale); ctx.fill(); ctx.stroke();
+    } else {
+      ctx.fillRect(markerX - 3 / view.scale, captionY - 3 / view.scale, 6 / view.scale, 6 / view.scale);
+      ctx.strokeRect(markerX - 3 / view.scale, captionY - 3 / view.scale, 6 / view.scale, 6 / view.scale);
+    }
+    ctx.restore();
+  }
 }
 
 type MiniCache = { match: Match; base: HTMLCanvasElement; baseKey: string; units: number; viewport: string };
@@ -661,7 +692,8 @@ export function render(
   ctx.globalAlpha = 1;
   const preview = previewPlanDrawing(routePreview, selected.size);
   if (preview) drawPlan(ctx, preview, view.scale, true);
-  drawFrontStrength(ctx, match, field, view, bounds);
+  const frontBadges = drawFrontStrength(ctx, match, field, view, bounds);
+  drawArmyTotals(ctx, match, view, frontBadges);
   ctx.restore();
   ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
   if (box) {

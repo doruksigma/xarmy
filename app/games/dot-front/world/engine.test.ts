@@ -322,13 +322,13 @@ test("hold cancels one selected offensive lane without replacing its companions'
   assert.deepEqual(group[1].order, other); assert.ok(group[1].x > point.x);
 });
 
-test("one funded aircraft keeps its durable health and correct three-point logistics", () => {
+test("aircraft retain natural decay and logistics without money changes", () => {
   const game = fixture(), city = game.cities.find(item => item.id === "germany-0")!;
   const plane = army(game, "germany", city, "aircraft"), money = game.countries.germany.money;
   const logistics = worldLogistics(game, "germany"); assert.equal(logistics.used, 3);
   assert.equal(logistics.capacity, game.cities.filter(item => item.owner === "germany").length * 5);
   advance(game, 1); assert.ok(Math.abs(plane.hp - (units.aircraft.hp - AIRCRAFT_DECAY)) < 1e-8);
-  assert.ok(game.countries.germany.money > money);
+  assert.equal(game.countries.germany.money, money);
 });
 
 test("losing every city is survivable while one army lives; losing the final army ends the campaign", () => {

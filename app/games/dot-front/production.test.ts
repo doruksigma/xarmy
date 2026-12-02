@@ -6,6 +6,7 @@ import type { Match } from "./engine";
 import { advanceTerritory, createTerritory, isSupplied, TERRITORY_COLS, TERRITORY_SPACING } from "./territory";
 import { mapIds, passable } from "./terrain";
 import { validMatch } from "./storage";
+import { disconnectRearSupply } from "./test-fixtures";
 
 function fixture() {
   const state = createMatch("normal", "city-recruitment", true, "plains");
@@ -162,7 +163,7 @@ test("a heavy city's capacity wait cannot block a different city's affordable li
 
 test("lost road supply pauses each city's own progress and reconnection resumes without a catch-up burst", () => {
   const state = fixture(), city = state.cities[0], other = state.cities[1];
-  state.territory.owners = state.territory.owners.map(owner => owner ? 3 - owner : 0); state.territory.revision++;
+  disconnectRearSupply(state);
   city.build!.elapsed = CITY_PRODUCTION - 5; other.build!.elapsed = 13;
   advance(state, 8);
   assert.equal(city.build!.elapsed, CITY_PRODUCTION - 5); assert.equal(other.build!.elapsed, 13);

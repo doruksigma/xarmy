@@ -69,9 +69,8 @@
 .titleRow > p { margin: 0; color: var(--muted); font-size: .85rem; }
 .arena { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #14252c; min-width: 0; }
 .hud { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 14px; align-items: start; padding: 12px; border-bottom: 1px solid var(--line); }
-.treasury { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; font-size: .8rem; color: var(--muted); }
-.treasury strong { flex-basis: 100%; color: var(--gold); font-size: 1rem; }
-.treasury b { color: var(--paper); }
+.forces { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; font-size: .8rem; color: var(--muted); }
+.forces b { color: var(--paper); }
 .date { display: flex; flex-direction: column; gap: 5px; font-size: .84rem; padding-top: 3px; color: var(--gold); }
 .date span { color: var(--muted); font-size: .73rem; }
 .scoreboard { border-collapse: collapse; background: #102027; font-size: .8rem; font-variant-numeric: tabular-nums; }
@@ -145,8 +144,7 @@
   .commandBar, .toolbar { gap: 6px; padding: 8px; }
   .commandBar button, .toolbar button { font-size: .74rem; padding-inline: 9px; }
   .hud { gap: 8px; padding: 9px; }
-  .treasury { font-size: .72rem; gap: 5px 8px; }
-  .treasury strong { font-size: .85rem; }
+  .forces { font-size: .72rem; gap: 5px 8px; }
   .scoreboard th, .scoreboard td { padding: 7px 6px; }
   .scoreboard th { font-size: .61rem; }
   .scoreboard td { font-size: .75rem; }

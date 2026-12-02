@@ -37,10 +37,10 @@ export const AIRCRAFT_TARGET_LIMIT = 3;
 export const AIRCRAFT_DECAY = .1;
 /** Ground weapons can defend against aircraft without deleting each new flight. */
 export const GROUND_AIR_DAMAGE = .35;
+/** Legacy save migration value only; there is no active money economy. */
 export const STARTING_MONEY = 1000;
-export const CITY_INCOME = 1;
-export const UNFUNDED_DAMAGE = .005;
-export const UPKEEP = { light: .18, heavy: .35, artillery: 2, aircraft: 3.5 } as const;
+/** Losing this share of the original homeland causes immediate capitulation. */
+export const CAPITULATION_LOSS_PERCENT = 70;
 
 export const units = {
   light: { hp: 48, damage: 4, range: 2.3, speed: 0.4, cooldown: 3, build: CITY_PRODUCTION, supply: 1, forest: 0.8 },

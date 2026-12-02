@@ -20,7 +20,6 @@ import { CountryPicker } from "./country-picker";
 import styles from "./world.module.css";
 
 const number = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
-const money = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1 });
 const countryById = new Map(countries.map(country => [country.id, country]));
 const nameOf = (id: string) => countryById.get(id)?.name ?? id;
 const flagOf = (id: string) => countryById.get(id)?.flag ?? "";
@@ -157,7 +156,7 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
         <div className={styles.setupMap}><CountryPreview country={country} onSelect={setCountry} /><p className={styles.muted}>{copy.peaceIntro}</p><p className={styles.muted}>{copy.aiIntro}</p></div>
       </div>
       <p className={styles.muted}>{copy.history} <a href="/dot-front/WORLD-MAP-SOURCES.md" target="_blank" rel="noreferrer">{copy.sources}</a></p>
-      <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.drawHelp}</p><p>{copy.supportRules}</p></details>
+      <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.manpowerRules}</p><p>{copy.drawHelp}</p><p>{copy.supportRules}</p><p>{copy.capitulationRules}</p></details>
     </section>;
   }
 
@@ -175,14 +174,12 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
     <div className={styles.titleRow}><div><p className={styles.eyebrow}>{copy.eyebrow}</p><h1 id="world-title">{flagOf(viewer)} {nameOf(viewer)}</h1></div><p>{copy.calendar}</p></div>
     <section ref={arena} className={`${styles.arena}${wide ? ` ${styles.wide}` : ""}`} aria-label={copy.title}>
       <header className={styles.hud}>
-        <div className={styles.treasury} role="group" aria-label={copy.budget}>
-          <strong>{copy.money}: {money.format(live.money)}</strong><span>{copy.income} +{money.format(live.income)}{copy.perSecond}</span><span>{copy.upkeep} −{money.format(live.upkeep)}{copy.perSecond}</span>
+        <div className={styles.forces} role="group" aria-label={copy.forces}>
           <span>{copy.cities}: <b>{live.cityCount}</b></span><span>{copy.armies}: <b>{live.armyCount}</b></span><span>{copy.supply}: <b>{live.used}/{live.capacity}</b></span>
         </div>
         <div className={styles.date}><strong aria-label={copy.date}>{String(live.date)}</strong><span>{copy.nextMonth}: {countdown(live.monthIn)}</span></div>
         <table className={styles.scoreboard} aria-label={`${copy.total} / ${copy.dead}`}><thead><tr><th>{copy.total}</th><th>{copy.dead}</th></tr></thead><tbody><tr><td>{number.format(live.soldiers)}</td><td>{number.format(live.fallen)}</td></tr></tbody></table>
       </header>
-      {live.shortage > 0 && <p className={styles.warning} role="status">{copy.shortage}</p>}
       <div className={styles.commandBar}>
         <button disabled={!canCommand} onClick={() => battle.current?.selectAll()}>{copy.selectAll}</button>
         <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.deselect()}>{copy.clear}</button>
@@ -251,7 +248,7 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
       {message && <p className={styles.message} role="status">{message}</p>}
     </section>
     <div className={styles.bottomRow}><p className={styles.muted} role="status">{online ? copy.onlinePersistence : storageMessage || copy.autoSave}</p><p className={styles.muted}>{copy.history} <a href="/dot-front/WORLD-MAP-SOURCES.md" target="_blank" rel="noreferrer">{copy.sources}</a></p></div>
-    <details className={styles.help}><summary>{copy.events}</summary>{game.events.length ? <ol>{game.events.slice(-10).reverse().map(event => <li key={event.id}>{event.text}</li>)}</ol> : <p>{copy.noEvents}</p>}</details>
-    <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.drawHelp}</p><p>{copy.peaceIntro}</p><p>{copy.supportRules}</p><p>{copy.aiIntro}</p></details>
+    <details className={styles.help}><summary>{copy.events}</summary>{game.events.length ? <ol>{game.events.slice(0, 10).map(event => <li key={event.id}>{event.text}</li>)}</ol> : <p>{copy.noEvents}</p>}</details>
+    <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.manpowerRules}</p><p>{copy.drawHelp}</p><p>{copy.peaceIntro}</p><p>{copy.supportRules}</p><p>{copy.capitulationRules}</p><p>{copy.aiIntro}</p></details>
   </section>;
 }

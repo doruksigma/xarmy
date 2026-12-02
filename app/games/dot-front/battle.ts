@@ -13,7 +13,6 @@ import { landscapeCanvas, render, resize, viewOf } from "./render";
 import type { Box, Camera } from "./render";
 import { isSupplied } from "./territory";
 import { manpower, soldiersInUnit } from "./manpower";
-import { economySummary } from "./economy";
 
 export const GAME_SPEEDS = [0.5, 1, 2, 3] as const;
 const MAX_STEPS_PER_FRAME = 6;
@@ -51,7 +50,7 @@ export function summary(match: Match, picked: Set<number>, cityId: number | null
     enemyCities: match.cities.filter(item => item.owner && item.owner !== localTeam).length,
     playerPocketed: match.units.filter(unit => unit.team === localTeam && unit.pocketed).length,
     producingCities: producing.length, nextProductionIn,
-    armyKinds, economy: economySummary(match, localTeam),
+    armyKinds,
     support: {
       artilleryIn: Math.max(0, Math.ceil(SUPPORT_INTERVALS.artillery - supportClocks.artillery)),
       aircraftIn: Math.max(0, Math.ceil(SUPPORT_INTERVALS.aircraft - supportClocks.aircraft)),
@@ -280,7 +279,7 @@ export function startBattle(
       if (simulate) accumulator += delta * speed;
       else if (flashes.length) {
         // Animate guest effects between network snapshots without advancing
-        // the authoritative battle, production or economy clocks.
+        // the authoritative battle or production clocks.
         guestVisualAge += delta * speed;
         flashes = flashes.filter(flash => flash.expires > match.elapsed + guestVisualAge);
         dirty = true;

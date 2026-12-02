@@ -12,6 +12,8 @@ export type WorldCity = Point & {
 };
 export type WorldCountry = {
   id: string; money: number; shortage: number; artillery: number; aircraft: number; losses: number;
+  /** Optional so campaigns and room snapshots from before capitulation remain readable. */
+  capitulated?: boolean;
 };
 export type WorldWar = { a: string; b: string; at: number };
 export type WorldJustification = { from: string; to: string; started: number; readyAt: number };

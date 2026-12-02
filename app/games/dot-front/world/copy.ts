@@ -1,4 +1,4 @@
-import { CITY_PRODUCTION, SUPPORT_INTERVALS } from "../config";
+import { CAPITULATION_LOSS_PERCENT, CITY_PRODUCTION, SUPPORT_INTERVALS } from "../config";
 
 export const worldCopy = {
   soloMode: "Bota karşı · Ülkeni seç", onlineMode: "Online Dünya Seferi", onlineRoom: "Oda kodu",
@@ -25,7 +25,8 @@ export const worldCopy = {
   draw: "Harekât çiz", drawing: "Haritada orduların ilerleyeceği oku çiz. Okun ucundaki çizgi hedef cepheyi gösterir; ordular bu cepheye yan yana yayılır.",
   drawHelp: "Ordu seç → Harekât çiz → haritada oku çiz. Birlikler ortak saldırı yönünde ayrı şeritlere yayılır. Tarafsız ülkelere saldırmak için önce savaş ilan et.",
   selected: "Seçili ordu", selectedStrength: "Seçili asker", total: "Toplam asker", dead: "Ölen", cities: "Şehir", armies: "Ordu", supply: "İkmal",
-  money: "Para", income: "Gelir", upkeep: "Bakım", budget: "Ülke bütçesi", perSecond: "/sn", shortage: "Para yetersiz; karşılanamayan bakım nedeniyle birliklerin gücü azalıyor.",
+  manpowerRules: "Haritadaki beyaz sayılar ülkelerin bütün yaşayan birliklerindeki toplam asker gücüdür; kamera dışında kalan birlikler de sayılır. Sayı hasarla azalır, takviyeyle artar. Sağ üstte kendi ülkenin toplamı ve kayıpları bulunur. Yakınlaştırarak küçük ülkelerin sayılarını görebilirsin.",
+  forces: "Şehirler ve ordular",
   date: "Tarih", nextMonth: "Sonraki aya", seconds: "sn", pause: "Duraklat", paused: "Sefer duraklatıldı", resume: "Devam Et", speed: "Oyun hızı",
   save: "Seferi kaydet", saving: "Kaydediliyor…", saved: "Sefer bu tarayıcıya kaydedildi.", noSave: "Sefer kaydedilemedi; oynamaya devam edebilirsin.", loading: "Dünya kaydı kontrol ediliyor…",
   full: "Tam ekran", exitFull: "Geniş görünümü kapat", sound: "Ses", soundOn: "Sesi kapat", soundOff: "Sesi aç",
@@ -35,6 +36,7 @@ export const worldCopy = {
   justificationStarted: "Savaş gerekçesi hazırlanıyor.", warDeclared: "Savaş ilan edildi. Artık düşman topraklarına ilerleyebilirsin.",
   support: "Otomatik destek", artillery: "Topçu", aircraft: "Uçak", light: "Hafif", heavy: "Zırhlı", next: "Sonraki", readySupport: "Hazır / bekliyor",
   supportRules: `Şehirler ${CITY_PRODUCTION} oyun saniyesinde ordu üretir. Ülke başına ${SUPPORT_INTERVALS.artillery} saniyede 1 topçu ve ${SUPPORT_INTERVALS.aircraft} saniyede 1 uçak arka şehirlerden gelir; yeterli ikmal gerekir. Topçu bir salvoda patlama alanındaki en fazla 5 düşman kara ordusunu yok eder. Uçaklar otomatik bombalar ve uçuş sırasında güç kaybeder.`,
+  capitulationRules: `Başlangıç toprağının %${CAPITULATION_LOSS_PERCENT}'ini kaybeden ülke tamamen düşer. Kalan toprakları ve şehirleri ele geçiren tarafa katılır; yenilen ülkenin orduları yok olur, taraf değiştirmez. Oran şehir sayısından değil başlangıçta sahip olunan kara alanından hesaplanır; başka ülkelerde kazanılan topraklar bu kaybı telafi etmez.`,
   events: "Dünyadan haberler", noEvents: "Dünya barışla başlıyor.", help: "Kontroller ve kurallar", flag: "Bayrak", city: "Seçili şehir", ownedBy: "Kontrol eden", sendHere: "Buraya gönder",
   won: "Sefer kazanıldı", lost: "Sefer sona erdi", drawResult: "Sefer berabere bitti", result: "Sefer sonucu", menu: "Ülke seçimine dön", returnGame: "Oyuna dön",
   autoSave: "15 saniyede bir otomatik kayıt · Sekme gizlenince duraklatma", months: ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"],

@@ -3,6 +3,8 @@ import type { Point } from "../config";
 import { battlePlanGeometry, battlePlanWidth } from "../battle-plan";
 import { countries, cities as atlasCities, countryIndexById, data, initialOwners, CELL, COLS, ROWS, WORLD_WIDTH, WORLD_HEIGHT } from "./geography";
 import type { WorldGame, WorldUnit, WorldFlash } from "./types";
+import { worldArmyTotalLabels } from "./army-total-labels";
+import type { WorldArmyTotalLabel } from "./army-total-labels";
 
 export type Camera = Point & { zoom: number };
 export type View = { width: number; height: number; scale: number; x: number; y: number };
@@ -160,6 +162,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   let backdropKey = "", decorationKey = "", labelKey = "", cityStamp = 0;
   const labelCityIds: string[] = [], labelCityOwners: string[] = [];
   const drawings = countries.map(countryDrawing), drawingById = new Map(drawings.map(drawing => [drawing.id, drawing]));
+  const armyAnchors = drawings.map(drawing => ({ ...drawing.anchor, country: drawing.id, area: drawing.area }));
   const orderedLabels = [...drawings].sort((a, b) => b.area - a.area);
   const overlayImage = overlayContext.createImageData(COLS, ROWS);
   const previousOwners = new Uint16Array(initialOwners.length);
@@ -259,9 +262,11 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     if (width > 0 && height > 0) ctx.drawImage(source, bounds.left / CELL, bounds.top / CELL, width / CELL, height / CELL,
       bounds.left, bounds.top, width, height);
   }
-  function drawLabels(ctx: CanvasRenderingContext2D, view: View, bounds: Bounds, selectedCountry: string | null) {
+  function drawLabels(ctx: CanvasRenderingContext2D, view: View, bounds: Bounds, selectedCountry: string | null, armyLabels: readonly WorldArmyTotalLabel[]) {
     const occupied: Bounds[] = [];
+    const totalCountries = new Set(armyLabels.map(label => label.country));
     for (const drawing of orderedLabels) {
+      if (totalCountries.has(drawing.id)) continue;
       const country = countryById.get(drawing.id)!;
       let anchor = drawing.anchor;
       if (!inside(anchor, bounds)) {
@@ -276,7 +281,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       const width = ctx.measureText(label).width * view.scale;
       const px = anchor.x * view.scale + view.x, py = anchor.y * view.scale + view.y;
       const box = { left: px - width / 2 - 6, right: px + width / 2 + 6, top: py - size, bottom: py + size / 2 };
-      if (box.left < 4 || box.right > view.width - 4 || box.top < 4 || box.bottom > view.height - 4 || occupied.some(other => overlaps(box, other))) continue;
+      if (box.left < 4 || box.right > view.width - 4 || box.top < 4 || box.bottom > view.height - 4 || occupied.some(other => overlaps(box, other)) ||
+        armyLabels.some(total => overlaps(box, total.bounds))) continue;
       occupied.push(box); ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.strokeStyle = "#24382dcc"; ctx.lineWidth = 2.6 / view.scale; ctx.strokeText(label, anchor.x, anchor.y);
       ctx.fillStyle = PAPER; ctx.fillText(label, anchor.x, anchor.y);
@@ -327,7 +333,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     else context.clearRect(0, 0, view.width, view.height);
     context.save(); context.translate(view.x, view.y); context.scale(view.scale, view.scale);
   }
-  function updateViewports(game: WorldGame | null, view: View, bounds: Bounds, countryId: string | null, enemies: ReadonlySet<string>) {
+  function updateViewports(game: WorldGame | null, view: View, bounds: Bounds, countryId: string | null, enemies: ReadonlySet<string>, armyLabels: readonly WorldArmyTotalLabel[]) {
     const cameraKey = `${canvas.width}:${canvas.height}:${view.width}:${view.height}:${view.x}:${view.y}:${view.scale}:${baseKey}`;
     if (backdropKey !== cameraKey) {
       prepareViewport(backdrop, backdropContext, view, true);
@@ -361,10 +367,11 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       }
     }
     if (citiesChanged) cityStamp++;
-    const nextLabelKey = `${selectedKey}:${game?.id ?? "setup"}:${cityStamp}`;
+    const totalKey = armyLabels.map(label => `${label.country}:${label.x}:${label.y}:${label.fontSize}:${label.text.length}`).join(";");
+    const nextLabelKey = `${selectedKey}:${game?.id ?? "setup"}:${cityStamp}:${totalKey}`;
     if (labelKey !== nextLabelKey) {
       prepareViewport(labels, labelContext, view, false);
-      drawLabels(labelContext, view, bounds, countryId); drawCities(labelContext, game, view, bounds, enemies);
+      drawLabels(labelContext, view, bounds, countryId, armyLabels); drawCities(labelContext, game, view, bounds, enemies);
       labelContext.restore(); labelKey = nextLabelKey;
     }
   }
@@ -412,10 +419,10 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     map.strokeStyle = "#fff2bf"; map.lineWidth = WORLD_WIDTH / mini.width;
     map.strokeRect(-view.x / view.scale, -view.y / view.scale, view.width / view.scale, view.height / view.scale);
   }
-  function paintMap(game: WorldGame | null, view: View, countryId: string | null) {
+  function paintMap(game: WorldGame | null, view: View, countryId: string | null, armyLabels: readonly WorldArmyTotalLabel[] = []) {
     const enemies = enemiesFor(game), bounds = boundsOf(view);
     updateBase(game, enemies); if (game) updateTerritory(game, enemies);
-    updateViewports(game, view, bounds, countryId, enemies);
+    updateViewports(game, view, bounds, countryId, enemies, armyLabels);
     ctx.setTransform(canvas.width / Math.max(1, view.width), 0, 0, canvas.height / Math.max(1, view.height), 0, 0);
     ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
     ctx.drawImage(backdrop, 0, 0, backdrop.width, backdrop.height, 0, 0, view.width, view.height);
@@ -434,7 +441,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     paint(game: WorldGame, view: View, selected: ReadonlySet<number>, countryId: string | null, box: Box | null,
       preview: readonly Point[], flashes: readonly WorldFlash[]) {
       if (disposed) return;
-      const { enemies, bounds } = paintMap(game, view, countryId);
+      const armyLabels = worldArmyTotalLabels(game, view, viewerFor(game)!, countryId, armyAnchors);
+      const { enemies, bounds } = paintMap(game, view, countryId, armyLabels);
       let painted = 0;
       for (const plan of plansFor(game, selected)) if (overlaps(plan.bounds, bounds)) { drawPlan(ctx, plan, view.scale, false); if (++painted >= 8) break; }
       for (let layer = 0; layer < 2; layer++) for (const unit of game.units) {
@@ -452,6 +460,17 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
         ctx.stroke(); circle(ctx, flash.to, (support ? 4 + (1 - remaining) * 7 : 2) / view.scale); ctx.stroke();
       }
       ctx.globalAlpha = 1;
+      for (const label of armyLabels) {
+        ctx.save(); ctx.translate((label.x - view.x) / view.scale, (label.y - view.y) / view.scale); ctx.rotate(label.angle);
+        ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+        ctx.font = `700 ${label.fontSize / view.scale}px monospace`;
+        ctx.strokeStyle = "#18211bd9"; ctx.lineWidth = 3.5 / view.scale; ctx.strokeText(label.text, 0, 7 / view.scale);
+        ctx.fillStyle = "#ffffff"; ctx.fillText(label.text, 0, 7 / view.scale);
+        ctx.font = `600 ${10 / view.scale}px sans-serif`; ctx.lineWidth = 2.5 / view.scale;
+        const captionY = -(label.fontSize * .5 + 4) / view.scale;
+        ctx.strokeText(label.name, 0, captionY); ctx.fillText(label.name, 0, captionY);
+        ctx.restore();
+      }
       if (preview.length > 1) {
         if (previewPoints !== preview || previewCount !== selected.size) {
           previewPoints = preview; previewCount = selected.size;

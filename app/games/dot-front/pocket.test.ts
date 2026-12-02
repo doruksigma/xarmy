@@ -6,6 +6,7 @@ import type { Match } from "./engine";
 import { isSupplied, TERRITORY_COLS, TERRITORY_SPACING, territoryCell, territoryOwner } from "./territory";
 import { passable, tileAt } from "./terrain";
 import { validMatch } from "./storage";
+import { disconnectRearSupply } from "./test-fixtures";
 
 function advance(state: Match, seconds: number, dt = STEP) {
   for (let tick = 0; tick < Math.round(seconds / dt); tick++) step(state, dt, [], () => {});
@@ -73,9 +74,9 @@ test("one open friendly corridor prevents capture until an enemy physically seal
 
 test("supply isolation without a grounded captor retains its grace period and paused city timer", () => {
   const { state, city, blue, red } = fixture();
-  state.territory.owners = state.territory.owners.map(owner => owner ? 3 - owner : 0);
-  state.territory.revision++;
-  Object.assign(blue, { x: 100.5, y: 45.5 }); Object.assign(red, { x: 40.5, y: 45.5 });
+  const original = [...state.territory.owners];
+  disconnectRearSupply(state);
+  Object.assign(blue, { x: 40.5, y: 45.5 }); Object.assign(red, { x: 100.5, y: 45.5 });
   city.build!.elapsed = CITY_PRODUCTION - 5;
   advance(state, POCKET_GRACE);
   assert.equal(state.units.includes(blue), true); assert.ok(Math.abs(blue.hp - units.light.hp) < 1e-7);
@@ -83,7 +84,7 @@ test("supply isolation without a grounded captor retains its grace period and pa
   advance(state, 2);
   assert.ok(Math.abs(blue.hp - units.light.hp + POCKET_DAMAGE * 2) < 1e-7);
   const hp = blue.hp;
-  state.territory.owners = state.territory.owners.map(owner => owner ? 1 : 0); state.territory.revision++;
+  state.territory.owners = original; state.territory.revision++;
   advance(state, STEP); assert.equal(blue.pocketed, false); assert.equal(blue.pocketTime, 0);
   advance(state, 1); assert.equal(blue.hp, hp);
 });

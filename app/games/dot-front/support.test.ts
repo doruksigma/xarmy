@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { disconnectRearSupply } from "./test-fixtures";
 import { AIRCRAFT_DECAY, ARTILLERY_TARGET_LIMIT, GROUND_AIR_DAMAGE, HEIGHT, STEP, SUPPORT_INTERVALS, WIDTH, dist, units } from "./config";
 import type { Kind, Team } from "./config";
 import { canTraverse, commandUnit, createMatch, frontlinePoint, step, supply, supportSourceCity } from "./engine";
@@ -180,7 +181,7 @@ test("a ready support clock waits for capacity and never banks multiple missed r
 test("support clocks freeze without a supplied rear city and preserve their progress when it returns", () => {
   const state = createMatch("normal", "support-disconnected", true, "plains");
   state.support[0] = { artillery: 59, aircraft: 5 };
-  state.territory.owners = state.territory.owners.map(owner => owner ? 3 - owner : 0); state.territory.revision++;
+  disconnectRearSupply(state);
   advance(state, 2, true); assert.deepEqual(state.support[0], { artillery: 59, aircraft: 5 });
   state.territory = createTerritory(state.map); const first = state.nextId;
   advance(state, 1, true);

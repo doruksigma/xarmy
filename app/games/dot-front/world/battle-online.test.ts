@@ -112,7 +112,7 @@ function battle(t: TestContext, options: WorldBattleOptions = {}) {
 }
 const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} differs from ${expected}`);
 
-test("world guest RAF renders and pans but never advances authoritative time, recruitment, aircraft health or economy", t => {
+test("world guest RAF renders and pans but never advances authoritative time, recruitment or aircraft health", t => {
   const f = battle(t), before = structuredClone(f.game);
   f.controller.setSpeed(3); f.runFrame(100); const initialView = { ...f.canvas.drawnView };
   f.canvas.focus(); f.canvas.emit("keydown", { key: "d" });
@@ -122,7 +122,7 @@ test("world guest RAF renders and pans but never advances authoritative time, re
   assert.ok(f.canvas.paints >= 6); assert.equal(f.frames.size, 1);
   assert.deepEqual(f.game, before, "only received host snapshots may advance a guest's game");
   assert.equal(f.saves.length, 0, "the guest renderer does not run host periodic simulation saves");
-  assert.equal(f.latest().money, 4321); assert.equal(f.latest().armyCount, 2); assert.equal(f.latest().selectedCountry, "turkey");
+  assert.equal("money" in f.latest(), false); assert.equal(f.latest().armyCount, 2); assert.equal(f.latest().selectedCountry, "turkey");
 });
 
 test("world guest pointer selection and all order controls relay only the guest armies without optimistic engine mutations", t => {
@@ -179,7 +179,7 @@ test("snapshot refresh preserves the attached game and canonical host while refr
   f.controller.refresh(); f.controller.refresh(); f.runFrame(400);
   assert.equal(f.game, attached); assert.equal(f.game.player, "germany"); assert.deepEqual(f.game.humanCountries, ["germany", "turkey"]);
   assert.deepEqual(f.game, beforeRefresh, "refresh is a read-only presentation update, including duplicate snapshots");
-  assert.equal(f.latest().money, 123); assert.equal(f.latest().cityCount, 0); assert.equal(f.latest().armyCount, 1);
+  assert.equal("money" in f.latest(), false); assert.equal(f.latest().cityCount, 0); assert.equal(f.latest().armyCount, 1);
   assert.equal(f.latest().selectedCount, 1); assert.equal(f.latest().selectedKinds.light, 0); assert.equal(f.latest().selectedKinds.aircraft, 1);
   f.controller.stance("hold"); assert.deepEqual(f.commands.at(-1), { kind: "stance", ids: [2], stance: "hold" });
   f.game.result = "won"; f.controller.refresh(); assert.equal(f.latest().result, "lost");

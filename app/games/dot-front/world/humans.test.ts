@@ -101,6 +101,7 @@ test("two-human elimination is host-relative, simultaneous elimination draws, an
   const cityless = fixture(); for (const city of cityless.cities) if (city.owner === "france") city.owner = "germany";
   stepWorld(cityless, .1); assert.equal(cityless.result, null, "living guest armies keep fighting after their final city falls");
   cityless.countries.france.money = 123; cityless.countries.germany.money = 456;
-  assert.equal(summaryWorld(cityless, new Set(), "france").money, 123); assert.equal(summaryWorld(cityless).money, 456);
+  assert.equal("money" in summaryWorld(cityless, new Set(), "france"), false);
+  assert.equal("money" in summaryWorld(cityless), false);
   assert.throws(() => summaryWorld(cityless, new Set(), "missing"));
 });

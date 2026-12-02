@@ -5,7 +5,7 @@ import type { MapId } from "./terrain";
 import { frontDirection, frontSlots } from "./front";
 import { advanceTerritory, createTerritory, isSupplied, resolveEnclosures, suppliedCells, territoryCell, territoryOwner, TERRITORY_COLS, TERRITORY_ROWS, TERRITORY_SPACING } from "./territory";
 import type { Territory } from "./territory";
-import { advanceEconomy } from "./economy";
+import { homelandLoss } from "./capitulation";
 import { createBattlePlan } from "./battle-plan";
 import type { BattlePlanData } from "./battle-plan";
 
@@ -26,6 +26,7 @@ export type City = Point & {
 };
 export type Stance = "attack" | "defend";
 export type Result = "won" | "lost" | "draw";
+/** Inert compatibility data for saved v8 matches and existing online clients. */
 export type EconomyState = { money: number; shortage: number };
 export type SupportState = { artillery: number; aircraft: number };
 export type Match = {
@@ -798,16 +799,61 @@ function updatePockets(match: Match, dt: number) {
   }
 }
 
+/** Resolve both sides from one ownership snapshot before handing over land.
+ * A simultaneous collapse is a draw, never a winner chosen by iteration order. */
+function resolveCapitulation(match: Match, captured: Set<number>): boolean {
+  const [blue, red] = homelandLoss(match);
+  if (!blue.capitulated && !red.capitulated) return false;
+  const defeated = (team: Team) => team === 1 ? blue.capitulated : red.capitulated;
+  const winner: Team | null = blue.capitulated && red.capitulated ? null : blue.capitulated ? 2 : 1;
+  if (winner) {
+    let changed = false;
+    for (let cell = 0; cell < match.territory.owners.length; cell++) {
+      if (match.territory.owners[cell] && match.territory.owners[cell] !== winner) {
+        match.territory.owners[cell] = winner;
+        changed = true;
+      }
+    }
+    if (changed) match.territory.revision = (match.territory.revision + 1) & 0x7fffffff;
+  }
+  for (const city of match.cities) {
+    if (!city.owner || !defeated(city.owner)) continue;
+    if (winner) captureCity(match, city, winner, captured);
+    else {
+      city.owner = 0;
+      city.build = null;
+      city.repeat = false;
+      city.capturing = 0;
+      city.progress = 0;
+      city.rally = null;
+    }
+  }
+  // Clear every unfinished capture, including one aimed at a surviving city.
+  for (const city of match.cities) if (city.capturing && defeated(city.capturing)) {
+    city.capturing = 0;
+    city.progress = 0;
+  }
+  for (const unit of match.units) if (defeated(unit.team)) unit.hp = 0;
+  removeDead(match);
+  for (const team of [1, 2] as const) if (defeated(team)) {
+    match.shortage[team - 1] = 0;
+    match.support[team - 1] = { artillery: 0, aircraft: 0 };
+  }
+  match.result = winner === 1 ? "won" : winner === 2 ? "lost" : "draw";
+  return true;
+}
+
 export function step(match: Match, dt: number, flashes: Flash[], decide: (match: Match) => void) {
   if (match.result || !Number.isFinite(dt) || dt <= 0) return;
   match.elapsed += dt;
   const captured = new Set<number>();
+  if (resolveCapitulation(match, captured)) return;
   takeEnclosures(match, captured);
+  if (resolveCapitulation(match, captured)) return;
   updatePockets(match, 0);
   autoFront(match);
   decide(match);
   autoSupport(match);
-  advanceEconomy(match, dt);
   for (const unit of match.units) if (unit.kind === "aircraft") {
     unit.hp = Math.max(0, unit.hp - AIRCRAFT_DECAY * dt);
     if (unit.hp < 1e-7) unit.hp = 0;
@@ -818,6 +864,7 @@ export function step(match: Match, dt: number, flashes: Flash[], decide: (match:
   separate(match, dt);
   advanceTerritory(match);
   takeEnclosures(match, captured);
+  if (resolveCapitulation(match, captured)) return;
   updatePockets(match, dt);
   removeDead(match);
   takeCities(match, new UnitIndex(match.units), dt, captured);
@@ -828,6 +875,7 @@ export function step(match: Match, dt: number, flashes: Flash[], decide: (match:
   takeEnclosures(match, captured);
   updatePockets(match, 0);
   removeDead(match);
+  if (resolveCapitulation(match, captured)) return;
   const survives = (team: Team) => match.cities.some((city) => city.owner === team) ||
     match.units.some((unit) => unit.team === team);
   const blue = survives(1);

@@ -314,7 +314,7 @@ export default function OnlineClient({ initialMap, sound, soundMix, onSoundChang
       {notice && <p className={styles.note} role="status">{notice}</p>}
       <p className={styles.note}>{copy.onlineRules}</p>
       <p className={styles.note}>{copy.openingComposition} · {copy.openingArmoredCities}</p>
-      <p className={styles.note}>{copy.openingSupport} · {copy.openingEconomy}</p>
+      <p className={styles.note}>{copy.openingSupport} · {copy.openingCapitulation}</p>
       <p className={styles.note}>{copy.automaticRecruitment} · {copy.onlineSave}</p>
     </div>
   </section>;

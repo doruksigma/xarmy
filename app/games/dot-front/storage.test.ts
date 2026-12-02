@@ -10,6 +10,7 @@ import {
 import { getMap, mapIds, passable } from "./terrain";
 import type { MapId } from "./terrain";
 import { advanceTerritory, createTerritory, isSupplied, TERRITORY_COLS, TERRITORY_ROWS, territoryOwner } from "./territory";
+import { disconnectRearSupply } from "./test-fixtures";
 
 function replaceGlobal(context: TestContext, name: string, value: unknown) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -663,8 +664,7 @@ test("disconnected supply timers resume exactly when neither side has a grounded
   state.units = [blue, red]; state.elapsed = 30;
   for (const unit of state.units) commandUnit(state, unit.id, { mode: "hold" });
   blue.x = 100.5; blue.y = 80.5; red.x = 40.5; red.y = 80.5;
-  state.territory.owners = state.territory.owners.map(owner => owner === 1 ? 2 : owner === 2 ? 1 : 0);
-  state.territory.revision++;
+  disconnectRearSupply(state);
   assert.equal(isSupplied(state, 1, blue), false); assert.equal(isSupplied(state, 2, red), false);
   blue.pocketed = true; blue.pocketTime = 19.75;
   const beforeHp = blue.hp;

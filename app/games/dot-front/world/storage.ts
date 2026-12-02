@@ -67,6 +67,7 @@ export function validWorld(value: unknown): value is WorldGame {
       const state = game.countries[id];
       if (!object(state) || state.id !== id || !number(state.money) || state.money > Number.MAX_SAFE_INTEGER ||
         !number(state.shortage) || state.shortage > game.elapsed + EPSILON || !integer(state.losses) ||
+        ("capitulated" in state && typeof state.capitulated !== "boolean") ||
         !number(state.artillery) || state.artillery > SUPPORT_INTERVALS.artillery ||
         !number(state.aircraft) || state.aircraft > SUPPORT_INTERVALS.aircraft) return false;
     }
@@ -92,14 +93,15 @@ export function validWorld(value: unknown): value is WorldGame {
       const original = cityMetadata.get(city.id);
       if (!original || city.name !== original.name || city.home !== original.country || city.x !== original.x || city.y !== original.y ||
         city.terrain !== original.terrain || city.port !== Boolean(original.port)) return false;
-      if (city.capturing === null ? city.progress !== 0 : !country(city.capturing) || city.capturing === city.owner || !wars.has(pair(city.owner, city.capturing))) return false;
+      if (city.capturing === null ? city.progress !== 0 : !country(city.capturing) || city.capturing === city.owner ||
+        game.countries[city.capturing].capitulated || !game.countries[city.owner].capitulated && !wars.has(pair(city.owner, city.capturing))) return false;
       seenCities.add(city.id);
     }
     if (!Array.isArray(game.units) || game.units.length > MAX_WORLD_UNITS) return false;
     const unitIds = new Set<number>();
     for (const unit of game.units) {
       if (!object(unit) || !integer(unit.id) || unit.id < 1 || unit.id >= game.nextId || unitIds.has(unit.id) ||
-        !country(unit.country) || !Object.hasOwn(units, unit.kind) || !number(unit.hp) || unit.hp <= 0 || unit.hp > units[unit.kind].hp ||
+        !country(unit.country) || game.countries[unit.country].capitulated || !Object.hasOwn(units, unit.kind) || !number(unit.hp) || unit.hp <= 0 || unit.hp > units[unit.kind].hp ||
         !number(unit.cooldown) || !number(unit.replan) || !number(unit.nextOrder) || typeof unit.pocketed !== "boolean" ||
         !["manual", "attack", "defend"].includes(unit.stance)) return false;
       const flying = unit.kind === "aircraft", position = flying ? point : landPoint;
