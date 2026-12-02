@@ -194,9 +194,11 @@ test("AI rescue intentions never resurrect soldiers eliminated by a completed en
 test("AI cannot produce an ordinary city reinforcement before sixty simulation seconds", () => {
   const match = fixture([soldier(1, 2, 110.5, 16.5)], [city(0, 2, 110.5, 16.5), city(1, 1, 15.5, 70.5)]);
   const nextId = match.nextId;
-  advance(match, CITY_PRODUCTION - STEP);
+  // Isolate the ground timer: this single city's five supply points cannot
+  // also satisfy repeated aircraft and their fairly reserved production turn.
+  advance(match, CITY_PRODUCTION - STEP, true);
   assert.ok(!match.units.some(unit => unit.id >= nextId && (unit.kind === "light" || unit.kind === "heavy")));
-  advance(match, STEP);
+  advance(match, STEP, true);
   assert.ok(match.units.some((unit) => unit.team === 2 && unit.id >= nextId && (unit.kind === "light" || unit.kind === "heavy")));
 });
 
@@ -213,15 +215,20 @@ test("Normal AI attacks and occupies land by four minutes, then converts support
   let cityGains = 0;
   for (const map of mapIds) {
     const match = createMatch("normal", `ai-${map}`, false, map);
-    let shots = 0;
+    let shots = 0, peakOccupation = 0;
+    const occupiedEnemyLand = () => match.territory.owners.reduce((sum, owner, cell) =>
+      sum + Number(owner === 2 && cell % TERRITORY_COLS < TERRITORY_COLS / 2), 0);
     for (let i = 0; i < Math.round(240 / STEP); i++) {
       const effects: Parameters<typeof step>[2] = []; step(match, STEP, effects, decide);
       shots += effects.filter(effect => effect.team === 2).length;
+      if ((i + 1) % Math.round(1 / STEP) === 0) peakOccupation = Math.max(peakOccupation, occupiedEnemyLand());
     }
-    const occupation = match.territory.owners.reduce((sum, owner, cell) => sum + Number(owner === 2 && cell % TERRITORY_COLS < TERRITORY_COLS / 2), 0);
     assert.ok(shots >= 25, `${map}: actual shots fired, not only an attack flag`);
     assert.ok(match.report.fallen >= 3, `${map}: attacks cause real blue casualties`);
-    assert.ok(occupation >= 80, `${map}: physical enemy-land occupation advances`);
+    // A genuine advance may be partially retaken by the defender's fair
+    // reinforcement queue. Require proven progress plus a surviving foothold.
+    assert.ok(peakOccupation >= 80, `${map}: physical enemy-land occupation advances`);
+    assert.ok(occupiedEnemyLand() > 0, `${map}: attacks retain a foothold after counterattacks`);
     assert.ok(match.units.every(unit => unit.kind === "aircraft"
       ? unit.x >= 0 && unit.y >= 0 && unit.x < 144 && unit.y < HEIGHT
       : passable(unit, map)), `${map}: ground remains on terrain and aircraft remain inside the world`);

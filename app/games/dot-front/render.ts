@@ -12,6 +12,7 @@ import type { FrontStrength } from "./front-strength";
 import { copy } from "./copy";
 import { battlePlanGeometry, battlePlanWidth } from "./battle-plan";
 import { armyTotalLabels } from "./army-total-labels";
+import type { ArmyTotalLabel } from "./army-total-labels";
 
 export const colors = ["#858b8d", "#3700ff", "#ff0000"];
 const terrainColors = { field: "#a4c242", forest: "#38802f", rock: "#8c9089", water: "#2997f9", bridge: "#c5b57e" };
@@ -27,6 +28,17 @@ export function viewOf(width: number, height: number, camera: Camera): View {
   return { width, height, scale, x: width / 2 - camera.x * scale, y: height / 2 - camera.y * scale };
 }
 export const toWorld = (view: View, point: Point) => ({ x: (point.x - view.x) / view.scale, y: (point.y - view.y) / view.scale });
+/** Reserve DOM overlays in the same CSS-pixel coordinates used for map labels.
+ * Read the persistent minimap element even when its raster update is skipped. */
+export function canvasOverlayBounds(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement, view: Pick<View, "width" | "height">): Bounds[] {
+  const area = canvas.getBoundingClientRect(), panel = overlay.getBoundingClientRect();
+  if (area.width <= 0 || area.height <= 0 || panel.width <= 0 || panel.height <= 0) return [];
+  const sx = view.width / area.width, sy = view.height / area.height;
+  const left = Math.max(0, (panel.left - area.left) * sx), top = Math.max(0, (panel.top - area.top) * sy);
+  const right = Math.min(view.width, (panel.left + panel.width - area.left) * sx);
+  const bottom = Math.min(view.height, (panel.top + panel.height - area.top) * sy);
+  return right > left && bottom > top ? [{ left, top, right, bottom }] : [];
+}
 const troopSizes = { light: [.48, 5.5], heavy: [.65, 7.5], artillery: [.68, 8], aircraft: [.82, 10] } as const;
 const troopRadius = (unit: Unit, scale: number) => {
   const size = troopSizes[unit.kind];
@@ -426,7 +438,8 @@ function visibleFrontAnchor(group: FrontStrength, view: View, bounds: Bounds): P
   }
   return best;
 }
-function drawFrontStrength(ctx: CanvasRenderingContext2D, match: Match, field: FrontField, view: View, bounds: Bounds) {
+function drawFrontStrength(ctx: CanvasRenderingContext2D, match: Match, field: FrontField, view: View, bounds: Bounds,
+  reserved: readonly Bounds[] = []) {
   const groups = frontStrength(match, field).flatMap(group => {
     const anchor = visibleFrontAnchor(group, view, bounds);
     return anchor && group.formations ? [{ group, anchor }] : [];
@@ -444,11 +457,17 @@ function drawFrontStrength(ctx: CanvasRenderingContext2D, match: Match, field: F
     const px = anchor.x * view.scale + view.x, py = anchor.y * view.scale + view.y;
     const left = Math.round(Math.max(6, Math.min(view.width - width - 6, px - width / 2)));
     let chosen: Bounds | undefined;
-    for (const preferredTop of [py - height - 10, py + 10]) {
+    for (const preferredTop of [py - height - 10, py + 10, py - height - 54, py + 54,
+      py - height - 98, py + 98, 6, view.height - height - 6]) {
       const top = Math.round(Math.max(6, Math.min(view.height - height - 6, preferredTop)));
-      const box = { left, top, right: left + width, bottom: top + height };
-      if (occupied.some(other => box.left < other.right + 6 && box.right > other.left - 6 && box.top < other.bottom + 6 && box.bottom > other.top - 6)) continue;
-      chosen = box; break;
+      for (const offset of [0, -48, 48, -96, 96]) {
+        const candidateLeft = Math.max(6, Math.min(view.width - width - 6, left + offset));
+        const box = { left: candidateLeft, top, right: candidateLeft + width, bottom: top + height };
+        if (occupied.some(other => box.left < other.right + 6 && box.right > other.left - 6 && box.top < other.bottom + 6 && box.bottom > other.top - 6)) continue;
+        if (reserved.some(other => box.left < other.right + 4 && box.right > other.left - 4 && box.top < other.bottom + 4 && box.bottom > other.top - 4)) continue;
+        chosen = box; break;
+      }
+      if (chosen) break;
     }
     if (!chosen) continue;
     occupied.push(chosen);
@@ -474,8 +493,18 @@ function drawFrontStrength(ctx: CanvasRenderingContext2D, match: Match, field: F
   return occupied;
 }
 
-function drawArmyTotals(ctx: CanvasRenderingContext2D, match: Match, view: View, reserved: readonly Bounds[]) {
-  for (const label of armyTotalLabels(match, view, reserved)) {
+function drawArmyTotals(ctx: CanvasRenderingContext2D, view: View, labels: readonly ArmyTotalLabel[]) {
+  for (const label of labels) {
+    // Thin screen-edge territory gets a readable callout with a real land
+    // anchor. The number never follows or describes an individual formation.
+    if (Math.hypot(label.x - label.anchor.x, label.y - label.anchor.y) > 1) {
+      const end = { x: Math.max(label.bounds.left, Math.min(label.bounds.right, label.anchor.x)),
+        y: Math.max(label.bounds.top, Math.min(label.bounds.bottom, label.anchor.y)) };
+      ctx.beginPath(); ctx.moveTo((label.anchor.x - view.x) / view.scale, (label.anchor.y - view.y) / view.scale);
+      ctx.lineTo((end.x - view.x) / view.scale, (end.y - view.y) / view.scale);
+      ctx.strokeStyle = "#18211bd9"; ctx.lineWidth = 3 / view.scale; ctx.stroke();
+      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1 / view.scale; ctx.stroke();
+    }
     ctx.save();
     ctx.translate((label.x - view.x) / view.scale, (label.y - view.y) / view.scale);
     ctx.rotate(label.angle);
@@ -561,6 +590,7 @@ export function render(
   canvas: HTMLCanvasElement, mini: HTMLCanvasElement | null, terrain: HTMLCanvasElement,
   view: View, match: Match, selected: Set<number>, selectedCity: number | null, flashes: Flash[], box: Box | null,
   routePreview: readonly Point[] = [], effectTime = match.elapsed,
+  reservedOverlays: readonly Bounds[] = [],
 ) {
   // A restored match always paints its own map, even if a caller supplies an old cache.
   if (terrain.dataset.dotFrontMap !== match.map) terrain = landscapeCanvas(match.map);
@@ -692,8 +722,9 @@ export function render(
   ctx.globalAlpha = 1;
   const preview = previewPlanDrawing(routePreview, selected.size);
   if (preview) drawPlan(ctx, preview, view.scale, true);
-  const frontBadges = drawFrontStrength(ctx, match, field, view, bounds);
-  drawArmyTotals(ctx, match, view, frontBadges);
+  const armyLabels = armyTotalLabels(match, view, reservedOverlays);
+  drawFrontStrength(ctx, match, field, view, bounds, [...reservedOverlays, ...armyLabels.map(label => label.bounds)]);
+  drawArmyTotals(ctx, view, armyLabels);
   ctx.restore();
   ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
   if (box) {

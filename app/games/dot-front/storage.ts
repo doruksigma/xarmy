@@ -97,6 +97,8 @@ function validVersion(value: unknown, version: 2 | 3 | 4 | 5 | 6 | 7 | 8): boole
       !integer(m.nextCommanderId) || m.nextCommanderId < 1)) return false;
     const layout = getMap(m.map).cities;
     if (m.cities.length !== layout.length) return false;
+    if (Object.hasOwn(m, "productionCursor") && (!Array.isArray(m.productionCursor) || m.productionCursor.length !== 2 ||
+      !denseEvery(m.productionCursor, cursor => integer(cursor) && cursor < layout.length + 2))) return false;
     const validPoint = (value: Point | null | undefined) => point(value, m.map);
     const validOrder = (order: Order | null | undefined, flying = false) => Boolean(order &&
       (!Object.hasOwn(order, "plan") || version === 8 && order.mode === "route" && validRoutePlan((order as { plan?: unknown }).plan)) && (

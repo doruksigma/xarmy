@@ -29,12 +29,15 @@ export type Result = "won" | "lost" | "draw";
 /** Inert compatibility data for saved v8 matches and existing online clients. */
 export type EconomyState = { money: number; shortage: number };
 export type SupportState = { artillery: number; aircraft: number };
+export const MAX_CLASSIC_UNITS = 600;
 export type Match = {
   version: 8; id: string; difficulty: Difficulty; map: MapId; elapsed: number; nextId: number; territory: Territory;
   units: Unit[]; cities: City[]; shortage: [number, number]; nextAi: number;
   result: Result | null; report: { captured: number; killed: number; fallen: number };
   tutorial: number | null;
   economy: [EconomyState, EconomyState]; support: [SupportState, SupportState];
+  /** Next city/support slot to serve; optional for existing saved matches. */
+  productionCursor?: [number, number];
 };
 export type Flash = { from: Point; to: Point; team: Team; kind: Kind; targetId: number; expires: number };
 
@@ -133,7 +136,6 @@ export function supportSourceCity(match: Match, team: Team): City | undefined {
       const slots = frontSlots(match, side, INITIAL_ARMY_SIZE);
       const cities = match.cities.filter(city => city.owner === side && isSupplied(match, side, city));
       const scored = cities.map(city => ({ city, depth: slots.reduce((best, slot) => Math.min(best, dist(city, slot)), Infinity) }))
-        .filter(item => item.depth >= ARTILLERY_REAR_DISTANCE)
         .sort((a, b) => a.depth - b.depth || a.city.id - b.city.id);
       return scored;
     }) as RearCities["ranked"];
@@ -143,29 +145,41 @@ export function supportSourceCity(match: Match, team: Team): City | undefined {
   const safe = cached.ranked[team - 1].filter(({ city }) => !match.units.some(unit =>
     unit.team !== team && unit.hp > 0 && dist(unit, city) < 6));
   if (!safe.length) return;
-  const cities = safe.filter(item => item.depth <= safe[0].depth + 2);
+  const rear = safe.filter(item => item.depth >= ARTILLERY_REAR_DISTANCE);
+  // A narrow surviving territory may have no city eight cells behind a front.
+  // Keep the enemy-proximity check, but let its safest connected city recruit.
+  if (!rear.length) return safe.reduce((best, item) => item.depth > best.depth ? item : best).city;
+  const cities = rear.filter(item => item.depth <= rear[0].depth + 2);
   return cities[Math.floor((match.elapsed + 1e-6) / SUPPORT_PRODUCTION) % cities.length].city;
 }
 
-function buildSupport(match: Match, dt: number, captured: ReadonlySet<number>) {
-  for (const team of [1, 2] as const) {
-    const source = supportSourceCity(match, team), clocks = match.support[team - 1];
-    if (!source || captured.has(source.id)) continue;
-    const logistics = supply(match, team);
-    let used = logistics.used;
-    for (const kind of ["artillery", "aircraft"] as const) {
-      const interval = SUPPORT_INTERVALS[kind];
-      clocks[kind] = Math.min(interval, clocks[kind] + dt);
-      if (clocks[kind] + 1e-6 < interval) continue;
-      clocks[kind] = interval;
-      if (used + units[kind].supply > logistics.capacity || match.units.length >= 600) continue;
-      const unit = makeUnit(match, team, kind, openSpawn(match, source, team));
-      // A ground city's rally belongs to its infantry, not to automatic support.
-      unit.nextOrder = match.elapsed;
-      clocks[kind] = 0;
-      used += units[kind].supply;
-    }
+type RecruitmentJob = { slot: number; city: City; kind: Kind };
+
+function recruitmentJobs(match: Match, team: Team, captured: ReadonlySet<number> = new Set()): RecruitmentJob[] {
+  const slots = getMap(match.map).cities.length;
+  const jobs: RecruitmentJob[] = match.cities.filter(city => city.owner === team && city.build &&
+    city.build.elapsed + 1e-6 >= CITY_PRODUCTION && !captured.has(city.id) && isSupplied(match, team, city))
+    .map(city => ({ slot: city.id, city, kind: city.build!.kind }));
+  const source = supportSourceCity(match, team);
+  if (source && !captured.has(source.id)) for (const [index, kind] of (["artillery", "aircraft"] as const).entries()) {
+    if (match.support[team - 1][kind] + 1e-6 >= SUPPORT_INTERVALS[kind]) jobs.push({ slot: slots + index, city: source, kind });
   }
+  const cursor = match.productionCursor?.[team - 1] ?? 0, count = slots + 2;
+  return jobs.sort((a, b) => (a.slot - cursor + count) % count - (b.slot - cursor + count) % count);
+}
+
+/** Shared by the scheduler and HUD: a ready costly formation reserves its turn
+ * instead of losing every freed point to cheap infantry or frequent aircraft. */
+export function recruitmentStatus(match: Match, team: Team) {
+  const land = match.cities.filter(city => city.owner === team), logistics = supply(match, team);
+  const jobs = recruitmentJobs(match, team);
+  const next = jobs.find(job => units[job.kind].supply <= logistics.capacity) ?? jobs[0];
+  const reason: "supply" | "limit" | "isolated" | "no-city" | null = !land.length ? "no-city"
+    : !land.some(city => isSupplied(match, team, city)) ? "isolated"
+    : next && match.units.length >= MAX_CLASSIC_UNITS ? "limit"
+    : next && logistics.used + units[next.kind].supply > logistics.capacity ? "supply" : null;
+  return { readyCities: land.filter(city => city.build && city.build.elapsed + 1e-6 >= CITY_PRODUCTION).length,
+    reason, waitingKind: next?.kind ?? null, units: match.units.length, limit: MAX_CLASSIC_UNITS };
 }
 
 function autoSupport(match: Match) {
@@ -691,35 +705,46 @@ function supplyAndBuild(match: Match, dt: number, captured: ReadonlySet<number>)
     const { used, capacity } = supply(match, team);
     let excess = used - capacity;
     match.shortage[team - 1] = excess > 0 ? match.shortage[team - 1] + dt : 0;
-    for (const unit of match.units.filter((unit) => unit.team === team).sort((a, b) => b.id - a.id)) {
+    for (const unit of match.units.filter(unit => unit.team === team).sort((a, b) => b.id - a.id)) {
       unit.marked = excess > 0;
       if (!unit.marked) continue;
       excess -= units[unit.kind].supply;
       if (match.shortage[team - 1] + 1e-6 >= GRACE) unit.hp -= 3 * dt;
     }
-    const ready: City[] = [];
     for (const city of match.cities) {
       if (city.owner !== team) continue;
       if (!city.build) city.build = { kind: "light", elapsed: 0 };
       city.repeat = true;
-      if (captured.has(city.id) || !isSupplied(match, team, city)) continue;
-      // Each city keeps its own minute. A completed soldier can wait for army
-      // capacity, but disconnected cities cannot continue recruitment work.
-      city.build.elapsed = Math.min(CITY_PRODUCTION, city.build.elapsed + dt);
-      if (city.build.elapsed + 1e-6 >= CITY_PRODUCTION) {
-        city.build.elapsed = CITY_PRODUCTION;
-        ready.push(city);
+      if (!captured.has(city.id) && isSupplied(match, team, city)) {
+        city.build.elapsed = Math.min(CITY_PRODUCTION, city.build.elapsed + dt);
+        if (city.build.elapsed + 1e-6 >= CITY_PRODUCTION) city.build.elapsed = CITY_PRODUCTION;
       }
     }
+    const source = supportSourceCity(match, team), clocks = match.support[team - 1];
+    if (source && !captured.has(source.id)) for (const kind of ["artillery", "aircraft"] as const) {
+      clocks[kind] = Math.min(SUPPORT_INTERVALS[kind], clocks[kind] + dt);
+      if (clocks[kind] + 1e-6 >= SUPPORT_INTERVALS[kind]) clocks[kind] = SUPPORT_INTERVALS[kind];
+    }
     let current = used;
-    ready.sort((a, b) => b.build!.elapsed - a.build!.elapsed || a.id - b.id);
-    for (const city of ready) {
-      const build = city.build!, cost = units[build.kind].supply;
-      if (current + cost > capacity) continue;
-      spawn(match, city, build.kind);
+    for (const job of recruitmentJobs(match, team, captured)) {
+      const cost = units[job.kind].supply;
+      // A request bigger than the country's entire capacity cannot block all
+      // other recruitment. Normal waiting requests keep their saved turn.
+      if (cost > capacity) continue;
+      match.productionCursor ??= [0, 0];
+      match.productionCursor[team - 1] = job.slot;
+      if (current + cost > capacity || match.units.length >= MAX_CLASSIC_UNITS) break;
+      if (job.kind === "artillery" || job.kind === "aircraft") {
+        const unit = makeUnit(match, team, job.kind, openSpawn(match, job.city, team));
+        unit.nextOrder = match.elapsed;
+        clocks[job.kind] = 0;
+      } else {
+        spawn(match, job.city, job.kind);
+        job.city.build!.elapsed = 0;
+        if (team === 1 && match.tutorial === 3) match.tutorial = 4;
+      }
       current += cost;
-      build.elapsed = 0;
-      if (team === 1 && match.tutorial === 3) match.tutorial = 4;
+      match.productionCursor[team - 1] = (job.slot + 1) % (getMap(match.map).cities.length + 2);
     }
   }
   for (const city of match.cities) if (!city.owner) { city.build = null; city.repeat = false; }
@@ -868,7 +893,6 @@ export function step(match: Match, dt: number, flashes: Flash[], decide: (match:
   updatePockets(match, dt);
   removeDead(match);
   takeCities(match, new UnitIndex(match.units), dt, captured);
-  buildSupport(match, dt, captured);
   supplyAndBuild(match, dt, captured);
   // New troops occupy their real spawn footprint; no timers advance twice.
   advanceTerritory(match);

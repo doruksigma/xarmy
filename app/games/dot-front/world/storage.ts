@@ -50,6 +50,7 @@ export function validWorld(value: unknown): value is WorldGame {
       !integer(game.month) || game.month !== Math.floor((game.elapsed + EPSILON) / MONTH_SECONDS) ||
       !Number.isFinite(Date.UTC(1936, game.month + 1, 0)) ||
       (game.result !== null && game.result !== "won" && game.result !== "lost" && game.result !== "draw")) return false;
+    if ("productionCursor" in game && (!integer(game.productionCursor) || game.productionCursor >= countries.length)) return false;
     if ("humanCountries" in game && (!Object.hasOwn(game, "humanCountries") || !Array.isArray(game.humanCountries) ||
       game.humanCountries.length < 1 || game.humanCountries.length > 2 || !dense(game.humanCountries, country) ||
       new Set(game.humanCountries).size !== game.humanCountries.length || !game.humanCountries.includes(game.player))) return false;
@@ -68,6 +69,7 @@ export function validWorld(value: unknown): value is WorldGame {
       if (!object(state) || state.id !== id || !number(state.money) || state.money > Number.MAX_SAFE_INTEGER ||
         !number(state.shortage) || state.shortage > game.elapsed + EPSILON || !integer(state.losses) ||
         ("capitulated" in state && typeof state.capitulated !== "boolean") ||
+        ("productionCursor" in state && (!integer(state.productionCursor) || state.productionCursor >= cities.length + 2)) ||
         !number(state.artillery) || state.artillery > SUPPORT_INTERVALS.artillery ||
         !number(state.aircraft) || state.aircraft > SUPPORT_INTERVALS.aircraft) return false;
     }

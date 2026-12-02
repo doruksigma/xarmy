@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { HEIGHT, WIDTH, units } from "./config";
 import { createMatch } from "./engine";
 import type { Flash } from "./engine";
-import { colors, landscapeCanvas, render, resize, toWorld, viewOf } from "./render";
+import { canvasOverlayBounds, colors, landscapeCanvas, render, resize, toWorld, viewOf } from "./render";
 import { getMap } from "./terrain";
 import { TERRITORY_COLS } from "./territory";
 import { battlePlanGeometry, battlePlanWidth } from "./battle-plan";
@@ -85,6 +85,21 @@ test("high-density tablet canvases respect the pixel budget without changing inp
   assert.deepEqual(toWorld(view, { x: sized.width / 2, y: sized.height / 2 }), { x: 60, y: 30 });
   const dimensions = [canvas.width, canvas.height]; resize(canvas.element());
   assert.deepEqual([canvas.width, canvas.height], dimensions);
+});
+
+test("DOM overlay reservations use actual relative CSS geometry through scaling, scrolling and hidden minimaps", () => {
+  let canvasRect = { left: 100, top: 200, width: 712, height: 540 };
+  let miniRect = { left: 599.2, top: 602.2, width: 200, height: 125 };
+  const canvas = { getBoundingClientRect: () => canvasRect } as HTMLCanvasElement;
+  const mini = { getBoundingClientRect: () => miniRect } as HTMLCanvasElement;
+  const view = { width: 356, height: 270 };
+  const first = canvasOverlayBounds(canvas, mini, view)[0];
+  assert.ok(Math.abs(first.left - 249.6) < 1e-6 && Math.abs(first.top - 201.1) < 1e-6);
+  assert.ok(Math.abs(first.right - 349.6) < 1e-6 && Math.abs(first.bottom - 263.6) < 1e-6);
+  canvasRect = { ...canvasRect, top: canvasRect.top - 150 }; miniRect = { ...miniRect, top: miniRect.top - 150 };
+  assert.deepEqual(canvasOverlayBounds(canvas, mini, view), [first], "page scrolling leaves map-relative reservations unchanged");
+  miniRect = { ...miniRect, width: 0, height: 0 };
+  assert.deepEqual(canvasOverlayBounds(canvas, mini, view), [], "a CSS-hidden minimap reserves no map space");
 });
 
 test("zoomed rendering crops visible terrain, skips an empty overlay and culls distant soldiers", t => {
@@ -237,11 +252,11 @@ test("individual dots never receive numeric labels, including selected armies at
   match.units = [ordinary, picked];
   const terrain = landscapeCanvas(match.map), overview = viewOf(960, 600, { x: 72, y: 45, zoom: 1 });
   render(canvas.element(), null, terrain, overview, match, new Set(), null, [], null);
-  assert.deepEqual(totalTexts(canvas).map(call => call.args[0]), ["15.000"]);
+  assert.deepEqual(totalTexts(canvas).map(call => call.args[0]), ["15.000", "0"]);
   assert.equal(frontTexts(canvas).length, 0);
   canvas.calls = [];
   render(canvas.element(), null, terrain, overview, match, new Set([picked.id]), null, [], null);
-  assert.deepEqual(totalTexts(canvas).map(call => call.args[0]), ["15.000"]);
+  assert.deepEqual(totalTexts(canvas).map(call => call.args[0]), ["15.000", "0"]);
   assert.equal(frontTexts(canvas).length, 0);
   canvas.calls = [];
   render(canvas.element(), null, terrain, viewOf(960, 600, { x: 12, y: 45, zoom: 3 }), match, new Set([ordinary.id, picked.id]), null, [], null);
@@ -275,8 +290,40 @@ test("short mobile views clamp and separate regional badges instead of stacking 
   render(canvas.element(), null, landscapeCanvas(match.map), view, match, new Set(match.units.map(unit => unit.id)), null, [], null);
   const badges = canvas.calls.filter(call => call.method === "fillText" && call.args[0] === "Cephe");
   assert.ok(badges.length > 0 && badges.length <= 3);
+  assert.deepEqual(totalTexts(canvas).map(call => call.args[0]), ["250.000", "250.000"],
+    "both large white army totals remain visible together with local front cards in a short viewport");
   const positions = badges.map(call => Number(call.args[2]) * view.scale + view.y).sort((a, b) => a - b);
   for (let index = 1; index < positions.length; index++) assert.ok(positions[index] - positions[index - 1] >= 39);
+});
+
+test("the dense resized phone keeps both totals and local front cards outside a DOM minimap even between minimap paints", t => {
+  environment(t, true);
+  const match = createMatch("normal", "minimap-label-clearance", false, "plains"), template = match.units[0];
+  match.units = ([1, 2] as const).flatMap(team => Array.from({ length: 100 }, (_, index) => ({
+    ...template, id: (team - 1) * 100 + index + 1, team,
+    x: (team === 1 ? 62.5 : 74.5) + index % 5 * 1.3, y: 33.5 + Math.floor(index / 5) * 1.2,
+  })));
+  const canvas = new Canvas(), mini = new Canvas(), terrain = landscapeCanvas(match.map);
+  const view = viewOf(356, 160, { x: 70.4, y: 45.5, zoom: 20 / (356 / 144) });
+  const overlay = { left: 249.6, right: 349.6, top: 91.1, bottom: 153.6 };
+  const paint = (refreshMini: boolean) => render(canvas.element(), refreshMini ? mini.element() : null,
+    terrain, view, match, new Set(), null, [], null, [], match.elapsed, [overlay]);
+  paint(true);
+  const positions = canvas.calls.filter(call => call.method === "translate").slice(-2).map(call => call.args);
+  for (const refreshMini of [false, true]) {
+    canvas.calls = []; paint(refreshMini);
+    assert.deepEqual(totalTexts(canvas).map(call => call.args[0]), ["1.000.000", "1.000.000"]);
+    assert.deepEqual(canvas.calls.filter(call => call.method === "translate").slice(-2).map(call => call.args), positions);
+    const cards = canvas.calls.filter(call => call.method === "fillRect" && call.fill === "#000000" &&
+      Math.abs(Number(call.args[3]) * view.scale - 33) < 1e-6);
+    assert.ok(cards.length > 0, "a connected local front card still fits around the full totals");
+    for (const card of cards) {
+      const [x, y, width, height] = card.args as number[];
+      const left = x * view.scale + view.x, top = y * view.scale + view.y;
+      assert.ok(left + width * view.scale + 4 <= overlay.left || left - 4 >= overlay.right ||
+        top + height * view.scale + 4 <= overlay.top || top - 4 >= overlay.bottom);
+    }
+  }
 });
 
 

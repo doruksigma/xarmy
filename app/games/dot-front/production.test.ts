@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CAPTURE, CITY_PRODUCTION, STEP, SUPPORT_INTERVALS, dist, units } from "./config";
-import { createMatch, step, supply } from "./engine";
+import { createMatch, recruitmentStatus, step, supply } from "./engine";
 import type { Match } from "./engine";
 import { advanceTerritory, createTerritory, isSupplied, TERRITORY_COLS, TERRITORY_SPACING } from "./territory";
 import { mapIds, passable } from "./terrain";
@@ -148,7 +148,7 @@ test("ready cities wait at full capacity, then take freed slots in stable order 
   assert.deepEqual(supply(state, 1), { used: 10, capacity: 10 });
 });
 
-test("a heavy city's capacity wait cannot block a different city's affordable light soldier", () => {
+test("a waiting heavy city reserves freed supply, then lets the ready light city take the following turn", () => {
   const state = fixture(), heavy = state.cities[0], light = state.cities[1];
   for (const city of state.cities) if (city.owner === 1 && city !== heavy && city !== light) city.owner = 0;
   state.units = [...state.units.filter(unit => unit.team === 1 && unit.kind === "light").slice(0, 9), state.units.find(unit => unit.team === 2)!];
@@ -156,9 +156,20 @@ test("a heavy city's capacity wait cannot block a different city's affordable li
   light.build = { kind: "light", elapsed: CITY_PRODUCTION - STEP };
   const nextId = state.nextId;
   advance(state, STEP);
-  assert.equal(heavy.build.elapsed, CITY_PRODUCTION); assert.equal(light.build.elapsed, 0);
-  assert.equal(state.units.find(unit => unit.id === nextId)?.kind, "light");
-  assert.ok(dist(state.units.find(unit => unit.id === nextId)!, light) <= 1.5);
+  assert.equal(heavy.build.elapsed, CITY_PRODUCTION); assert.equal(light.build.elapsed, CITY_PRODUCTION);
+  assert.equal(state.nextId, nextId, "cheap infantry cannot repeatedly consume the point reserved for armor");
+  assert.equal(recruitmentStatus(state, 1).reason, "supply");
+  assert.equal(recruitmentStatus(state, 1).waitingKind, "heavy");
+  state.units.find(unit => unit.team === 1)!.hp = 0;
+  advance(state, STEP);
+  assert.equal(heavy.build.elapsed, 0); assert.equal(light.build.elapsed, CITY_PRODUCTION);
+  assert.equal(state.units.find(unit => unit.id === nextId)?.kind, "heavy");
+  assert.ok(dist(state.units.find(unit => unit.id === nextId)!, heavy) <= 1.5);
+  state.units.find(unit => unit.team === 1 && unit.kind === "light")!.hp = 0;
+  advance(state, STEP);
+  assert.equal(light.build.elapsed, 0);
+  assert.equal(state.units.find(unit => unit.id === nextId + 1)?.kind, "light");
+  assert.ok(dist(state.units.find(unit => unit.id === nextId + 1)!, light) <= 1.5);
 });
 
 test("lost road supply pauses each city's own progress and reconnection resumes without a catch-up burst", () => {
@@ -166,6 +177,7 @@ test("lost road supply pauses each city's own progress and reconnection resumes 
   disconnectRearSupply(state);
   city.build!.elapsed = CITY_PRODUCTION - 5; other.build!.elapsed = 13;
   advance(state, 8);
+  assert.equal(recruitmentStatus(state, 1).reason, "isolated");
   assert.equal(city.build!.elapsed, CITY_PRODUCTION - 5); assert.equal(other.build!.elapsed, 13);
   assert.equal(state.units.length, 50);
   state.territory = createTerritory(state.map);

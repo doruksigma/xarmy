@@ -216,6 +216,40 @@ test("support clocks freeze without a supplied rear city and preserve their prog
   assert.ok(Math.abs(state.support[0].aircraft - 6) < 1e-7);
 });
 
+test("a shallow front uses its deepest connected city for support but still pauses when enemies threaten every source", () => {
+  const state = createMatch("normal", "shallow-support-source", true, "plains");
+  const [deeper, nearer] = state.cities.filter(city => city.owner === 1);
+  const enemyCity = state.cities.find(city => city.owner === 2)!;
+  for (const city of state.cities) { city.owner = 0; city.build = null; city.repeat = false; }
+  Object.assign(deeper, { owner: 1, x: 65.5, y: 45.5 });
+  Object.assign(nearer, { owner: 1, x: 69.5, y: 45.5 });
+  enemyCity.owner = 2;
+  state.units = [];
+  const depth = (city: typeof deeper) => dist(city, frontlinePoint(state, 1, city));
+  assert.ok(isSupplied(state, 1, deeper) && isSupplied(state, 1, nearer));
+  assert.ok(depth(deeper) > depth(nearer) && depth(deeper) < 8 && depth(nearer) < 8,
+    "neither remaining city qualifies under the old eight-cell rear requirement");
+  assert.equal(supportSourceCity(state, 1), deeper);
+
+  const threat = soldier(state, 2, "aircraft", deeper.x - 5, deeper.y);
+  state.units = [threat];
+  assert.ok(dist(threat, deeper) < 6 && dist(threat, nearer) >= 6);
+  assert.equal(supportSourceCity(state, 1), nearer, "live enemy proximity can change the fallback without a map revision");
+  threat.x = (deeper.x + nearer.x) / 2;
+  assert.equal(supportSourceCity(state, 1), undefined, "fallback never ignores the six-cell enemy safety clearance");
+  state.support[0] = { artillery: 59, aircraft: 9 };
+  advance(state, 2, true);
+  assert.deepEqual(state.support[0], { artillery: 59, aircraft: 9 }, "both support clocks freeze while no source is safe");
+
+  state.units = []; const first = state.nextId;
+  assert.equal(supportSourceCity(state, 1), deeper);
+  advance(state, 1, true);
+  const spawned = state.units.filter(unit => unit.id >= first && unit.team === 1);
+  assert.deepEqual(spawned.map(unit => unit.kind).sort(), ["aircraft", "artillery"]);
+  assert.ok(spawned.every(unit => dist(unit, deeper) <= 1.5 && isSupplied(state, 1, unit)));
+  assert.deepEqual(state.support[0], { artillery: 0, aircraft: 0 }, "restored fallback resumes from saved progress without a catch-up burst");
+});
+
 test("aircraft and artillery cannot capture cities by merely standing in the capture circle", () => {
   for (const kind of ["aircraft", "artillery"] as const) {
     const state = createMatch("normal", `support-no-city-${kind}`, true, "plains"), city = state.cities[31];

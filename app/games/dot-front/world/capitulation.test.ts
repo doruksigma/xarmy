@@ -3,8 +3,8 @@ import test from "node:test";
 import { AIRCRAFT_DECAY, CAPITULATION_LOSS_PERCENT, units } from "../config";
 import type { Kind, Point } from "../config";
 import { resolveWorldCapitulations } from "./capitulation";
-import { countryAlive, createWorldGame, issueWorldMove, monthlyWars, stepWorld, summaryWorld, WORLD_STEP } from "./engine";
-import { cellPoint, COLS, countryIndexById, initialOwners, ownerAt } from "./geography";
+import { countryAlive, createWorldGame, issueWorldMove, monthlyWars, stepWorld, summaryWorld, warBetween, worldRecruitmentPoint, WORLD_STEP } from "./engine";
+import { CELL, cellPoint, COLS, countryIndexById, initialOwners, ownerAt } from "./geography";
 import { packWorld, unpackWorld } from "./online-protocol";
 import { validWorld } from "./storage";
 import type { WorldGame, WorldUnit } from "./types";
@@ -156,7 +156,7 @@ test("mutually fallen AI countries cannot revive, and peaceful survivors can rou
   stepWorld(game, WORLD_STEP);
   assert.equal(ownerAt(game.territory, berlin), index("france"));
   assert.equal(berlin.capturing, "france"); assert.equal(berlin.progress, WORLD_STEP);
-  assert.equal(game.result, null); assert.equal(game.wars.length, 1, "occupation does not forge a war declaration");
+  assert.equal(game.result, null); assert.equal(game.wars.length, 0, "ended wars are removed and occupation does not forge a new declaration");
   const restored = unpackWorld(packWorld(game)); assert.ok(restored, "peaceful capture of fallen ownership is save/network valid");
   const restoredBerlin = restored.cities.find(city => city.id === "germany-0")!;
   restoredBerlin.progress = 23.95; stepWorld(restored, WORLD_STEP);
@@ -188,4 +188,202 @@ test("capitulation remains optional for legacy snapshots and invalid markers or 
   game.countries.germany.capitulated = true;
   army(game, "germany", game.cities.find(city => city.id === "germany-0")!);
   assert.equal(validWorld(game), false);
+});
+
+test("surrender removes only ended wars and justifications, invalidates diplomacy and clears dead attack targets", () => {
+  const game = fixture();
+  game.wars.push({ a: "france", b: "italy", at: 0 });
+  game.justifications = [{ from: "germany", to: "poland", started: 0, readyAt: 30 },
+    { from: "italy", to: "france", started: 0, readyAt: 30 }];
+  const german = army(game, "germany", game.cities.find(city => city.owner === "germany")!);
+  const french = army(game, "france", game.cities.find(city => city.owner === "france")!);
+  french.order = { mode: "attack", target: german.id }; french.path = [{ x: french.x, y: french.y }];
+  assert.equal(warBetween(game, "france", "germany"), true, "prime the diplomacy cache before surrender");
+  occupy(game, germanHome.slice(0, threshold(germanHome)), "france");
+  resolveWorldCapitulations(game);
+  assert.deepEqual(game.wars, [{ a: "france", b: "italy", at: 0 }]);
+  assert.deepEqual(game.justifications, [{ from: "italy", to: "france", started: 0, readyAt: 30 }]);
+  assert.equal(warBetween(game, "france", "germany"), false);
+  assert.deepEqual(summaryWorld(game).wars, ["italy"]);
+  assert.deepEqual(french.order, { mode: "hold" }); assert.deepEqual(french.path, []);
+  const restored = unpackWorld(packWorld(game)); assert.ok(restored);
+  assert.deepEqual(summaryWorld(restored).wars, ["italy"]);
+});
+
+test("already capitulated legacy countries transfer residual land, foreign holdings and cities once, then leave the war list", () => {
+  const game = fixture(), berlin = game.cities.find(city => city.id === "germany-0")!;
+  const colony = game.cities.find(city => city.owner === "poland")!;
+  const colonyCell = Math.floor(colony.y / CELL) * COLS + Math.floor(colony.x / CELL);
+  occupy(game, germanHome.slice(0, threshold(germanHome)), "france");
+  occupy(game, [colonyCell], "germany"); colony.owner = "germany";
+  game.countries.germany.capitulated = true; game.countries.germany.losses = 7;
+  assert.ok(validWorld(game), "published legacy snapshots with old war records remain accepted");
+  const events = game.events.length;
+  assert.deepEqual(resolveWorldCapitulations(game), [], "repair is not a second defeat event");
+  assert.ok(!game.territory.includes(index("germany")));
+  assert.equal(berlin.owner, "france"); assert.equal(colony.owner, "france");
+  assert.equal(game.wars.length, 0); assert.equal(game.countries.germany.losses, 7);
+  assert.equal(game.events.length, events);
+  const completed = structuredClone(game);
+  resolveWorldCapitulations(game); assert.deepEqual(game, completed);
+  const restored = unpackWorld(packWorld(game)); assert.ok(restored);
+  stepWorld(restored, WORLD_STEP);
+  assert.ok(!restored.territory.includes(index("germany"))); assert.equal(restored.wars.length, 0);
+});
+
+test("a partially repaired save with no old war record recovers a clear surviving conqueror, without peace-time annexations", () => {
+  const game = fixture(); game.wars = [];
+  occupy(game, germanHome.slice(0, threshold(germanHome)), "france");
+  assert.deepEqual(resolveWorldCapitulations(game), [], "ownership edits alone do not start a peaceful surrender");
+  assert.ok(game.territory.includes(index("germany")));
+  game.countries.germany.capitulated = true;
+  resolveWorldCapitulations(game);
+  assert.ok(!game.territory.includes(index("germany")));
+  assert.ok(!game.cities.some(city => city.owner === "germany"));
+  assert.equal(game.wars.length, 0);
+});
+
+test("an enemy with no cities and no living armies surrenders its residual land even below the territorial threshold", () => {
+  const game = fixture();
+  for (const city of game.cities) if (city.owner === "germany") city.owner = "france";
+  assert.ok(germanHome.every(cell => game.territory[cell] === index("germany")));
+  assert.equal(countryAlive(game, "germany"), false);
+  assert.deepEqual(resolveWorldCapitulations(game), ["germany"]);
+  assert.ok(!game.territory.includes(index("germany")));
+  assert.equal(game.wars.length, 0); assert.ok(validWorld(game));
+  assert.match(game.events[0].text, /bütün şehirlerini ve ordularını/);
+});
+
+test("a surrendered city follows its actual surviving occupier so another conqueror's land cannot block recruitment", () => {
+  const game = fixture(); game.wars.push({ a: "germany", b: "poland", at: 0 });
+  const berlin = game.cities.find(city => city.id === "germany-0")!;
+  const cell = Math.floor(berlin.y / CELL) * COLS + Math.floor(berlin.x / CELL);
+  assert.equal(initialOwners[cell], index("germany"));
+  occupy(game, germanHome.filter(home => home !== cell).slice(0, threshold(germanHome)), "france");
+  occupy(game, [cell], "poland");
+  resolveWorldCapitulations(game);
+  assert.equal(ownerAt(game.territory, berlin), index("poland"));
+  assert.equal(berlin.owner, "poland"); assert.equal(berlin.production, 0);
+  assert.ok(!game.cities.some(city => city.owner === "germany"));
+  assert.ok(validWorld(game));
+});
+
+test("legacy city ownership repair also follows a surviving local occupier after the old wars were already removed", () => {
+  const game = fixture(); game.wars = [];
+  const berlin = game.cities.find(city => city.id === "germany-0")!;
+  const cell = Math.floor(berlin.y / CELL) * COLS + Math.floor(berlin.x / CELL);
+  occupy(game, germanHome.filter(home => home !== cell).slice(0, threshold(germanHome)), "france");
+  occupy(game, [cell], "poland"); game.countries.germany.capitulated = true;
+  resolveWorldCapitulations(game);
+  assert.equal(berlin.owner, "poland"); assert.equal(ownerAt(game.territory, berlin), index("poland"));
+  assert.equal(game.wars.length, 0); assert.ok(validWorld(game));
+});
+
+test("repeated checks of a repaired peace state preserve collections without country-pair allocations or atlas reads", () => {
+  const game = fixture();
+  for (let i = 0; i < 20; i++) army(game, "france", game.cities.find(city => city.owner === "france")!);
+  occupy(game, germanHome.slice(0, threshold(germanHome)), "france");
+  resolveWorldCapitulations(game);
+  let atlasReads = 0;
+  game.territory = new Proxy(game.territory, { get(target, property) {
+    if (typeof property === "string" && /^\d+$/.test(property)) atlasReads++;
+    return Reflect.get(target, property, target);
+  } });
+  resolveWorldCapitulations(game); // The replaced atlas is observed once.
+  const reads = atlasReads, references = { units: game.units, wars: game.wars, justifications: game.justifications,
+    territory: game.territory, cities: game.cities, countries: game.countries, events: game.events };
+  const constructors = [globalThis.Uint8Array, globalThis.Uint16Array, globalThis.Uint32Array] as const;
+  let matrixAllocations = 0;
+  const countAllocation = { construct(target: typeof Uint8Array | typeof Uint16Array | typeof Uint32Array, args: unknown[]) {
+    if (typeof args[0] === "number" && args[0] > 1000) matrixAllocations++;
+    return Reflect.construct(target, args);
+  } };
+  try {
+    globalThis.Uint8Array = new Proxy<typeof Uint8Array>(constructors[0], countAllocation);
+    globalThis.Uint16Array = new Proxy<typeof Uint16Array>(constructors[1], countAllocation);
+    globalThis.Uint32Array = new Proxy<typeof Uint32Array>(constructors[2], countAllocation);
+    for (let tick = 0; tick < 100; tick++) { game.elapsed += WORLD_STEP; resolveWorldCapitulations(game); }
+  } finally {
+    [globalThis.Uint8Array, globalThis.Uint16Array, globalThis.Uint32Array] = constructors;
+  }
+  assert.equal(atlasReads, reads); assert.equal(matrixAllocations, 0);
+  for (const key of Object.keys(references) as (keyof typeof references)[]) assert.strictEqual(game[key], references[key], key);
+});
+
+test("the idempotence guard still notices the last city changing owner and the last army dying in place", () => {
+  const game = fixture(), city = game.cities.find(item => item.owner === "germany")!;
+  const unit = army(game, "germany", city);
+  for (const other of game.cities) if (other.owner === "germany" && other !== city) other.owner = "france";
+  assert.deepEqual(resolveWorldCapitulations(game), []);
+  const territory = game.territory, revision = game.revision, cities = game.cities, units = game.units;
+  city.owner = "france";
+  assert.deepEqual(resolveWorldCapitulations(game), [], "a living cityless army still fights");
+  unit.hp = 0;
+  assert.strictEqual(game.territory, territory); assert.equal(game.revision, revision);
+  assert.strictEqual(game.cities, cities); assert.strictEqual(game.units, units);
+  assert.deepEqual(resolveWorldCapitulations(game), ["germany"]);
+  assert.equal(game.wars.length, 0); assert.ok(!game.territory.includes(index("germany")));
+  assert.ok(validWorld(game));
+});
+
+test("a stale ended war appended to an existing array is still cleaned after an idempotent repair", () => {
+  const game = fixture();
+  occupy(game, germanHome.slice(0, threshold(germanHome)), "france"); resolveWorldCapitulations(game);
+  const units = game.units, justifications = game.justifications, events = game.events.length;
+  game.wars.push({ a: "germany", b: "france", at: 0 });
+  assert.deepEqual(resolveWorldCapitulations(game), []);
+  assert.equal(game.wars.length, 0); assert.equal(game.events.length, events);
+  assert.strictEqual(game.units, units); assert.strictEqual(game.justifications, justifications);
+});
+
+test("losing the last army while at war is terminal even when an earlier fallen conqueror owns the lost homeland", () => {
+  const game = fixture();
+  occupy(game, germanHome.slice(0, threshold(germanHome)), "poland");
+  for (const city of game.cities) if (city.owner === "germany") city.owner = "poland";
+  game.countries.poland.capitulated = true;
+  const last = army(game, "germany", cellPoint(germanHome.at(-1)!));
+  game.justifications = [{ from: "germany", to: "italy", started: 0, readyAt: 30 }];
+  assert.deepEqual(resolveWorldCapitulations(game), [], "the surviving cityless army still fights");
+  assert.equal(warBetween(game, "germany", "france"), true);
+  const territory = game.territory.slice(), revision = game.revision;
+  last.hp = 0;
+  assert.deepEqual(resolveWorldCapitulations(game), ["germany"]);
+  assert.equal(game.countries.germany.capitulated, true); assert.equal(countryAlive(game, "germany"), false);
+  assert.equal(game.countries.germany.losses, 1); assert.equal(game.units.length, 0);
+  assert.deepEqual(game.wars, []); assert.deepEqual(game.justifications, []);
+  assert.equal(warBetween(game, "germany", "france"), false);
+  assert.deepEqual(summaryWorld(game).wars, []);
+  assert.deepEqual(game.territory, territory, "no territory is awarded to an opponent with no actual occupation");
+  assert.equal(game.revision, revision);
+  assert.ok(validWorld(game));
+  const restored = unpackWorld(packWorld(game)); assert.ok(restored);
+  assert.deepEqual(resolveWorldCapitulations(restored), []);
+  assert.equal(restored.countries.germany.losses, 1); assert.deepEqual(restored.wars, []);
+});
+
+test("a coastal surrendered city follows its local occupier and actually recruits from the surviving coastline", () => {
+  const game = fixture(); game.player = "germany"; game.humanCountries = ["germany", "spain"];
+  game.wars = [{ a: "france", b: "germany", at: 0 }, { a: "france", b: "spain", at: 0 }];
+  const city = game.cities.find(item => item.id === "france-6")!, frenchHome = homeland("france");
+  assert.equal(ownerAt(game.territory, city), 0, "the real atlas city marker lies in a sea cell");
+  occupy(game, frenchHome.slice(0, Math.ceil(frenchHome.length * .71)), "germany");
+  const coast = frenchHome.filter(cell => {
+    const point = cellPoint(cell);
+    return Math.hypot(point.x - city.x, point.y - city.y) <= 2;
+  });
+  occupy(game, coast, "spain");
+  assert.equal(worldRecruitmentPoint(game, "germany", city), null);
+  assert.ok(worldRecruitmentPoint(game, "spain", city));
+  assert.deepEqual(resolveWorldCapitulations(game), ["france"]);
+  assert.equal(city.owner, "spain", "a majority conqueror must not receive a city whose only local land belongs to another victor");
+  assert.equal(ownerAt(game.territory, city), 0, "surrender does not fill the sea");
+  assert.ok(coast.every(cell => game.territory[cell] === index("spain")));
+  const point = worldRecruitmentPoint(game, city.owner, city); assert.ok(point);
+  assert.equal(ownerAt(game.territory, point), index("spain"));
+  assert.ok(Math.hypot(point.x - city.x, point.y - city.y) <= 1);
+  city.production = 60; const firstId = game.nextId;
+  stepWorld(game, WORLD_STEP);
+  const recruit = game.units.find(unit => unit.id >= firstId && unit.country === "spain"); assert.ok(recruit);
+  assert.ok(Math.hypot(recruit.x - city.x, recruit.y - city.y) <= 1);
+  assert.equal(city.production, 0); assert.ok(validWorld(game));
 });

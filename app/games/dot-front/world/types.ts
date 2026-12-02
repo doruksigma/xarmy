@@ -14,6 +14,8 @@ export type WorldCountry = {
   id: string; money: number; shortage: number; artillery: number; aircraft: number; losses: number;
   /** Optional so campaigns and room snapshots from before capitulation remain readable. */
   capitulated?: boolean;
+  /** Next atlas-city/support recruitment slot; absent in older campaigns. */
+  productionCursor?: number;
 };
 export type WorldWar = { a: string; b: string; at: number };
 export type WorldJustification = { from: string; to: string; started: number; readyAt: number };
@@ -27,4 +29,6 @@ export type WorldGame = {
   countries: Record<string, WorldCountry>; cities: WorldCity[]; units: WorldUnit[];
   wars: WorldWar[]; justifications: WorldJustification[]; events: WorldEvent[]; nextEvent: number;
   result: "won" | "lost" | "draw" | null;
+  /** Next country to receive a free world army slot. */
+  productionCursor?: number;
 };

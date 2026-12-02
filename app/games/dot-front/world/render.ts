@@ -66,9 +66,15 @@ function countryShape(ctx: CanvasRenderingContext2D, drawing: CountryDrawing, fi
   for (const ring of drawing.rings) { pathLine(ctx, ring); ctx.closePath(); }
   if (fill) ctx.fill(); else ctx.stroke();
 }
+function activeWars(game: WorldGame) {
+  const alive = new Set(game.cities.map(city => city.owner));
+  for (const unit of game.units) if (unit.hp > 0) alive.add(unit.country);
+  return game.wars.filter(war => alive.has(war.a) && alive.has(war.b) &&
+    !game.countries[war.a]?.capitulated && !game.countries[war.b]?.capitulated);
+}
 function enemyIds(game: WorldGame | null, viewer: string | undefined): Set<string> {
   const enemies = new Set<string>();
-  if (game) for (const war of game.wars) {
+  if (game) for (const war of activeWars(game)) {
     if (war.a === viewer) enemies.add(war.b);
     if (war.b === viewer) enemies.add(war.a);
   }
@@ -208,7 +214,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     for (const drawing of drawings) countryShape(baseContext, drawing, false);
   }
   function updateTerritory(game: WorldGame, enemies: ReadonlySet<string>) {
-    const warKey = game.wars.map(war => `${war.a}/${war.b}`).join(",");
+    const wars = activeWars(game);
+    const warKey = wars.map(war => `${war.a}/${war.b}`).join(",");
     const key = `${game.id}:${game.revision}:${baseKey}:${warKey}`;
     if (overlayKey === key) return;
     const reset = !overlayKey || !overlayKey.startsWith(`${game.id}:`);
@@ -218,7 +225,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     }
     if (hostilityKey !== warKey) {
       hostilityKey = warKey; hostileOwners.fill(0); hostility.fill(0);
-      for (const war of game.wars) {
+      for (const war of wars) {
         const a = countryIndexById.get(war.a) ?? 0, b = countryIndexById.get(war.b) ?? 0;
         if (a && b) {
           hostileOwners[a] = hostileOwners[b] = 1;

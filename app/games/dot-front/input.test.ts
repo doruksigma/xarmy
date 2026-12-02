@@ -524,17 +524,17 @@ test("HUD distinguishes an isolated city from normal capacity shortage and clear
   }
   match.territory.revision++;
   const cut = summary(match, new Set(), city.id);
-  assert.equal(cut.cityIsolated, true); assert.equal(cut.blocked, true);
+  assert.equal(cut.cityIsolated, true); assert.equal(cut.blocked, true); assert.equal(cut.cityProductionReason, "isolated");
   assert.equal(cut.producingCities, 24);
   assert.ok(cut.logistics.used < cut.logistics.capacity);
   for (const id of ring) match.territory.owners[id] = 1;
   match.territory.revision++;
   const open = summary(match, new Set(), city.id);
-  assert.equal(open.cityIsolated, false); assert.equal(open.blocked, false);
+  assert.equal(open.cityIsolated, false); assert.equal(open.blocked, false); assert.equal(open.cityProductionReason, null);
   assert.equal(open.producingCities, 25);
 });
 
-test("each city's HUD keeps its own clock and excludes capacity-blocked types from the next reinforcement", () => {
+test("each city's HUD keeps its preparation clock even when that type lacks spawning capacity", () => {
   const match = createMatch("normal", "independent-city-hud", true, "plains");
   // This capacity fixture deliberately has one armored queue and 24 light
   // queues, independently of a new match's mixed recruitment defaults.
@@ -546,12 +546,12 @@ test("each city's HUD keeps its own clock and excludes capacity-blocked types fr
   const heavyHud = summary(match, new Set(), heavy.id);
   assert.equal(heavyHud.logistics.used, 124); assert.equal(heavyHud.logistics.capacity, 125);
   assert.equal(heavyHud.blocked, true); assert.equal(heavyHud.city?.build?.elapsed, 58);
-  assert.equal(heavyHud.producingCities, 24); assert.equal(heavyHud.nextProductionIn, 48);
+  assert.equal(heavyHud.producingCities, 24); assert.equal(heavyHud.nextProductionIn, 2, "a capacity-blocked city still prepares its reinforcement");
   const lightHud = summary(match, new Set(), light.id);
   assert.equal(lightHud.blocked, false); assert.equal(lightHud.city?.build?.elapsed, 12);
   match.units.push({ ...unit, id: match.nextId++ });
   const full = summary(match, new Set(), light.id);
-  assert.equal(full.producingCities, 0); assert.equal(full.nextProductionIn, null);
+  assert.equal(full.producingCities, 0); assert.equal(full.nextProductionIn, 2, "full supply stops spawning, not the preparation clock");
   assert.equal(full.city?.build?.elapsed, 12, "capacity warnings must not overwrite the selected queue's progress");
 });
 
@@ -851,6 +851,59 @@ test("support HUD uses local force types and independent clocks without a money 
   assert.equal(match.cities.find(city => city.id === hud.support.cityId)?.owner, 2);
   assert.equal(hud.selectedUnits, 2); assert.equal(hud.light + hud.heavy, 0);
   assert.equal(hud.artillery, 1); assert.equal(hud.aircraft, 1);
+});
+
+test("production HUD explains a reserved costly turn and clears its supply warning when space opens", () => {
+  const match = createMatch("normal", "production-queue-hud", false, "plains");
+  const blue = match.units.find(unit => unit.team === 1)!, red = match.units.find(unit => unit.team === 2)!;
+  match.units = [red, ...Array.from({ length: 124 }, () => ({ ...blue, id: match.nextId++, kind: "light" as const, hp: units.light.hp }))];
+  const [heavyCity, lightCity] = match.cities.filter(city => city.owner === 1);
+  heavyCity.build = { kind: "heavy", elapsed: 60 }; lightCity.build = { kind: "light", elapsed: 60 };
+  match.support[0] = { artillery: 60, aircraft: 10 }; match.productionCursor = [heavyCity.id, 0];
+  const waiting = summary(match, new Set(), lightCity.id);
+  assert.deepEqual(waiting.logistics, { used: 124, capacity: 125 });
+  assert.equal(waiting.production.reason, "supply"); assert.equal(waiting.production.waitingKind, "heavy");
+  assert.equal(waiting.production.readyCities, 2); assert.equal(waiting.cityReady, true);
+  assert.equal(waiting.cityProductionReason, "queue", "a light army that fits still waits for the reserved heavy turn");
+  assert.equal(waiting.support.artilleryReason, "queue"); assert.equal(waiting.support.aircraftReason, "queue");
+  assert.equal(summary(match, new Set(), null, false, 2).production.reason, null, "the opponent's production status is independent");
+
+  match.productionCursor[0] = match.cities.length;
+  const artillery = summary(match, new Set(), lightCity.id);
+  assert.equal(artillery.production.waitingKind, "artillery"); assert.equal(artillery.support.artilleryReason, "supply");
+  assert.equal(artillery.support.aircraftReason, "queue");
+  match.units.splice(1, 3);
+  const reopened = summary(match, new Set(), lightCity.id);
+  assert.equal(reopened.production.reason, null); assert.equal(reopened.support.artilleryReason, null);
+  assert.equal(reopened.production.waitingKind, "artillery", "the ready artillery keeps its reserved turn after supply opens");
+});
+
+test("production HUD distinguishes the global army limit from insufficient local supply", () => {
+  const match = createMatch("normal", "production-limit-hud", false, "plains");
+  const red = match.units.find(unit => unit.team === 2)!;
+  while (match.units.length < 600) match.units.push({ ...red, id: match.nextId++, kind: "light", hp: units.light.hp });
+  match.support[0].aircraft = 10;
+  const hud = summary(match, new Set(), null);
+  assert.ok(hud.logistics.used + units.aircraft.supply <= hud.logistics.capacity);
+  assert.equal(hud.production.units, 600); assert.equal(hud.production.limit, 600);
+  assert.equal(hud.production.reason, "limit"); assert.equal(hud.production.waitingKind, "aircraft");
+  assert.equal(hud.support.aircraftReason, "limit");
+  const city = match.cities.find(city => city.owner === 1)!; city.build = { kind: "light", elapsed: 60 };
+  const selected = summary(match, new Set(), city.id);
+  assert.equal(selected.cityReady, true); assert.equal(selected.cityProductionReason, "limit");
+});
+
+test("support HUD distinguishes a threatened staging city from having no city at all", () => {
+  const match = createMatch("normal", "production-staging-hud", false, "plains");
+  const red = match.units.find(unit => unit.team === 2)!;
+  for (const city of match.cities.filter(city => city.owner === 1)) match.units.push({ ...red, id: match.nextId++, x: city.x, y: city.y });
+  const unsafe = summary(match, new Set(), null);
+  assert.equal(unsafe.support.cityId, null); assert.equal(unsafe.support.artilleryReason, "unsafe");
+  assert.equal(unsafe.support.aircraftReason, "unsafe");
+  for (const city of match.cities) if (city.owner === 1) { city.owner = 0; city.build = null; }
+  const cityless = summary(match, new Set(), null);
+  assert.equal(cityless.production.reason, "no-city"); assert.equal(cityless.production.readyCities, 0);
+  assert.equal(cityless.support.artilleryReason, "no-city"); assert.equal(cityless.support.aircraftReason, "no-city");
 });
 
 test("an overlapping aircraft is selected above ground troops and survives HUD snapshots", t => {

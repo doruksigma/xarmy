@@ -263,6 +263,12 @@ test("cached hostility preserves exact frontier geometry across unchanged revisi
   const env = environment(t), canvas = new Canvas(), game = campaign();
   const blue = countryIndexById.get("turkey")!, red = countryIndexById.get("germany")!, neutral = countryIndexById.get("france")!;
   game.wars = [{ a: "turkey", b: "germany", at: 0 }];
+  // These countries are alive; empty military/city fixtures now correctly
+  // represent ended wars and no longer render an active hostile frontier.
+  game.units = ["turkey", "germany", "france"].map((country, index) => {
+    const capital = cities.find(city => city.id === countries.find(item => item.id === country)!.capital)!;
+    return army(index + 1, country, "light", capital.x, capital.y);
+  });
   // A compact front includes same-owner interiors, neutral land and sea.
   for (let y = 200; y <= 204; y++) for (let x = 500; x <= 506; x++) {
     game.territory[y * COLS + x] = y === 204 ? neutral : x < 503 ? blue : red;

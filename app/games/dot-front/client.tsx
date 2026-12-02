@@ -6,13 +6,13 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { GAME_SPEEDS, recovery, startBattle, summary, timeLabel } from "./battle";
 import type { Summary } from "./battle";
-import { BattleHud, ManpowerScoreboard, SupportHud } from "./battle-hud";
+import { BattleHud, CityProductionStatus, ManpowerScoreboard, ProductionStatus, SupportHud } from "./battle-hud";
 import { formatSoldiers } from "./manpower";
 import { AudioControls } from "./audio-controls";
 import { unlockAudio } from "./audio";
 import type { SoundMix } from "./audio-types";
 import { copy } from "./copy";
-import { CITY_PRODUCTION, HEIGHT, WIDTH } from "./config";
+import { HEIGHT, WIDTH } from "./config";
 import type { Difficulty } from "./config";
 import { createMatch } from "./engine";
 import type { Match } from "./engine";
@@ -348,10 +348,7 @@ export default function DotFront() {
             {hud.cityIsolated && <span className={styles.pocketStatus}>{copy.isolatedCity}</span>}
             <button disabled={!canCommand || !hasSelection} onClick={() => battle.current?.sendToCity()}>{copy.send}</button>
             {city.owner === 1 && <>
-              <label className={styles.field}>{copy.production}
-                <progress aria-label={copy.cityProductionTimer} value={city.build?.elapsed ?? 0} max={CITY_PRODUCTION} />
-                <span>{Math.floor(city.build?.elapsed ?? 0)}/{CITY_PRODUCTION} {copy.seconds}</span>
-              </label>
+              <CityProductionStatus hud={hud} />
               <span className={styles.note}>{copy.productionEvery}</span>
               <span>{copy.productionKind}: {copy[city.build?.kind ?? "light"]}</span>
               <button disabled={!canCommand} aria-pressed={city.build?.kind === "light"}
@@ -361,16 +358,10 @@ export default function DotFront() {
               <button disabled={!canCommand} aria-pressed={battle.current?.rallyPending() ?? false}
                 onClick={() => { battle.current?.rally(); setHud({ ...hud }); }}>{copy.rally}</button>
               {battle.current?.rallyPending() && <span className={styles.note}>{copy.rallyHint}</span>}
-              {hud.blocked && <span className={styles.warning}>{hud.cityIsolated ? copy.isolatedProduction : copy.supplyWarning}</span>}
             </>}
           </>}
         </div>
-        <div className={styles.recruitmentBar}>
-          <span>{copy.producingCities}: <b>{hud.producingCities}/{hud.playerCities}</b></span>
-          <span>{hud.nextProductionIn === null ? hud.playerCities ? copy.productionWaiting : copy.productionNoCities
-            : `${copy.nextReinforcement}: ${hud.nextProductionIn} ${copy.seconds}`}</span>
-          <span>{copy.productionEvery}</span>
-        </div>
+        <ProductionStatus hud={hud} />
         <SupportHud hud={hud} canPan={canCommand} onSourceClick={() => {
           const source = match.cities.find(item => item.id === hud.support.cityId);
           if (source) battle.current?.pan({ x: source.x / WIDTH, y: source.y / HEIGHT });

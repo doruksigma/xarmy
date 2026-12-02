@@ -6,10 +6,10 @@ import { CITY_PRODUCTION, GRACE, HEIGHT, MAX_ROUTE_POINTS, POCKET_GRACE, RADIUS,
 import type { GroundKind, Kind, Point, Team } from "./config";
 import { applyGameCommand, canApplyGameCommand } from "./commands";
 import type { GameCommand } from "./commands";
-import { step, supply, supportSourceCity } from "./engine";
+import { recruitmentStatus, step, supply, supportSourceCity } from "./engine";
 import type { Flash, Match, Order, Unit } from "./engine";
 import { bindInput, clampCamera, MAX_ZOOM } from "./input";
-import { landscapeCanvas, render, resize, viewOf } from "./render";
+import { canvasOverlayBounds, landscapeCanvas, render, resize, viewOf } from "./render";
 import type { Box, Camera } from "./render";
 import { isSupplied } from "./territory";
 import { manpower, soldiersInUnit } from "./manpower";
@@ -25,10 +25,11 @@ export function summary(match: Match, picked: Set<number>, cityId: number | null
   const logistics = supply(match, localTeam);
   const selected = match.units.filter((unit) => unit.team === localTeam && picked.has(unit.id) && unit.hp > 0);
   const ownedCities = match.cities.filter(item => item.owner === localTeam);
-  const producing = ownedCities.filter(item => item.build && isSupplied(match, localTeam, item) &&
-    logistics.used + units[item.build.kind].supply <= logistics.capacity);
-  const nextProductionIn = producing.length
-    ? Math.max(0, Math.ceil(CITY_PRODUCTION - Math.max(...producing.map(item => item.build!.elapsed)))) : null;
+  const connected = ownedCities.filter(item => item.build && isSupplied(match, localTeam, item));
+  const producing = connected.filter(item => logistics.used + units[item.build!.kind].supply <= logistics.capacity);
+  // Preparation keeps ticking at full capacity; only the completed formation waits.
+  const nextProductionIn = connected.length
+    ? Math.max(0, Math.ceil(CITY_PRODUCTION - Math.max(...connected.map(item => item.build!.elapsed)))) : null;
   const cityLogistics = city?.owner ? city.owner === localTeam ? logistics : supply(match, city.owner) : null;
   const pocketed = selected.filter(unit => unit.pocketed);
   const cityIsolated = Boolean(city?.owner && !isSupplied(match, city.owner, city));
@@ -37,6 +38,25 @@ export function summary(match: Match, picked: Set<number>, cityId: number | null
   const armyKinds = { light: 0, heavy: 0, artillery: 0, aircraft: 0 };
   for (const unit of match.units) if (unit.team === localTeam && unit.hp > 0) armyKinds[unit.kind]++;
   const supportCity = supportSourceCity(match, localTeam), supportClocks = match.support[localTeam - 1];
+  const production = recruitmentStatus(match, localTeam);
+  type ProductionReason = "supply" | "limit" | "isolated" | "no-city" | "unsafe" | "queue" | null;
+  const supportReason = (kind: "artillery" | "aircraft"): ProductionReason => {
+    if (!ownedCities.length) return "no-city";
+    if (!supportCity) return production.reason === "isolated" ? "isolated" : "unsafe";
+    if (supportClocks[kind] + 1e-6 < SUPPORT_INTERVALS[kind]) return null;
+    if (production.waitingKind && production.waitingKind !== kind) return "queue";
+    if (production.units >= production.limit) return "limit";
+    if (logistics.used + units[kind].supply > logistics.capacity) return "supply";
+    return null;
+  };
+  const artilleryReason = supportReason("artillery"), aircraftReason = supportReason("aircraft");
+  const cityReady = Boolean(city?.build && city.build.elapsed + 1e-6 >= CITY_PRODUCTION);
+  const cityProductionReason: ProductionReason = !city?.build || city.owner !== localTeam ? null
+    : cityIsolated ? "isolated"
+    : !cityReady ? null
+    : production.units >= production.limit ? "limit"
+    : logistics.used + units[city.build.kind].supply > logistics.capacity ? "supply"
+    : "queue";
   return {
     localTeam, time: Math.floor(match.elapsed), logistics, shortage: match.shortage[localTeam - 1],
     blue: match.units.filter((unit) => unit.team === 1).length,
@@ -49,13 +69,14 @@ export function summary(match: Match, picked: Set<number>, cityId: number | null
     playerCities: ownedCities.length,
     enemyCities: match.cities.filter(item => item.owner && item.owner !== localTeam).length,
     playerPocketed: match.units.filter(unit => unit.team === localTeam && unit.pocketed).length,
-    producingCities: producing.length, nextProductionIn,
+    producingCities: producing.length, nextProductionIn, production,
     armyKinds,
     support: {
       artilleryIn: Math.max(0, Math.ceil(SUPPORT_INTERVALS.artillery - supportClocks.artillery)),
       aircraftIn: Math.max(0, Math.ceil(SUPPORT_INTERVALS.aircraft - supportClocks.aircraft)),
       cityId: supportCity?.id ?? null,
-      blocked: !supportCity || logistics.used + Math.min(units.artillery.supply, units.aircraft.supply) > logistics.capacity || match.units.length >= 600,
+      artilleryReason, aircraftReason,
+      blocked: Boolean(artilleryReason || aircraftReason),
     },
     selectedUnits: selected.length, selectedStance,
     manpower: manpower(match), selectedSoldiers: selected.reduce((total, unit) => total + soldiersInUnit(unit), 0),
@@ -65,7 +86,7 @@ export function summary(match: Match, picked: Set<number>, cityId: number | null
     light: selected.filter((unit) => unit.kind === "light").length, heavy: selected.filter((unit) => unit.kind === "heavy").length,
     artillery: selected.filter((unit) => unit.kind === "artillery").length, aircraft: selected.filter((unit) => unit.kind === "aircraft").length,
     city: city && { ...city, build: city.build && { ...city.build } },
-    cityIsolated,
+    cityIsolated, cityReady, cityProductionReason,
     blocked: Boolean(city?.build && cityLogistics && (cityIsolated || cityLogistics.used + units[city.build.kind].supply > cityLogistics.capacity)),
     tutorial: match.tutorial,
     result: localTeam === 2 && match.result && match.result !== "draw" ? match.result === "won" ? "lost" as const : "won" as const : match.result,
@@ -329,8 +350,9 @@ export function startBattle(
     if (changed && (!active() || now - lastPaint + .1 >= renderInterval)) {
       resize(canvas);
       const paintMini = resized || !active() || now - lastMiniPaint >= MINIMAP_INTERVAL_MS;
+      const reservedOverlays = canvasOverlayBounds(canvas, mini, currentView);
       render(canvas, paintMini ? mini : null, terrain, currentView, match, picked, cityId, flashes, box, routePreview,
-        match.elapsed + (simulate ? 0 : guestVisualAge));
+        match.elapsed + (simulate ? 0 : guestVisualAge), reservedOverlays);
       if (paintMini) lastMiniPaint = now;
       paintedView = currentView;
       paintedRatio = ratio;

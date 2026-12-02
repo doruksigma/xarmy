@@ -42,7 +42,10 @@ function diplomacy(game: WorldGame) {
   let cached = relations.get(game);
   if (!cached || cached.wars !== game.wars || cached.length !== game.wars.length || cached.countries !== game.countries) {
     const foes = new Map(countries.map(country => [country.id, new Set<string>()]));
-    for (const war of game.wars) { foes.get(war.a)?.add(war.b); foes.get(war.b)?.add(war.a); }
+    const living = new Set(game.cities.map(city => city.owner));
+    for (const unit of game.units) if (unit.hp > 0) living.add(unit.country);
+    for (const country of countries) if (game.countries[country.id].capitulated) living.delete(country.id);
+    for (const war of game.wars) if (living.has(war.a) && living.has(war.b)) { foes.get(war.a)?.add(war.b); foes.get(war.b)?.add(war.a); }
     const fallen = countries.filter(country => game.countries[country.id].capitulated).map(country => countryIndexById.get(country.id)!);
     cached = { wars: game.wars, countries: game.countries, length: game.wars.length, foes, access: new Map(countries.map(country =>
       [country.id, new Set([countryIndexById.get(country.id)!, ...fallen, ...Array.from(foes.get(country.id)!, enemy => countryIndexById.get(enemy)!)])])) };
@@ -66,13 +69,29 @@ export function worldHumanCountries(game: WorldGame): readonly string[] {
 }
 const allowed = (game: WorldGame, country: string): Set<number> => diplomacy(game).access.get(country)!;
 
+/** Recruitment is local. Never search a whole continent for a city that has
+ * already lost its surrounding ground only to reject that distant result. */
+export function worldRecruitmentPoint(game: WorldGame, country: string, origin: Point): Point | null {
+  const own = countryIndexById.get(country)!;
+  if (ownerAt(game.territory, origin) === own) return { x: origin.x, y: origin.y };
+  let best: Point | null = null, squared = Infinity;
+  const minX = Math.max(0, Math.floor((origin.x - 1) / CELL)), maxX = Math.min(COLS - 1, Math.floor((origin.x + 1) / CELL));
+  const minY = Math.max(0, Math.floor((origin.y - 1) / CELL)), maxY = Math.min(ROWS - 1, Math.floor((origin.y + 1) / CELL));
+  for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
+    const cell = y * COLS + x;
+    if (game.territory[cell] !== own) continue;
+    const point = cellPoint(cell), d = (point.x - origin.x) ** 2 + (point.y - origin.y) ** 2;
+    if (d <= 1 && d < squared) { best = point; squared = d; }
+  }
+  return best;
+}
+
 function spawn(game: WorldGame, country: string, kind: Kind, origin: Point): WorldUnit | null {
   if (game.countries[country].capitulated || game.units.length >= MAX_WORLD_UNITS) return null;
-  const own = new Set([countryIndexById.get(country)!]);
-  let point = nearestLand(origin, own, game.territory);
+  let point = worldRecruitmentPoint(game, country, origin);
   // A city whose local ground has fallen must wait; a distant colony is not
   // a valid fallback spawn while its city capture timer is still running.
-  if (!point || distance(point, origin) > 1) return null;
+  if (!point) return null;
   for (let ring = 1; ring <= 4 && game.units.some(unit => distance(unit, point!) < .4); ring++) {
     for (let i = 0; i < 8; i++) {
       const candidate = bounded({ x: origin.x + Math.cos(i * Math.PI / 4) * ring * .55,
@@ -441,38 +460,90 @@ export function worldLogistics(game: WorldGame, country: string) {
   return { used: game.units.reduce((sum, unit) => sum + (unit.country === country ? units[unit.kind].supply : 0), 0),
     capacity: game.cities.filter(city => city.owner === country).length * 5 };
 }
-function production(game: WorldGame, dt: number, groups: WorldGroups) {
-  const byCountry = groups.army, owned = groups.cities, relations = diplomacy(game).foes;
-  const offset = Math.floor(game.elapsed) % countries.length;
-  for (let i = 0; i < countries.length; i++) {
-    const country = countries[(i + offset) % countries.length], state = game.countries[country.id];
-    const army = byCountry.get(country.id) ?? [], land = owned.get(country.id) ?? [], capacity = land.length * 5;
-    // Retain inert legacy fields for old saves and room snapshots. Money no
-    // longer grows, gates recruitment, or damages any formation.
-    state.shortage = 0;
-    if (state.capitulated) continue;
-    const active = isHumanCountry(game, country.id) || Boolean(relations.get(country.id)?.size);
-    if (!land.length || !active) continue;
-    let used = army.reduce((sum, unit) => sum + units[unit.kind].supply, 0);
+type RecruitmentRequest = { slot: number; kind: Kind; source: WorldCity; city?: WorldCity };
+const RECRUITMENT_SLOTS = cities.length + 2;
+
+function recruitmentRequests(game: WorldGame, country: string, land: readonly WorldCity[], rankRear = true): RecruitmentRequest[] {
+  const state = game.countries[country], requests: RecruitmentRequest[] = [];
+  const local = land.filter(city => worldRecruitmentPoint(game, country, city));
+  for (const city of local) if (city.production + 1e-6 >= CITY_PRODUCTION) {
+    const slot = cityIndices.get(city.id)!;
+    requests.push({ slot, kind: slot % 5 === 0 ? "heavy" : "light", source: city, city });
+  }
+  const support = (["artillery", "aircraft"] as const).filter(kind => state[kind] + 1e-6 >= SUPPORT_INTERVALS[kind]);
+  if (local.length && support.length) {
+    const enemies = rankRear ? game.units.filter(unit => unit.hp > 0 && warBetween(game, country, unit.country)) : [];
     let rear: WorldCity | undefined;
-    for (const kind of ["artillery", "aircraft"] as const) {
-      state[kind] = Math.min(SUPPORT_INTERVALS[kind], state[kind] + dt);
-      if (state[kind] + 1e-6 < SUPPORT_INTERVALS[kind] || used + units[kind].supply > capacity || game.units.length >= MAX_WORLD_UNITS) continue;
-      if (!rear) {
-        const enemies = game.units.filter(unit => warBetween(game, country.id, unit.country));
-        const scored = land.map(city => ({ city, depth: enemies.reduce((best, unit) => Math.min(best, distance(city, unit)), Infinity) }));
-        const safe = scored.filter(item => item.depth >= 8).sort((a, b) => a.depth - b.depth || a.city.id.localeCompare(b.city.id));
-        rear = !enemies.length ? land.find(city => city.id === country.capital) ?? land[0]
-          : safe[0]?.city ?? scored.sort((a, b) => b.depth - a.depth || a.city.id.localeCompare(b.city.id))[0].city;
-      }
-      if (spawn(game, country.id, kind, rear)) { state[kind] = 0; used += units[kind].supply; }
+    if (!enemies.length) rear = local.find(city => city.id === metadata.get(country)!.capital) ?? local[0];
+    else {
+      const scored = local.map(city => ({ city, depth: enemies.reduce((best, unit) => Math.min(best, distance(city, unit)), Infinity) }));
+      const safe = scored.filter(item => item.depth >= 8).sort((a, b) => a.depth - b.depth || a.city.id.localeCompare(b.city.id));
+      rear = safe[0]?.city ?? scored.sort((a, b) => b.depth - a.depth || a.city.id.localeCompare(b.city.id))[0].city;
     }
-    for (const city of land) {
-      city.production = Math.min(CITY_PRODUCTION, city.production + dt);
-      const kind = cityIndices.get(city.id)! % 5 === 0 ? "heavy" : "light";
-      if (city.production + 1e-6 < CITY_PRODUCTION || used + units[kind].supply > capacity || game.units.length >= MAX_WORLD_UNITS) continue;
-      if (spawn(game, country.id, kind, city)) { city.production = 0; used += units[kind].supply; }
+    for (const kind of support) requests.push({ slot: cities.length + (kind === "aircraft" ? 1 : 0), kind, source: rear });
+  }
+  const cursor = state.productionCursor ?? 0;
+  return requests.sort((a, b) => (a.slot - cursor + RECRUITMENT_SLOTS) % RECRUITMENT_SLOTS -
+    (b.slot - cursor + RECRUITMENT_SLOTS) % RECRUITMENT_SLOTS);
+}
+
+export function worldProductionSummary(game: WorldGame, country: string) {
+  const state = game.countries[country], land = game.cities.filter(city => city.owner === country);
+  const logistics = worldLogistics(game, country);
+  const readyCities = land.filter(city => city.production + 1e-6 >= CITY_PRODUCTION).length;
+  const active = isHumanCountry(game, country) || Boolean(diplomacy(game).foes.get(country)?.size);
+  const requests = recruitmentRequests(game, country, land, false);
+  const next = requests.find(request => units[request.kind].supply <= logistics.capacity);
+  const ready = readyCities > 0 || state.artillery + 1e-6 >= SUPPORT_INTERVALS.artillery || state.aircraft + 1e-6 >= SUPPORT_INTERVALS.aircraft;
+  const reason = state.capitulated ? "capitulated" : !land.length ? "no-cities" : !active ? "peace" : !ready ? "recruiting"
+    : !next ? "occupied" : game.units.length >= MAX_WORLD_UNITS ? "world-limit"
+      : logistics.used + units[next.kind].supply > logistics.capacity ? "supply" : "ready";
+  return { reason, readyCities, worldUsed: game.units.length, worldLimit: MAX_WORLD_UNITS,
+    nextKind: next?.kind ?? null, neededSupply: next ? units[next.kind].supply : 0,
+    cityIn: land.length ? Math.max(0, Math.ceil(CITY_PRODUCTION - Math.max(...land.map(city => city.production)))) : 0,
+    ...logistics };
+}
+
+function production(game: WorldGame, dt: number, groups: WorldGroups) {
+  const relations = diplomacy(game).foes;
+  const active = new Map<number, { id: string; land: WorldCity[]; capacity: number; used: number; requests: RecruitmentRequest[] }>();
+  for (let index = 0; index < countries.length; index++) {
+    const id = countries[index].id, state = game.countries[id], land = groups.cities.get(id) ?? [];
+    // Legacy budget data stays inert. All ready clocks remain full while waiting.
+    state.shortage = 0;
+    if (state.capitulated || !land.length || !(isHumanCountry(game, id) || relations.get(id)?.size)) continue;
+    for (const kind of ["artillery", "aircraft"] as const) state[kind] = Math.min(SUPPORT_INTERVALS[kind], state[kind] + dt);
+    for (const city of land) city.production = Math.min(CITY_PRODUCTION, city.production + dt);
+    if (game.units.length >= MAX_WORLD_UNITS) continue;
+    const capacity = land.length * 5;
+    active.set(index, { id, land, capacity, used: (groups.army.get(id) ?? []).reduce((sum, unit) => sum + units[unit.kind].supply, 0),
+      requests: recruitmentRequests(game, id, land, false).filter(request => units[request.kind].supply <= capacity) });
+  }
+  // One country takes one free slot, then the next country gets its turn. A
+  // saved cursor prevents atlas ordering or support timers monopolizing slots.
+  while (game.units.length < MAX_WORLD_UNITS) {
+    let recruited = false;
+    const start = game.productionCursor ?? 0;
+    for (let offset = 0; offset < countries.length; offset++) {
+      const index = (start + offset) % countries.length, queue = active.get(index), request = queue?.requests[0];
+      if (!queue || !request) continue;
+      game.countries[queue.id].productionCursor = request.slot;
+      if (queue.used + units[request.kind].supply > queue.capacity) continue;
+      // Tactical rear-city ranking is only needed when a support army can
+      // actually spawn, not every step while supply or the world limit is full.
+      const source = request.city ?? recruitmentRequests(game, queue.id, queue.land).find(item => item.slot === request.slot)?.source;
+      if (!source) { queue.requests.shift(); continue; }
+      const unit = spawn(game, queue.id, request.kind, source);
+      if (!unit) { queue.requests.shift(); continue; }
+      queue.requests.shift(); queue.used += units[request.kind].supply;
+      if (request.city) request.city.production = 0;
+      else if (request.kind === "artillery" || request.kind === "aircraft") game.countries[queue.id][request.kind] = 0;
+      game.countries[queue.id].productionCursor = (request.slot + 1) % RECRUITMENT_SLOTS;
+      game.productionCursor = (index + 1) % countries.length;
+      recruited = true;
+      break;
     }
+    if (!recruited) break;
   }
 }
 
@@ -526,7 +597,8 @@ export function summaryWorld(game: WorldGame, selection: ReadonlySet<number> = n
     fallen: state.losses * SOLDIERS_PER_ARMY + army.reduce((sum, unit) => sum + SOLDIERS_PER_ARMY - people(unit), 0),
     artillery: army.filter(unit => unit.kind === "artillery").length, aircraft: army.filter(unit => unit.kind === "aircraft").length,
     aircraftIn: Math.ceil(SUPPORT_INTERVALS.aircraft - state.aircraft), artilleryIn: Math.ceil(SUPPORT_INTERVALS.artillery - state.artillery),
-    wars: game.wars.flatMap(war => war.a === viewCountry ? [war.b] : war.b === viewCountry ? [war.a] : []),
+    production: worldProductionSummary(game, viewCountry),
+    wars: Array.from(diplomacy(game).foes.get(viewCountry)!),
     result: game.humanCountries?.length === 2 && viewCountry !== game.player && isHumanCountry(game, viewCountry)
       ? game.result === "won" ? "lost" as const : game.result === "lost" ? "won" as const : game.result : game.result };
 }
