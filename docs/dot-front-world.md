@@ -48,7 +48,7 @@ Dünya genelinde bütün ülkelerin toplamı için **600 yaşayan birlik sınır
 Temel birlik değerleri klasik Dot Front ile aynı `config.ts` dosyasından gelir:
 
 - **Topçu:** 22 can, 14 birim menzil ve 24 saniye atış aralığı. Bir salvo, 3 birimlik patlama alanındaki en fazla beş geçerli düşman kara birliğini tamamen yok eder. Dostlar ve uçaklar etkilenmez. Otomatik hareketinde arka mevzi arar.
-- **Uçak:** 100 can, 3,2 birim menzil ve 8 saniye atış aralığı. Otomatik bombardımanı 1,8 birimlik alanda en fazla üç düşman kara hedefine ayrı ayrı 24 hasar verir. Doğal kayıp saniyede 0,1 candır; başka hasar yoksa yaklaşık 1.000 oyun saniyesi, yani 16 dakika 40 saniye dayanır. Hafif/zırhlı atışların uçaksavar hasarı normalin %35'idir.
+- **Uçak:** 100 can, 3,2 birim menzil ve 8 saniye atış aralığı. Otomatik bombardımanı 1,8 birimlik alanda en fazla iki düşman kara hedefine ayrı ayrı 24 hasar verir. Doğal kayıp saniyede 0,1 candır; başka hasar yoksa yaklaşık 1.000 oyun saniyesi, yani 16 dakika 40 saniye dayanır. Hafif/zırhlı atışların uçaksavar hasarı normalin %35'idir.
 - **Hafif/zırhlı ordular:** Şehir ele geçirmeyi yürütür; topçu ve uçak bu ele geçirme sayacını ilerletmez. Hafif, ağır ve topçu fiziksel kara işgali yapabilir; uçak araziyi boyamaz.
 
 **Para sistemi kaldırılmıştır.** Şehir geliri, bakım bedeli ve parasızlık nedeniyle can kaybı yoktur. Şehir üretimi, ikmal kapasitesi ve uçakların doğal ömrü sürer. Eski para alanları yalnız kayıt/oda uyumluluğu için saklanır; oyun kuralı değildir.

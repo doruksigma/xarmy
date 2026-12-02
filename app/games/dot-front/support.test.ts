@@ -68,18 +68,45 @@ test("artillery obeys mountain line of sight and only valid in-range targets can
   assert.equal(target.hp, units.heavy.hp); assert.equal(effects.filter(effect => effect.kind === "artillery").length, 0);
 });
 
-test("aircraft bomb a limited enemy ground cluster while allies and other aircraft survive", () => {
+test("one aircraft bombardment damages exactly two ground formations while allies and other aircraft survive", () => {
   const state = createMatch("normal", "air-bomb", true, "plains");
   const plane = soldier(state, 1, "aircraft", 72.5, 45.5); plane.cooldown = 0;
   const foes = [[73.5, 44.5], [73.5, 45.5], [73.5, 46.5], [74.5, 45.5]].map(([x, y]) => soldier(state, 2, "light", x, y));
-  const ally = soldier(state, 1, "light", 70.5, 45.5), enemyPlane = soldier(state, 2, "aircraft", 73.5, 45.5);
+  const ally = soldier(state, 1, "light", 72.5, 45.5), enemyPlane = soldier(state, 2, "aircraft", 73.5, 45.5);
   state.units = [plane, ...foes, ally, enemyPlane];
   const effects: Flash[] = []; step(state, STEP, effects, () => {});
-  assert.equal(foes.filter(unit => Math.abs(unit.hp - 24) < 1e-8).length, 3);
-  assert.equal(foes.filter(unit => unit.hp === 48).length, 1);
-  assert.equal(ally.hp, 48); assert.ok(enemyPlane.hp > 35.9);
-  assert.equal(effects.filter(effect => effect.kind === "aircraft").length, 3);
+  assert.equal(foes.filter(unit => Math.abs(unit.hp - (units.light.hp - units.aircraft.damage)) < 1e-8).length, 2);
+  assert.equal(foes.filter(unit => unit.hp === units.light.hp).length, 2);
+  assert.equal(ally.hp, units.light.hp);
+  assert.ok(Math.abs(enemyPlane.hp - (units.aircraft.hp - AIRCRAFT_DECAY * STEP)) < 1e-8);
+  assert.equal(effects.filter(effect => effect.kind === "aircraft").length, 2);
   assert.equal(plane.cooldown, 8);
+});
+
+test("an aircraft kills at most two weakened formations per bombardment and can attack again after its cooldown", () => {
+  const state = createMatch("normal", "air-two-kills-per-volley", true, "plains");
+  const plane = soldier(state, 1, "aircraft", 72.5, 45.5); plane.cooldown = 0;
+  const foes = [[73.5, 44.5], [73.5, 45.5], [73.5, 46.5], [74.5, 45.5]].map(([x, y]) => {
+    const unit = soldier(state, 2, "light", x, y); unit.hp = units.aircraft.damage / 2; return unit;
+  });
+  const ally = soldier(state, 1, "light", 72.5, 45.5);
+  const enemyPlane = soldier(state, 2, "aircraft", 73.5, 45.5), remote = soldier(state, 2, "light", 100.5, 45.5);
+  state.units = [plane, ...foes, ally, enemyPlane, remote];
+  const effects: Flash[] = []; step(state, STEP, effects, () => {});
+  assert.equal(foes.filter(unit => !state.units.includes(unit)).length, 2);
+  assert.equal(foes.filter(unit => unit.hp === units.aircraft.damage / 2).length, 2, "the other clustered targets receive no splash damage");
+  assert.equal(state.report.killed, 2);
+  assert.equal(effects.filter(effect => effect.kind === "aircraft").length, 2);
+  advance(state, units.aircraft.cooldown - STEP);
+  assert.equal(state.report.killed, 2, "the surviving targets cannot be hit before the next bombardment");
+  effects.length = 0; step(state, STEP, effects, () => {});
+  assert.equal(state.report.killed, 4, "two kills is a limit per attack, not the aircraft's lifetime");
+  assert.ok(foes.every(unit => !state.units.includes(unit) && unit.team === 2));
+  assert.equal(effects.filter(effect => effect.kind === "aircraft").length, 2);
+  assert.equal(plane.cooldown, units.aircraft.cooldown);
+  assert.equal(ally.hp, units.light.hp); assert.equal(remote.hp, units.light.hp);
+  assert.ok(Math.abs(enemyPlane.hp - (units.aircraft.hp - AIRCRAFT_DECAY * state.elapsed)) < 1e-8,
+    "the nearby enemy aircraft only loses its normal lifetime health");
 });
 
 test("a manually attacking artillery battery walks around a ridge to a legal firing position without stalling", () => {

@@ -1,4 +1,4 @@
-import { CAPITULATION_LOSS_PERCENT, CITY_PRODUCTION, SUPPORT_INTERVALS } from "../config";
+import { AIRCRAFT_TARGET_LIMIT, CAPITULATION_LOSS_PERCENT, CITY_PRODUCTION, SUPPORT_INTERVALS } from "../config";
 
 export const worldCopy = {
   soloMode: "Bota karşı · Ülkeni seç", onlineMode: "Online Dünya Seferi", onlineRoom: "Oda kodu",
@@ -35,7 +35,7 @@ export const worldCopy = {
   refused: "Bu emir uygulanamadı. Kara birlikleri yalnız kendi topraklarında veya savaşta olduğun ülkelerde ilerleyebilir.",
   justificationStarted: "Savaş gerekçesi hazırlanıyor.", warDeclared: "Savaş ilan edildi. Artık düşman topraklarına ilerleyebilirsin.",
   support: "Otomatik destek", artillery: "Topçu", aircraft: "Uçak", light: "Hafif", heavy: "Zırhlı", next: "Sonraki", readySupport: "Hazır / bekliyor",
-  supportRules: `Şehirler ${CITY_PRODUCTION} oyun saniyesinde ordu üretir. Ülke başına ${SUPPORT_INTERVALS.artillery} saniyede 1 topçu ve ${SUPPORT_INTERVALS.aircraft} saniyede 1 uçak arka şehirlerden gelir; yeterli ikmal gerekir. Topçu bir salvoda patlama alanındaki en fazla 5 düşman kara ordusunu yok eder. Uçaklar otomatik bombalar ve uçuş sırasında güç kaybeder.`,
+  supportRules: `Şehirler ${CITY_PRODUCTION} oyun saniyesinde ordu üretir. Ülke başına ${SUPPORT_INTERVALS.artillery} saniyede 1 topçu ve ${SUPPORT_INTERVALS.aircraft} saniyede 1 uçak arka şehirlerden gelir; yeterli ikmal gerekir. Topçu bir salvoda patlama alanındaki en fazla 5 düşman kara ordusunu yok eder. Uçaklar otomatik bombalar ve uçuş sırasında güç kaybeder. Bir uçak her bombardımanda en fazla ${AIRCRAFT_TARGET_LIMIT} düşman kara ordusunu vurabilir.`,
   capitulationRules: `Başlangıç toprağının %${CAPITULATION_LOSS_PERCENT}'ini kaybeden ülke tamamen düşer. Kalan toprakları ve şehirleri ele geçiren tarafa katılır; yenilen ülkenin orduları yok olur, taraf değiştirmez. Oran şehir sayısından değil başlangıçta sahip olunan kara alanından hesaplanır; başka ülkelerde kazanılan topraklar bu kaybı telafi etmez.`,
   events: "Dünyadan haberler", noEvents: "Dünya barışla başlıyor.", help: "Kontroller ve kurallar", flag: "Bayrak", city: "Seçili şehir", ownedBy: "Kontrol eden", sendHere: "Buraya gönder",
   won: "Sefer kazanıldı", lost: "Sefer sona erdi", drawResult: "Sefer berabere bitti", result: "Sefer sonucu", menu: "Ülke seçimine dön", returnGame: "Oyuna dön",

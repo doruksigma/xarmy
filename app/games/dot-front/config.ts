@@ -33,7 +33,8 @@ export const ARTILLERY_BLAST_RADIUS = 3;
 export const ARTILLERY_TARGET_LIMIT = 5;
 export const ARTILLERY_REAR_DISTANCE = 8;
 export const AIRCRAFT_BLAST_RADIUS = 1.8;
-export const AIRCRAFT_TARGET_LIMIT = 3;
+/** Maximum enemy ground formations hit by one bombardment in either mode. */
+export const AIRCRAFT_TARGET_LIMIT = 2;
 export const AIRCRAFT_DECAY = .1;
 /** Ground weapons can defend against aircraft without deleting each new flight. */
 export const GROUND_AIR_DAMAGE = .35;
