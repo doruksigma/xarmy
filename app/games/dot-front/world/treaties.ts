@@ -1,6 +1,6 @@
 import { units } from "../config";
 import { COLS, countries, countryIndexById, ownerAt } from "./geography";
-import type { WorldGame, WorldOffer, WorldOfferKind, WorldTreaty, WorldTreatyKind } from "./types";
+import type { WorldGame, WorldOffer, WorldOfferKind, WorldTreaty, WorldTreatyKind, WorldWar } from "./types";
 import { worldUnitVisible } from "./visibility";
 
 export const TREATY_SECONDS = 120;
@@ -16,7 +16,7 @@ const pair = (a: string, b: string) => a < b ? `${a}:${b}` : `${b}:${a}`;
 const joins = (entry: { a: string; b: string }, a: string, b: string) =>
   entry.a === a && entry.b === b || entry.a === b && entry.b === a;
 const active = (game: WorldGame, treaty: WorldTreaty) => treaty.until === undefined || treaty.until > game.elapsed + 1e-6;
-const atWar = (game: WorldGame, a: string, b: string) => game.wars.some(war => joins(war, a, b));
+const atWar = (game: WorldGame, a: string, b: string) => game.wars.some(war => joins(war, a, b) && !ceasefireEndedWar(game, war));
 const human = (game: WorldGame, id: string) => game.humanCountries?.includes(id) ?? game.player === id;
 const alive = (game: WorldGame, id: string) => names.has(id) && Boolean(game.countries[id]) && !game.countries[id].capitulated &&
   (game.cities.some(city => city.owner === id) || game.units.some(unit => unit.country === id && unit.hp > 0));
@@ -24,6 +24,14 @@ const alive = (game: WorldGame, id: string) => names.has(id) && Boolean(game.cou
 function event(game: WorldGame, text: string) {
   game.events.unshift({ id: game.nextEvent++, at: game.elapsed, text, kind: "info" });
   if (game.events.length > 80) game.events.length = 80;
+}
+
+/** Older snapshots can retain the war that a ceasefire already ended. An
+ * expired treaty must not revive that war, nor cancel a later declaration. */
+export function ceasefireEndedWar(game: WorldGame, war: WorldWar): boolean {
+  return Boolean(game.treaties?.some(treaty => treaty.kind === "ceasefire" &&
+    treaty.at <= game.elapsed + 1e-6 && joins(treaty, war.a, war.b) &&
+    (war.at <= treaty.at || treaty.until === undefined || war.at < treaty.until - 1e-6)));
 }
 
 /** Bilateral blocking only. A passage permission is not a promise of peace. */
@@ -213,6 +221,9 @@ export function leaveAlliance(game: WorldGame, actor: string, target: string): b
  * Expiry removes protection; it never invents a declaration or resumes a war. */
 export function tickTreaties(game: WorldGame): void {
   if (game.result) return;
+  // Normalize before expiry removes the evidence that the old war ended.
+  // Use the normal peace cleanup so stale invasion orders and captures stop.
+  for (const war of game.wars) if (ceasefireEndedWar(game, war)) endWar(game, war.a, war.b);
   if (game.treaties?.length) {
     const expired = game.treaties.filter(treaty => !active(game, treaty) || !alive(game, treaty.a) || !alive(game, treaty.b));
     if (expired.length) {

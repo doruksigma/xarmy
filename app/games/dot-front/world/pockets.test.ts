@@ -4,6 +4,7 @@ import { units } from "../config";
 import type { Kind } from "../config";
 import { CELL, COLS, ROWS, cellPoint, cities, countries, countryIndexById, initialOwners, nearestLand, worldCell, worldPath } from "./geography";
 import { resolveWorldPockets } from "./pockets";
+import { worldPositionSupplied } from "./logistics";
 import type { WorldGame, WorldUnit } from "./types";
 
 const german = countryIndexById.get("germany")!, french = countryIndexById.get("france")!;
@@ -11,7 +12,9 @@ function game(): WorldGame {
   return { version: 1, id: "world-pocket-fixture", player: "germany", elapsed: 10, nextId: 1, seed: 1,
     month: 0, nextAi: 0, territory: initialOwners.slice(), revision: 0,
     countries: Object.fromEntries(countries.map(country => [country.id, { id: country.id, money: 1000, shortage: 0,
-      artillery: 0, aircraft: 0, losses: 0 }])), cities: [], units: [], wars: [{ a: "germany", b: "france", at: 0 }],
+      artillery: 0, aircraft: 0, losses: 0 }])), cities: cities.map(city => ({ id: city.id, name: city.name,
+      x: city.x, y: city.y, home: city.country, owner: city.controller, terrain: city.terrain,
+      port: Boolean(city.port), capturing: null, progress: 0, production: 0 })), units: [], wars: [{ a: "germany", b: "france", at: 0 }],
     justifications: [], events: [], nextEvent: 1, result: null };
 }
 function army(state: WorldGame, kind: Kind, country: string, cell: number): WorldUnit {
@@ -23,7 +26,7 @@ function encircled(id = "germany-city-0", connected = true) {
   const state = game(), source = cities.find(city => city.id === id)!;
   const city = { id: source.id, name: source.name, x: source.x, y: source.y, home: source.country,
     owner: "germany", terrain: source.terrain, port: Boolean(source.port), capturing: "france", progress: 12, production: 39 };
-  state.cities = [city];
+  state.cities[state.cities.findIndex(item => item.id === city.id)] = city;
   const center = worldCell(city), col = center % COLS, row = Math.floor(center / COLS), ring: number[] = [];
   for (let y = row - 3; y <= row + 3; y++) for (let x = col - 3; x <= col + 3; x++) {
     const cell = y * COLS + x;
@@ -65,6 +68,7 @@ test("a closed wartime pocket transfers its real land and city and eliminates en
   assert.equal(state.countries.germany.losses, 3);
   assert.ok(state.units.includes(air) && state.units.includes(friend) && state.units.includes(neutral));
   assert.equal(air.hp, units.aircraft.hp); assert.equal(state.events.length, 1); assert.equal(state.events[0].kind, "capture");
+  assert.deepEqual(state.events[0].countries, ["france", "germany"]);
   const revision = state.revision;
   assert.equal(resolveWorldPockets(state), 0); state.elapsed += 2;
   assert.equal(resolveWorldPockets(state), 0);
@@ -91,6 +95,65 @@ test("peace and a neutral third-country boundary block pocket annexation", () =>
   const neutral = encircled();
   neutral.state.territory[(neutral.row - 3) * COLS + neutral.col] = countryIndexById.get("poland")!;
   resolveWorldPockets(neutral.state); assert.equal(neutral.city.owner, "germany"); assert.equal(neutral.state.territory[neutral.center], german);
+});
+
+test("a new war rechecks an already enclosed front even when its ownership grid has not changed", () => {
+  const { state, center, city } = encircled();
+  state.wars = [{ a: "india", b: "nepal", at: 0 }];
+  const defender = army(state, "light", "germany", center);
+  assert.equal(resolveWorldPockets(state), 0);
+  const revision = state.revision;
+  state.wars.push({ a: "germany", b: "france", at: state.elapsed }); state.elapsed++;
+  assert.equal(state.revision, revision, "diplomacy alone changes this fixture");
+  assert.ok(resolveWorldPockets(state) > 0);
+  assert.equal(defender.hp, 0); assert.equal(city.owner, "france");
+});
+
+test("an enclosing force supplied through granted allied territory can finish its pocket", () => {
+  const { state, center, col, row, city, ring } = encircled();
+  const polish = countryIndexById.get("poland")!;
+  state.cities = cities.map(source => source.id === city.id ? city : { id: source.id, name: source.name,
+    x: source.x, y: source.y, home: source.country, owner: source.controller, terrain: source.terrain,
+    port: Boolean(source.port), capturing: null, progress: 0, production: 0 });
+  // Keep the ring French but let a neutral ally own its entire approach road.
+  for (let cell = 0; cell < state.territory.length; cell++) {
+    const x = cell % COLS, y = Math.floor(cell / COLS);
+    if (state.territory[cell] === french && initialOwners[cell] === german &&
+      (Math.abs(x - col) > 3 || Math.abs(y - row) > 3)) state.territory[cell] = polish;
+  }
+  state.treaties = [{ kind: "access", a: "poland", b: "france", at: 0, until: state.elapsed + .5 }];
+  state.revision++;
+  assert.equal(worldPositionSupplied(state, "france", cellPoint(ring[0])), true, "the real supply solver confirms a friendly connection");
+  const defender = army(state, "light", "germany", center);
+  state.elapsed++;
+  assert.equal(worldPositionSupplied(state, "france", cellPoint(ring[0])), false);
+  assert.equal(resolveWorldPockets(state), 0, "expired passage cannot ground the enclosing force");
+  const revision = state.revision;
+  state.treaties[0].until = state.elapsed + 10; state.elapsed++;
+  assert.equal(state.revision, revision, "renewing access does not repaint the map");
+  assert.ok(resolveWorldPockets(state) > 0);
+  assert.equal(city.owner, "france"); assert.equal(defender.hp, 0);
+});
+
+test("losing the original disconnected source city removes pocket immunity without inventing a new port root", () => {
+  const state = game(), port = state.cities.find(city => city.id === "germany-9")!;
+  const berlin = state.cities.find(city => city.id === "germany-0")!;
+  // France surrounds Germany's disconnected East Prussian component on real
+  // atlas land. Its remaining mainland still retains Berlin and its own root.
+  for (let cell = 0; cell < state.territory.length; cell++) if (state.territory[cell] && state.territory[cell] !== german)
+    state.territory[cell] = french;
+  state.revision++;
+  const defender = army(state, "heavy", "germany", worldCell(port));
+  assert.equal(worldPositionSupplied(state, "germany", port), true);
+  resolveWorldPockets(state);
+  assert.equal(state.territory[worldCell(port)], german); assert.equal(defender.hp, units.heavy.hp);
+  const revision = state.revision;
+  port.owner = "france"; state.elapsed++;
+  assert.equal(state.revision, revision, "city capture can precede repainting the original anchor cell");
+  assert.equal(worldPositionSupplied(state, "germany", port), false);
+  assert.ok(resolveWorldPockets(state) > 0);
+  assert.equal(defender.hp, 0); assert.equal(state.territory[worldCell(port)], french);
+  assert.equal(berlin.owner, "germany"); assert.equal(worldPositionSupplied(state, "germany", berlin), true);
 });
 
 test("initial capitals, East Prussia, colonies and already enclosed peaceful countries remain supplied", () => {
@@ -148,7 +211,7 @@ test("coastal city labels just offshore use their local land, including an alrea
     const col = center % COLS, row = Math.floor(center / COLS), ring: number[] = [];
     const city = { id: source.id, name: source.name, x: source.x, y: source.y, home: "france", owner: "france",
       terrain: source.terrain, port: true, capturing: "germany", progress: 8, production: 42 };
-    state.cities = [city];
+    state.cities[state.cities.findIndex(item => item.id === city.id)] = city;
     for (let y = row - 3; y <= row + 3; y++) for (let x = col - 3; x <= col + 3; x++) {
       const cell = y * COLS + x;
       if (!initialOwners[cell]) continue;

@@ -7,6 +7,10 @@ import type { WorldGame, WorldOfferKind, WorldUnit } from "./types";
 import { allied, leaveAlliance, MAX_WORLD_OFFERS, MAX_WORLD_TREATIES, OFFER_SECONDS,
   offerTreaty, passageAllowed, respondTreaty, tickTreaties, treatyBlocksWar, treatyDecision, TREATY_SECONDS } from "./treaties";
 import { invalidateWorldVisibility, worldUnitVisible } from "./visibility";
+import { declareWar, issueWorldMove, justifyWar, JUSTIFY_SECONDS, stepWorld, warBetween } from "./engine";
+import { packWorld, unpackWorld } from "./online-protocol";
+import { validWorld } from "./storage";
+import type { WorldFlash } from "./types";
 
 function fixture(humans?: string[]): WorldGame {
   return {
@@ -163,6 +167,61 @@ test("ceasefire expiry permits a later declaration but never starts one automati
   const count = game.events.length; tickTreaties(game); assert.equal(game.events.length, count, "expiry reports once");
 });
 
+for (const elapsed of [30, 39.95, 50]) test(`restored retained ceasefire war stops combat and invasion before expiry cleanup at ${elapsed}s`, () => {
+  const game = fixture(["germany", "france"]), paris = game.cities.find(city => city.id === "france-0")!;
+  const blue = army(game, "germany", 3, "light", paris), red = army(game, "france", 1, "light", paris)[0];
+  game.elapsed = elapsed;
+  game.wars = [{ a: "germany", b: "france", at: 0 }];
+  game.treaties = [{ kind: "ceasefire", a: "france", b: "germany", at: 20, until: 40 }];
+  game.justifications = [{ from: "germany", to: "france", started: 0, readyAt: 30 }];
+  blue[0].order = { mode: "attack", target: red.id };
+  blue[1].order = { mode: "move", point: { x: paris.x + .5, y: paris.y } };
+  blue[2].order = { mode: "route", points: [{ x: paris.x + .5, y: paris.y }], next: 0 };
+  red.order = { mode: "attack", target: blue[0].id };
+  for (const unit of game.units) unit.path = [{ x: paris.x + .5, y: paris.y }];
+  paris.capturing = "germany"; paris.progress = 12;
+  assert.ok(validWorld(game), "the old contradictory snapshot remains loadable");
+  const restored = unpackWorld(JSON.parse(JSON.stringify(packWorld(game))));
+  assert.ok(restored);
+  assert.equal(warBetween(restored, "germany", "france"), false, "pre-tick queries must not expose an ended war");
+  assert.equal(issueWorldMove(restored, [blue[0].id], { x: paris.x + .75, y: paris.y }), false,
+    "a retained war does not authorize a fresh neutral invasion before the first step");
+  const territory = restored.territory.slice(), positions = restored.units.map(unit => ({ x: unit.x, y: unit.y, hp: unit.hp }));
+  const flashes: WorldFlash[] = [];
+  stepWorld(restored, .1, flashes);
+  stepWorld(game, .1);
+  assert.deepEqual(restored, game, "the same snapshot resumes deterministically through the real engine");
+  assert.deepEqual(restored.wars, []); assert.deepEqual(restored.justifications, []);
+  assert.equal(flashes.length, 0, "nearby former opponents cannot fire while their border is peaceful");
+  assert.deepEqual(restored.territory, territory);
+  assert.deepEqual(restored.units.map(unit => ({ x: unit.x, y: unit.y, hp: unit.hp })), positions);
+  assert.ok(restored.units.every(unit => unit.order.mode === "hold" && unit.path.length === 0));
+  const city = restored.cities.find(city => city.id === paris.id)!;
+  assert.equal(city.owner, "france"); assert.equal(city.capturing, null); assert.equal(city.progress, 0);
+  restored.elapsed = 50; tickTreaties(restored);
+  assert.deepEqual(restored.treaties, []); assert.deepEqual(restored.wars, [], "expiry never resurrects a retained war");
+  assert.ok(justifyWar(restored, "france"));
+  restored.elapsed += JUSTIFY_SECONDS;
+  assert.ok(declareWar(restored, "france"));
+  assert.ok(warBetween(restored, "germany", "france"), "a later explicit justified declaration still works");
+});
+
+test("a restored expired ceasefire preserves a genuinely later war and its live combat", () => {
+  const game = fixture(["germany", "france"]), paris = game.cities.find(city => city.id === "france-0")!;
+  const blue = army(game, "germany", 1, "light", paris)[0], red = army(game, "france", 1, "light", paris)[0];
+  game.elapsed = 50;
+  game.wars = [{ a: "germany", b: "france", at: 40 }];
+  game.treaties = [{ kind: "ceasefire", a: "germany", b: "france", at: 20, until: 40 }];
+  blue.order = { mode: "attack", target: red.id }; red.order = { mode: "attack", target: blue.id };
+  for (const unit of game.units) unit.path = [{ x: paris.x + .5, y: paris.y }];
+  const restored = unpackWorld(JSON.parse(JSON.stringify(packWorld(game))));
+  assert.ok(restored); assert.ok(warBetween(restored, "germany", "france"));
+  const flashes: WorldFlash[] = []; stepWorld(restored, .1, flashes);
+  assert.deepEqual(restored.wars, game.wars); assert.deepEqual(restored.treaties, []);
+  assert.equal(flashes.length, 2); assert.ok(restored.units.every(unit => unit.hp < units.light.hp));
+  assert.ok(restored.units.every(unit => unit.order.mode === "attack"));
+});
+
 test("leaving an alliance removes only that alliance and keeps unrelated agreements", () => {
   const game = fixture(["germany", "poland"]);
   acceptHuman(game, "alliance");
@@ -173,6 +232,37 @@ test("leaving an alliance removes only that alliance and keeps unrelated agreeme
   assert.equal(allied(game, "germany", "france"), true);
   assert.equal(treatyBlocksWar(game, "germany", "poland"), true, "separate NAP still applies");
   assert.equal(leaveAlliance(game, "germany", "poland"), false);
+});
+
+test("an accepted alliance joins an actual defensive war but never overrides a separate nonaggression promise", () => {
+  for (const protectedAggressor of [false, true]) {
+    const game = fixture(["germany", "france"]);
+    acceptHuman(game, "alliance", "poland", "france");
+    if (protectedAggressor) acceptHuman(game, "nonaggression", "germany", "france");
+    assert.ok(justifyWar(game, "poland", "germany"));
+    game.elapsed = JUSTIFY_SECONDS;
+    assert.ok(declareWar(game, "poland", "germany"));
+    assert.ok(warBetween(game, "germany", "poland"));
+    assert.equal(warBetween(game, "germany", "france"), !protectedAggressor);
+    assert.ok(allied(game, "france", "poland"));
+    assert.ok(Object.values(game.countries).every(country => country.money === 0));
+  }
+});
+
+test("accepted military access changes real pathfinding without capturing the host city or territory", () => {
+  const game = fixture(["germany", "france"]), paris = game.cities.find(city => city.id === "france-0")!;
+  const unit = army(game, "germany", 1, "light", paris)[0];
+  const destination = { x: paris.x + .75, y: paris.y };
+  assert.equal(issueWorldMove(game, [unit.id], destination), false, "A neutral visit cannot become a fresh march deeper into neutral land");
+  acceptHuman(game, "access", "germany", "france");
+  assert.ok(issueWorldMove(game, [unit.id], destination));
+  assert.ok(unit.path.length > 0);
+  const territory = game.territory.slice(), before = { x: unit.x, y: unit.y };
+  stepWorld(game, .1);
+  assert.ok(Math.hypot(unit.x - before.x, unit.y - before.y) > 0);
+  assert.equal(paris.owner, "france"); assert.equal(paris.capturing, null);
+  assert.deepEqual(game.territory, territory); assert.deepEqual(game.wars, []);
+  assert.equal(passageAllowed(game, "france", "germany"), false);
 });
 
 test("expired and capitulated-country offers are cleared and cannot be accepted later", () => {

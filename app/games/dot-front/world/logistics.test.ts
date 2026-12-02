@@ -3,7 +3,7 @@ import test from "node:test";
 import { units } from "../config";
 import type { Kind } from "../config";
 import { COLS, ROWS, cellPoint, cities, countries, countryIndexById, initialOwners, nearestLand, worldCell } from "./geography";
-import { worldPositionSupplied, worldSupplied, worldSupplyMap } from "./logistics";
+import { worldFriendlyConnected, worldGroundConnections, worldPositionSupplied, worldSupplied, worldSupplyMap } from "./logistics";
 import { worldInitialSupplyAnchors } from "./pockets";
 import type { WorldGame, WorldUnit } from "./types";
 
@@ -222,4 +222,39 @@ test("cached topology matches cell flooding through fragmented stripes, combs, h
     game.treaties = [{ kind: "alliance", a: "germany", b: "france", at: 0 }];
     assert.deepEqual(worldSupplyMap(game, "germany"), referenceSupply(game, "germany", new Set([german, french])), `allied pattern ${pattern}`);
   }
+});
+
+test("friendly route connectivity distinguishes separately supplied colonies and joins them only through permitted ground", () => {
+  const game = fixture(), berlin = game.cities.find(city => city.id === "germany-0")!;
+  const prussia = game.cities.find(city => city.id === "germany-9")!;
+  assert.equal(worldPositionSupplied(game, "germany", berlin), true);
+  assert.equal(worldPositionSupplied(game, "germany", prussia), true);
+  assert.equal(worldFriendlyConnected(game, "germany", berlin, prussia), false);
+  game.treaties = [{ kind: "access", a: "germany", b: "poland", at: 0 }];
+  assert.equal(worldFriendlyConnected(game, "germany", berlin, prussia), false, "a reversed grant cannot supply a route");
+  game.treaties = [{ kind: "access", a: "poland", b: "germany", at: 0, until: 11 }];
+  assert.equal(worldFriendlyConnected(game, "germany", berlin, prussia), true);
+  game.elapsed = 11; assert.equal(worldFriendlyConnected(game, "germany", berlin, prussia), false);
+  const local = isolated();
+  assert.equal(worldPositionSupplied(local.game, "germany", cellPoint(local.center)), false);
+  assert.equal(worldFriendlyConnected(local.game, "germany", cellPoint(local.center), cellPoint(local.center + 1)), true,
+    "local tactical movement does not require an unbroken national supply link");
+});
+
+test("cached allowed-owner clusters reject sea and row wrapping and refresh even for a retained helper", () => {
+  const { game, center, col, row } = isolated(), inside = cellPoint(center);
+  const berlin = game.cities.find(city => city.id === "germany-0")!;
+  const allowed = new Set([german]), old = worldGroundConnections(game, allowed);
+  assert.equal(old, worldGroundConnections(game, new Set([german])));
+  assert.ok(old.componentAt(inside) > 0); assert.notEqual(old.componentAt(inside), old.componentAt(berlin));
+  assert.equal(old.componentAt(cellPoint(0)), 0); assert.equal(old.componentAt({ x: -1, y: 0 }), 0);
+  const paris = game.cities.find(city => city.id === "france-0")!;
+  assert.equal(old.componentAt(paris), 0);
+  const joined = worldGroundConnections(game, new Set([french, german]));
+  assert.equal(joined, worldGroundConnections(game, new Set([german, french])));
+  assert.equal(joined.componentAt(inside), joined.componentAt(berlin));
+  game.territory[row * COLS + col + 3] = german; game.revision++;
+  assert.equal(old.componentAt(inside), old.componentAt(berlin), "retained readers see the current revision");
+  game.territory = game.territory.slice(); game.territory[row * COLS + col + 3] = french;
+  assert.notEqual(old.componentAt(inside), old.componentAt(berlin), "snapshot replacement also refreshes readers");
 });

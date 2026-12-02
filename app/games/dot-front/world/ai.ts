@@ -50,6 +50,7 @@ function localLand(game: WorldGame, point: Point, owners: ReadonlySet<number>, r
 type Situation = {
   army: WorldUnit[]; troops: WorldUnit[]; enemies: WorldUnit[]; enemyGround: WorldUnit[]; enemyTroops: WorldUnit[];
   home: WorldCity[]; targets: WorldCity[]; duties: Map<number, Point>; goals: Map<number, Point>; groundPlanned: boolean;
+  gathering: Map<number, { target: Point; guards: readonly WorldUnit[]; index: number }>;
   airClusters?: Map<number, number>; airOrder?: Map<number, number>;
 };
 
@@ -59,7 +60,7 @@ function situation(game: WorldGame, country: string, foes: ReadonlySet<string>, 
   const home = game.cities.filter(city => city.owner === country);
   const targets = game.cities.filter(city => foes.has(city.owner) || game.countries[city.owner]?.capitulated);
   return { army, troops: [], enemies, enemyGround: enemies.filter(unit => unit.kind !== "aircraft"), enemyTroops: enemies.filter(ground),
-    home, targets, duties: new Map(), goals: new Map(), groundPlanned: false };
+    home, targets, duties: new Map(), goals: new Map(), gathering: new Map(), groundPlanned: false };
 }
 
 /** Support can make several decisions before infantry needs a new order. Build
@@ -110,24 +111,72 @@ function planGround(game: WorldGame, country: string, state: Situation, context:
   const attackers = troops.filter(unit => !duties.has(unit.id));
   if (!attackers.length || !targets.length) return;
   const center = attackers.reduce((sum, unit) => ({ x: sum.x + unit.x / attackers.length, y: sum.y + unit.y / attackers.length }), { x: 0, y: 0 });
-  const ranked = targets.map(city => ({ city, score: distance(center, city) + power(nearby(enemies, city, 9)) * 4 -
+  const supplied = new Map<number, boolean>();
+  const available = (unit: WorldUnit) => {
+    if (healthy(unit) < .3 || (unit.morale ?? 100) < 30) return false;
+    if (!supplied.has(unit.id)) supplied.set(unit.id, context.supplied(unit));
+    return supplied.get(unit.id)!;
+  };
+  let ranked = targets.map(city => ({ city, score: distance(center, city) + power(nearby(enemies, city, 9)) * 4 -
     (city.capturing === country ? city.progress * .8 + 5 : 0) })).sort((a, b) => a.score - b.score || a.city.id.localeCompare(b.city.id))
     .slice(0, Math.min(profile.targets, Math.max(1, Math.ceil(attackers.length / 3))))
-    .map(candidate => ({ ...candidate, threat: power(nearby(enemies, candidate.city, 8)) }));
+    .map(candidate => {
+      const guards = nearby(enemies, candidate.city, 8), threat = power(guards);
+      if (!guards.length) return { ...candidate, guards, threat, gather: false };
+      // Reserves, remote armies and human-controlled formations cannot promise
+      // help to this assault. Only nearby attackers and support already close
+      // enough to fire count toward committing the city attack.
+      const ready = power(nearby(attackers, candidate.city, 12).filter(available)) + power(army.filter(unit =>
+        !ground(unit) && distance(unit, candidate.city) <= units[unit.kind].range + 2 && available(unit)));
+      return { ...candidate, guards, threat, gather: ready < threat };
+    });
+  const feasible = ranked.filter(candidate => !candidate.gather);
+  if (feasible.length) ranked = feasible;
   const allocations = new Map<string, number>();
   for (const unit of attackers) {
-    const rankedGoals = ranked.map(({ city, threat }) => {
+    const rankedGoals = ranked.map(candidate => {
+      const { city, threat } = candidate;
       const committed = unit.order.mode === "move" && distance(unit.order.point, city) <= 1.5;
-      return { city, score: distance(unit, city) + threat * 3 + (allocations.get(city.id) ?? 0) * 4 -
+      return { ...candidate, score: distance(unit, city) + threat * 3 + (allocations.get(city.id) ?? 0) * 4 -
         (committed ? 8 : 0) - (city.capturing === country ? city.progress * .7 : 0) };
     }).sort((a, b) => a.score - b.score || a.city.id.localeCompare(b.city.id));
-    const goal = rankedGoals[0].city, count = allocations.get(goal.id) ?? 0;
+    const candidate = rankedGoals[0], goal = candidate.city, count = allocations.get(goal.id) ?? 0;
     allocations.set(goal.id, count + 1);
+    if (candidate.gather) {
+      // Only the few units actually due in this slice need a supplied slot
+      // search; do not scan safe positions for every waiting formation.
+      state.gathering.set(unit.id, { target: goal, guards: candidate.guards, index: count });
+      continue;
+    }
     // Stable geographic assignment survives nonsemantic spawn-ID changes and
     // keeps the final positions inside the city's ordinary capture radius.
     const angle = count * 2.39996, radius = count ? .65 : 0;
     goals.set(unit.id, { x: goal.x + Math.cos(angle) * radius, y: goal.y + Math.sin(angle) * radius });
   }
+}
+
+/** A small, supplied rear line for an assault that currently lacks strength.
+ * Reconsider on the normal saved decision clock: real reinforcements or an
+ * exposed alternative can release it, without spawning or buffing anything. */
+function gatheringPoint(game: WorldGame, unit: WorldUnit, target: Point, guards: readonly WorldUnit[],
+  index: number, state: Situation, context: WorldAIContext): Point | null {
+  const rear = [...state.home].sort((a, b) => distance(target, a) - distance(target, b))[0] ?? unit;
+  const length = distance(rear, target) || 1, dx = (rear.x - target.x) / length, dy = (rear.y - target.y) / length;
+  const gap = Math.max(10, ...guards.map(enemy => distance(target, enemy) + units[enemy.kind].range + 2));
+  const column = index % 5, side = (column % 2 ? 1 : -1) * Math.ceil(column / 2) * .9;
+  const depth = Math.min(4, Math.floor(index / 5)) * .7, own = new Set([countryIndexById.get(unit.country)!]);
+  const safe = (point: Point) => own.has(ownerAt(game.territory, point)) && context.supplied({ ...unit, ...point }) &&
+    state.enemies.every(enemy => distance(point, enemy) > units[enemy.kind].range + 1);
+  const center = { x: target.x + dx * gap, y: target.y + dy * gap };
+  // Arrival changes the geographic sort order; keep a still-safe assigned slot
+  // rather than shuffling the waiting line on every subsequent decision.
+  if (unit.order.mode === "move" && distance(unit.order.point, center) < 4 && safe(unit.order.point)) return unit.order.point;
+  for (const back of [0, 3, 6]) {
+    const point = localLand(game, { x: target.x + dx * (gap + depth + back) - dy * side,
+      y: target.y + dy * (gap + depth + back) + dx * side }, own, 1);
+    if (point && safe(point)) return point;
+  }
+  return retreat(game, unit, state, context);
 }
 
 /** Inspect only a few visible contacts and eight nearby cells per contact.
@@ -238,6 +287,8 @@ function objective(game: WorldGame, unit: WorldUnit, state: Situation, context: 
   planGround(game, unit.country, state, context);
   const duty = state.duties.get(unit.id);
   if (duty) return localLand(game, duty, context.allowed(unit.country));
+  const gathering = state.gathering.get(unit.id);
+  if (gathering) return gatheringPoint(game, unit, gathering.target, gathering.guards, gathering.index, state, context) ?? { x: unit.x, y: unit.y };
   if (human(game, unit.country) && unit.stance !== "attack") {
     const target = enemies.filter(other => distance(unit, other) < 8 || distance(unit, other) < 12 && ownerAt(game.territory, other) === countryIndexById.get(unit.country))
       .sort((a, b) => distance(unit, a) - distance(unit, b) || stableUnits(a, b))[0];
@@ -278,7 +329,8 @@ export function runWorldAI(game: WorldGame, context: WorldAIContext): void {
     if (!state) { state = situation(game, unit.country, enemies, context); situations.set(unit.country, state); }
     const goal = objective(game, unit, state, context); if (!goal) continue;
     const period = unit.kind === "aircraft" ? profile.airPeriod : profile.period;
-    if (distance(unit, goal) < .45 || (unit.order.mode === "move" && unit.waypoint < unit.path.length && distance(unit.order.point, goal) < .8)) {
+    const walkingAway = unit.waypoint < unit.path.length && distance(unit.path[unit.path.length - 1], goal) >= .8;
+    if (distance(unit, goal) < .45 && !walkingAway || (unit.order.mode === "move" && unit.waypoint < unit.path.length && distance(unit.order.point, goal) < .8)) {
       unit.nextOrder = game.elapsed + period; continue;
     }
     paths++;

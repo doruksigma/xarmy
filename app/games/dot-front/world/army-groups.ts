@@ -1,5 +1,8 @@
 import type { Point } from "../config";
 import { CELL, COLS, ROWS, WORLD_HEIGHT, WORLD_WIDTH, cellPoint, countryIndexById, ownerAt, worldCell } from "./geography";
+import { worldGroundConnections } from "./logistics";
+import { worldFrontSections, WORLD_FRONT_SECTOR_SIZE } from "./fronts";
+import type { WorldFrontPoint } from "./fronts";
 import type { WorldArmyGroup, WorldGame, WorldGroupOrder, WorldUnit } from "./types";
 
 export const MAX_ARMY_GROUPS_PER_COUNTRY = 12;
@@ -171,33 +174,6 @@ function nearestPoint(points: readonly Point[], from: Point): Point | undefined 
   return nearest;
 }
 
-/** A small neighborhood search around the group's troops and relevant city.
- * The 712,800-cell atlas is never scanned once per group or per country. */
-function borderPoints(game: WorldGame, country: string, members: readonly WorldUnit[], target?: Point): Point[] {
-  const own = countryIndexById.get(country)!;
-  const anchors: Point[] = Array.from({ length: Math.min(4, members.length) }, (_, index) => members[Math.floor(index * members.length / Math.min(4, members.length))]);
-  const home = nearestPoint(game.cities.filter(city => city.owner === country), target ?? members[0]);
-  if (home) anchors.push(home);
-  const found = new Set<number>();
-  for (const anchor of anchors) {
-    const col = Math.floor(anchor.x / CELL), row = Math.floor(anchor.y / CELL), radius = 16;
-    for (let y = Math.max(0, row - radius); y <= Math.min(ROWS - 1, row + radius); y++) {
-      for (let x = Math.max(0, col - radius); x <= Math.min(COLS - 1, col + radius); x++) {
-        const cell = y * COLS + x;
-        if (game.territory[cell] !== own) continue;
-        const neighbors = [x > 0 ? cell - 1 : -1, x + 1 < COLS ? cell + 1 : -1, y > 0 ? cell - COLS : -1, y + 1 < ROWS ? cell + COLS : -1];
-        if (neighbors.some(next => next >= 0 && game.territory[next] > 0 && game.territory[next] !== own)) found.add(cell);
-      }
-    }
-  }
-  const center = average(members);
-  return [...found].map(cell => {
-    const at = cellPoint(cell);
-    return { at, score: distance(at, center) * .4 + (target ? distance(at, target) : 0) };
-  }).sort((a, b) => a.score - b.score || a.at.y - b.at.y || a.at.x - b.at.x)
-    .slice(0, 96).map(entry => entry.at);
-}
-
 function sampleLine(line: readonly Point[], count: number, facing: Point): Point[] {
   let length = 0;
   const lengths = line.slice(1).map((point, index) => { const segment = distance(line[index], point); length += segment; return segment; });
@@ -220,7 +196,8 @@ function sampleLine(line: readonly Point[], count: number, facing: Point): Point
 
 type CountryGeometry = {
   targets: readonly Point[]; visible: WorldUnit[]; ownCities: WorldGame["cities"];
-  friends: Set<number>; access: Set<number>; danger: Map<string, number>;
+  friends: Set<number>; foes: Set<number>; access: Set<number>; danger: Map<string, number>;
+  automatic?: Map<number, FrontSlot>;
 };
 function countryGeometry(game: WorldGame, country: string, hooks: ArmyGroupHooks): CountryGeometry {
   const foes = enemies(game, country);
@@ -229,10 +206,86 @@ function countryGeometry(game: WorldGame, country: string, hooks: ArmyGroupHooks
   const access = new Set(hooks.allowed(country));
   const foeOwners = new Set([...foes].map(country => countryIndexById.get(country)!));
   const friends = new Set([...access].filter(owner => !foeOwners.has(owner)));
-  return { targets, visible, ownCities: game.cities.filter(city => city.owner === country), friends, access, danger: new Map() };
+  return { targets, visible, ownCities: game.cities.filter(city => city.owner === country), friends, foes: foeOwners, access, danger: new Map() };
 }
 
-type Geometry = { slots: Point[]; facing: Point; readonly rear: Point; friends: Set<number>; access: Set<number> };
+type FrontSlot = { point: Point; facing: Point };
+type Sector = { id: string; component: number; points: WorldFrontPoint[]; anchor: Point; normal: Point; members: WorldUnit[]; groups: number };
+
+/** Allocate all automatic groups together, including groups whose saved
+ * deadline is not due yet. Stable group/member order and current public border
+ * geometry make a restored campaign choose the same sectors without save-only
+ * cache state. Explicit lines, reserves and manually suspended soldiers do not
+ * enter this allocation. */
+function automaticFrontSlots(game: WorldGame, countryId: string, country: CountryGeometry): Map<number, FrontSlot> {
+  if (country.automatic) return country.automatic;
+  const slots = country.automatic = new Map<number, FrontSlot>();
+  const fronts = worldFrontSections(game);
+  if (!fronts.length) return slots;
+  const connections = worldGroundConnections(game, country.access), sectors: Sector[] = [];
+  for (const front of fronts) {
+    const a = countryIndexById.get(front.a)!, b = countryIndexById.get(front.b)!;
+    const side = country.friends.has(a) && country.foes.has(b) ? front.pointsA
+      : country.friends.has(b) && country.foes.has(a) ? front.pointsB : undefined;
+    if (!side) continue;
+    const partitions = new Map<number, WorldFrontPoint[]>();
+    for (const point of side) {
+      const component = connections.componentAt(point); if (!component) continue;
+      let points = partitions.get(component); if (!points) partitions.set(component, points = []);
+      points.push(point);
+    }
+    for (const [component, points] of partitions) {
+      const sign = side === front.pointsA ? 1 : -1, normal = { x: front.normalA.x * sign, y: front.normalA.y * sign };
+      points.sort((a, b) => (-a.x * normal.y + a.y * normal.x) - (-b.x * normal.y + b.y * normal.x) || a.cell - b.cell);
+      sectors.push({ id: `${front.id}:${component}`, component, points, anchor: average(points), normal, members: [], groups: 0 });
+    }
+  }
+  const units = new Map(game.units.filter(unit => unit.hp > 0 && unit.country === countryId && !unit.groupPaused).map(unit => [unit.id, unit]));
+  const groups = (game.groups ?? []).filter(group => group.country === countryId && !group.line.length &&
+    (group.order === "defend" || group.order === "advance")).sort((a, b) => a.id - b.id);
+  for (const group of groups) {
+    const members = group.ids.map(id => units.get(id)).filter((unit): unit is WorldUnit => Boolean(unit)).sort((a, b) => a.id - b.id);
+    const cohorts = new Map<number, WorldUnit[]>();
+    for (const unit of members) {
+      let component = connections.componentAt(unit);
+      // Air groups may currently be over water. They can fly to the nearest
+      // eligible friendly front; ground formations never cross sea or neutral
+      // barriers merely because another front is geographically closer.
+      if (!component && unit.kind === "aircraft") {
+        let nearest: Sector | undefined, best = Infinity;
+        for (const sector of sectors) { const d = distance(unit, sector.anchor); if (d < best) { nearest = sector; best = d; } }
+        component = nearest?.component ?? 0;
+      }
+      if (!component) continue;
+      let cohort = cohorts.get(component); if (!cohort) cohorts.set(component, cohort = []);
+      cohort.push(unit);
+    }
+    for (const [component, cohort] of cohorts) {
+      const center = average(cohort), selected: Sector[] = [];
+      const available = sectors.filter(sector => sector.component === component).map(sector => ({ sector,
+        score: distance(center, sector.anchor) + sector.members.length * 1.5 + sector.groups * WORLD_FRONT_SECTOR_SIZE,
+      })).sort((a, b) => a.score - b.score || a.sector.id.localeCompare(b.sector.id)).map(entry => entry.sector);
+      let cursor = 0, section = 0;
+      while (cursor < cohort.length && section < available.length) {
+        const sector = available[section++], count = Math.min(cohort.length - cursor, Math.max(1, Math.floor(sector.points.length / 2)));
+        sector.members.push(...cohort.slice(cursor, cursor + count)); sector.groups++; selected.push(sector); cursor += count;
+      }
+      // Very short fronts may have more soldiers than distinct border cells.
+      // The existing bounded reservation search distributes the extra ranks
+      // on nearby allowed land instead of stacking their final destinations.
+      while (cursor < cohort.length && selected.length) {
+        for (const sector of selected) { if (cursor >= cohort.length) break; sector.members.push(cohort[cursor++]); }
+      }
+    }
+  }
+  for (const sector of sectors) sector.members.forEach((unit, index) => {
+    const point = sector.points[Math.min(sector.points.length - 1, Math.floor((index + .5) * sector.points.length / sector.members.length))];
+    slots.set(unit.id, { point: { x: point.x, y: point.y }, facing: point.nx || point.ny ? { x: point.nx, y: point.ny } : sector.normal });
+  });
+  return slots;
+}
+
+type Geometry = { slots: Point[]; facing: Point; directions?: Point[]; readonly rear: Point; friends: Set<number>; access: Set<number> };
 function geometry(game: WorldGame, group: WorldArmyGroup, members: readonly WorldUnit[], country: CountryGeometry): Geometry {
   const center = average(members), target = nearestPoint(country.targets, center), facing = direction(center, target);
   let rear: Point | undefined;
@@ -253,7 +306,7 @@ function geometry(game: WorldGame, group: WorldArmyGroup, members: readonly Worl
       a.distance + a.danger - b.distance - b.danger || a.city.id.localeCompare(b.city.id));
     return rear = safeCities[0]?.city ?? { x: center.x - facing.x * 6, y: center.y - facing.y * 6 };
   };
-  let slots: Point[];
+  let slots: Point[], directions: Point[] | undefined;
   if (group.order === "retreat" || group.order === "reserve") {
     const rear = rearPoint();
     const columns = Math.ceil(Math.sqrt(members.length));
@@ -261,12 +314,11 @@ function geometry(game: WorldGame, group: WorldArmyGroup, members: readonly Worl
       y: rear.y + (Math.floor(index / columns) - (Math.ceil(members.length / columns) - 1) / 2) * .8 }));
   } else if (group.line.length) slots = sampleLine(group.line, members.length, facing);
   else {
-    const border = borderPoints(game, group.country, members, target);
-    border.sort((a, b) => (-a.x * facing.y + a.y * facing.x) - (-b.x * facing.y + b.y * facing.x) || a.x - b.x || a.y - b.y);
-    slots = border.length ? members.map((_, index) => ({ ...border[Math.min(border.length - 1, Math.floor((index + .5) * border.length / members.length))] }))
-      : sampleLine([center], members.length, facing);
+    const assigned = automaticFrontSlots(game, group.country, country), fallback = sampleLine([center], members.length, facing);
+    slots = members.map((unit, index) => assigned.get(unit.id)?.point ?? fallback[index]);
+    directions = members.map(unit => assigned.get(unit.id)?.facing ?? facing);
   }
-  return { slots, facing, get rear() { return rearPoint(); }, friends: country.friends, access: country.access };
+  return { slots, facing, directions, get rear() { return rearPoint(); }, friends: country.friends, access: country.access };
 }
 
 class Reservations {
@@ -319,7 +371,7 @@ export function updateArmyGroups(game: WorldGame, hooks: ArmyGroupHooks): void {
   if (!due.length) return;
   let budget = budgets.get(game);
   if (!budget || budget.elapsed !== game.elapsed) { budget = { elapsed: game.elapsed, used: 0 }; budgets.set(game, budget); }
-  let reserved: Reservations | undefined;
+  const reservations = new Map<string, Reservations>();
   const countries = new Map<string, CountryGeometry>();
   for (const group of due) {
     const members = group.ids.map(id => units!.get(id)).filter((unit): unit is WorldUnit => Boolean(unit) && !unit!.groupPaused)
@@ -336,16 +388,22 @@ export function updateArmyGroups(game: WorldGame, hooks: ArmyGroupHooks): void {
     let country = countries.get(group.country);
     if (!country) { country = countryGeometry(game, group.country, hooks); countries.set(group.country, country); }
     const layout = geometry(game, group, members, country);
-    reserved ??= new Reservations(game.units);
+    let reserved = reservations.get(group.country);
+    if (!reserved) {
+      // Separate our own destinations without allowing an unseen foreign
+      // soldier's position to influence orders through reservation avoidance.
+      reserved = new Reservations(game.units.filter(unit => unit.country === group.country));
+      reservations.set(group.country, reserved);
+    }
     for (const index of ready) {
       if (budget.used >= GROUP_PATH_BUDGET || (hooks.remainingPlans?.() ?? Infinity) <= 0) break;
-      const unit = members[index], base = layout.slots[index];
+      const unit = members[index], base = layout.slots[index], facing = layout.directions?.[index] ?? layout.facing;
       let desired = base, owners = group.order === "advance" ? layout.access : layout.friends;
       const supplied = hooks.supplied(unit);
       if (!supplied && group.order === "advance") { desired = layout.rear; owners = layout.friends; }
-      else if (group.order === "advance") desired = { x: base.x + layout.facing.x * 2, y: base.y + layout.facing.y * 2 };
+      else if (group.order === "advance") desired = { x: base.x + facing.x * 2, y: base.y + facing.y * 2 };
       const supportRear = unit.kind === "artillery" ? 3 : unit.kind === "aircraft" ? 1 : 0;
-      if (supportRear && group.order !== "retreat" && group.order !== "reserve") desired = { x: desired.x - layout.facing.x * supportRear, y: desired.y - layout.facing.y * supportRear };
+      if (supportRear && group.order !== "retreat" && group.order !== "reserve") desired = { x: desired.x - facing.x * supportRear, y: desired.y - facing.y * supportRear };
       reserved.release(unit.id);
       const goal = legalSlot(game, desired, owners, reserved);
       unit.nextOrder = game.elapsed + GROUP_UPDATE_INTERVAL;

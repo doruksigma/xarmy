@@ -1,6 +1,6 @@
 import type { Point } from "../config";
 import { CELL, COLS, ROWS, cellPoint, cities as atlasCities, countries, countryIndexById, initialOwners, worldCell } from "./geography";
-import { worldInitialSupplyAnchors } from "./pockets";
+import { worldInitialSupplyAnchors } from "./supply-anchors";
 import type { WorldCity, WorldGame, WorldTreaty, WorldUnit, WorldWar } from "./types";
 
 const SIZE = COLS * ROWS;
@@ -15,10 +15,12 @@ type ReachDependencies = {
   cities: { city: WorldCity; owner: string }[];
   countries: { id: string; fallen: boolean }[];
 };
-type Reach = { key: string; reached: Uint8Array; base?: WorldCity; dependencies: ReachDependencies };
+type Reach = { key: string; reached: Uint8Array; friendly: ReadonlySet<number>; base?: WorldCity; dependencies: ReachDependencies };
+export type WorldGroundConnections = { componentAt(point: Point): number };
 type Graph = {
   territory: Uint16Array; revision: number; labels: Uint32Array; owners: number[]; adjacent?: number[][];
   sources: Map<number, Source[]>; reach: Map<string, Reach>; maps: Map<string, { key: string; map: Uint8Array }>;
+  connections: Map<string, WorldGroundConnections>;
 };
 const graphs = new WeakMap<WorldGame, Graph>();
 const cityLookups = new WeakMap<WorldGame, CityLookup>();
@@ -144,7 +146,7 @@ function graphFor(game: WorldGame): Graph {
     list.push(source);
   }
   const graph: Graph = { territory: game.territory, revision: game.revision, labels, owners,
-    sources: validSources, reach: new Map(), maps: new Map() };
+    sources: validSources, reach: new Map(), maps: new Map(), connections: new Map() };
   graphs.set(game, graph); return graph;
 }
 
@@ -198,7 +200,7 @@ function reachFor(game: WorldGame, country: string, graph: Graph): Reach {
       reached[neighbor] = 1; queue[length++] = neighbor;
     }
   }
-  const current: Reach = { key, reached, dependencies };
+  const current: Reach = { key, reached, friendly, dependencies };
   graph.reach.set(country, current); return current;
 }
 
@@ -229,6 +231,50 @@ export function worldSupplied(game: WorldGame, unit: WorldUnit): boolean {
     if (cell >= 0 && reach.reached[graph.labels[cell]]) { reach.base = city; return true; }
   }
   return false;
+}
+
+/** Connected ground clusters through precisely the requested owners. This
+ * reuses the political component graph, never floods another full atlas.
+ * A cluster is not a supply promise: separately rooted colonies stay distinct,
+ * and an isolated but internally connected pocket still has a local cluster. */
+export function worldGroundConnections(game: WorldGame, allowedOwners: ReadonlySet<number>): WorldGroundConnections {
+  const graph = graphFor(game), allowed = [...allowedOwners].filter(owner => Number.isSafeInteger(owner) && owner > 0 && owner <= countries.length).sort((a, b) => a - b);
+  const key = allowed.join(","), previous = graph.connections.get(key);
+  if (previous) { graph.connections.delete(key); graph.connections.set(key, previous); return previous; }
+  const permitted = new Uint8Array(countries.length + 1), cluster = new Uint32Array(graph.owners.length);
+  for (const owner of allowed) permitted[owner] = 1;
+  const adjacent = allowed.length > 1 ? adjacentFor(graph) : undefined;
+  let nextCluster = 0;
+  for (let start = 1; start < graph.owners.length; start++) {
+    if (!permitted[graph.owners[start]] || cluster[start]) continue;
+    const id = ++nextCluster;
+    let read = 0, length = 1; queue[0] = start; cluster[start] = id;
+    while (adjacent && read < length) {
+      const component = queue[read++];
+      for (const next of adjacent[component]) if (!cluster[next] && permitted[graph.owners[next]]) {
+        cluster[next] = id; queue[length++] = next;
+      }
+    }
+  }
+  const snapshot = new Set(allowed);
+  const current: WorldGroundConnections = { componentAt(point) {
+    // A consumer holding a previous turn's helper must not combine old cluster
+    // IDs with the shared label buffer after a repaint or online snapshot.
+    if (graph.territory !== game.territory || graph.revision !== game.revision)
+      return worldGroundConnections(game, snapshot).componentAt(point);
+    const cell = worldCell(point);
+    return cell < 0 ? 0 : cluster[graph.labels[cell]] ?? 0;
+  } };
+  graph.connections.set(key, current);
+  if (graph.connections.size > 32) graph.connections.delete(graph.connections.keys().next().value!);
+  return current;
+}
+
+export function worldFriendlyConnected(game: WorldGame, country: string, from: Point, to: Point): boolean {
+  if (!countryIndexById.has(country) || game.countries[country]?.capitulated) return false;
+  const graph = graphFor(game), reachable = reachFor(game, country, graph);
+  const connections = worldGroundConnections(game, reachable.friendly), component = connections.componentAt(from);
+  return component > 0 && component === connections.componentAt(to);
 }
 
 /** Only map layers allocate a full raster. Unit queries use the shared component

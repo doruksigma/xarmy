@@ -69,8 +69,14 @@
 .titleRow > p { margin: 0; color: var(--muted); font-size: .85rem; }
 .arena { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #14252c; min-width: 0; }
 .hud { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 14px; align-items: start; padding: 12px; border-bottom: 1px solid var(--line); }
+.hudControls { grid-column: 1 / 3; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.hudControls button, .hudControls label { font-size: .78rem; }
+.hudControls label { flex-direction: row; align-items: center; }
+.hudControls select { min-width: 74px; padding-inline: 8px; }
+.scoreboard { grid-column: 3; grid-row: 1 / 3; }
 .forces { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; font-size: .8rem; color: var(--muted); }
 .forces b { color: var(--paper); }
+.hudCountry { flex-basis: 100%; min-width: 0; color: var(--paper); font-size: .86rem; overflow-wrap: anywhere; }
 .date { display: flex; flex-direction: column; gap: 5px; font-size: .84rem; padding-top: 3px; color: var(--gold); }
 .date span { color: var(--muted); font-size: .73rem; }
 .scoreboard { border-collapse: collapse; background: #102027; font-size: .8rem; font-variant-numeric: tabular-nums; }
@@ -85,14 +91,23 @@
 .toolbar label { flex-direction: row; align-items: center; font-size: .78rem; }
 .toolbar select { min-width: 66px; }
 .board { display: grid; grid-template-columns: minmax(0, 1fr) 255px; min-width: 0; }
-.boardExpanded { grid-template-columns: minmax(0, 1fr); }
+.board.boardExpanded { grid-template-columns: minmax(0, 1fr); }
 .campaignOptions { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
 .campaignOptions legend { padding: 0 5px; color: var(--gold); font-size: .85rem; }
 .campaignOptions p { margin: 0; font-size: .75rem; line-height: 1.5; color: var(--muted); }
 .shell .checkLabel { flex-direction: row; align-items: center; }
 .checkLabel input { width: 20px; height: 20px; min-height: 20px; accent-color: var(--gold); }
 .groupPanel { border-bottom: 1px solid var(--line); background: #142831; font-size: .8rem; }
-.groupPanel > summary { min-height: 44px; cursor: pointer; padding: 12px; color: var(--gold); }
+.groupManager > summary { min-height: 44px; cursor: pointer; padding: 12px; color: var(--gold); }
+.groupManager > summary span { margin-left: 12px; color: var(--muted); font-size: .74rem; }
+.groupSelector { padding: 10px 12px; }
+.groupSelector label { max-width: 580px; flex-direction: row; align-items: center; gap: 10px; }
+.groupSelector select { flex: 1; min-width: 0; font-size: .8rem; }
+.groupReadiness { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: .77rem; }
+.groupReadiness b { color: var(--paper); }
+.groupDelete { justify-self: start; }
+.tacticsHelp summary { cursor: pointer; min-height: 44px; padding-block: 12px; color: var(--gold); }
+.tacticsHelp p { margin-block: 8px; }
 .groupContent { display: grid; gap: 10px; padding: 0 12px 12px; min-width: 0; }
 .groupContent > label { max-width: 480px; }
 .groupContent p { margin: 0; color: var(--muted); line-height: 1.5; max-width: 110ch; }
@@ -140,6 +155,8 @@
 .inspector, .support { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 10px 12px; font-size: .8rem; border-bottom: 1px solid var(--line); }
 .inspector { color: var(--muted); }
 .inspector b { color: var(--paper); }
+.selectionDetails > summary { cursor: pointer; color: var(--gold); min-height: 28px; }
+.selectionDetails > div { display: flex; flex-wrap: wrap; gap: 6px 14px; padding-block: 7px; }
 .support { border-bottom: 0; color: var(--muted); }
 .support strong { color: var(--gold); }
 .support b { color: var(--paper); }
@@ -161,6 +178,7 @@
   .hud { grid-template-columns: minmax(0, 1fr) auto; }
   .date { grid-column: 1; grid-row: 2; flex-direction: row; align-items: center; gap: 12px; }
   .scoreboard { grid-column: 2; grid-row: 1 / 3; }
+  .hudControls { grid-column: 1 / -1; }
 }
 @media (max-width: 760px) {
   .shell input:not([type="checkbox"]):not([type="color"]), .shell select { font-size: 16px; }
@@ -173,18 +191,27 @@
   .preview canvas { height: 40dvh; min-height: 280px; }
   .diplomacy { border-left: 0; border-top: 1px solid var(--line); max-height: none; }
   .diplomacy label { max-width: 100%; }
-  .stage { height: 52dvh; min-height: 320px; }
+  .stage { height: 60dvh; min-height: 320px; }
   .shell { padding: 12px 10px 30px; }
   .titleRow > p { font-size: .75rem; }
   .commandBar, .toolbar { gap: 6px; padding: 8px; }
   .commandBar button, .toolbar button { font-size: .74rem; padding-inline: 9px; }
   .hud { gap: 8px; padding: 9px; }
   .forces { font-size: .72rem; gap: 5px 8px; }
+  .hudCountry { font-size: .78rem; }
   .scoreboard th, .scoreboard td { padding: 7px 6px; }
   .scoreboard th { font-size: .61rem; }
   .scoreboard td { font-size: .75rem; }
   .date { font-size: .76rem; flex-wrap: wrap; gap: 4px 10px; }
   .date span { font-size: .67rem; }
+  .hudControls { gap: 6px; }
+  .hudControls button { padding-inline: 9px; font-size: .73rem; }
+  .hudControls label { font-size: .73rem; }
+  .hudControls select { padding-inline: 6px; min-width: 70px; }
+  .selectionDetails > summary { min-height: 44px; padding-top: 10px; }
+  .groupSelector label { flex-direction: column; align-items: stretch; }
+  .groupManager > summary span { display: block; margin: 4px 0 0 16px; }
+  .groupHeading strong { overflow-wrap: anywhere; }
   .minimap { width: 115px; }
   .arena:fullscreen .stage, .wide .stage { height: 55dvh; min-height: 300px; }
 }

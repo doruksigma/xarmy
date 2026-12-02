@@ -1,13 +1,19 @@
-import { units } from "../config";
+import { CAPTURE, units } from "../config";
 import type { Point } from "../config";
 import { battlePlanGeometry, battlePlanWidth } from "../battle-plan";
 import { countries, cities as atlasCities, countryIndexById, data, initialOwners, CELL, COLS, ROWS, WORLD_WIDTH, WORLD_HEIGHT } from "./geography";
-import type { WorldGame, WorldUnit, WorldFlash, WorldMapLayer } from "./types";
+import type { WorldGame, WorldUnit, WorldCity, WorldFlash, WorldMapLayer } from "./types";
 import { worldArmyTotalLabels } from "./army-total-labels";
 import type { WorldArmyTotalLabel } from "./army-total-labels";
 import { visibleWorldUnits, worldPointVisible, worldUnitVisible } from "./visibility";
 import { formatSoldiers, soldiersInUnit } from "../manpower";
 import { worldSupplied, worldSupplyMap } from "./logistics";
+import { worldCopy } from "./copy";
+import { worldFrontSections } from "./fronts";
+import type { WorldFrontSection } from "./fronts";
+import { worldFrontLabels } from "./front-labels";
+import type { WorldFrontLabel, WorldFrontAvoidance } from "./front-labels";
+import { ceasefireEndedWar } from "./treaties";
 
 export type Camera = Point & { zoom: number };
 export type View = { width: number; height: number; scale: number; x: number; y: number };
@@ -20,7 +26,7 @@ export function viewOf(width: number, height: number, camera: Camera): View {
 }
 export const toWorld = (view: View, point: Point): Point => ({ x: (point.x - view.x) / view.scale, y: (point.y - view.y) / view.scale });
 type Bounds = { left: number; top: number; right: number; bottom: number };
-type GroupBadge = { text: string; color: string; x: number; y: number; width: number; height: number };
+type GroupBadge = { text: string; color: string; x: number; y: number; width: number; height: number; warning?: string };
 const WORLD = { width: WORLD_WIDTH, height: WORLD_HEIGHT };
 const OCEAN = "#234c5d", BLUE = "#3700ff", RED = "#ff0000", INK = "#14252a", PAPER = "#f3e8c8";
 const countryById = new Map(countries.map(country => [country.id, country]));
@@ -76,7 +82,7 @@ function activeWars(game: WorldGame) {
   const alive = new Set(game.cities.map(city => city.owner));
   for (const unit of game.units) if (unit.hp > 0) alive.add(unit.country);
   return game.wars.filter(war => alive.has(war.a) && alive.has(war.b) &&
-    !game.countries[war.a]?.capitulated && !game.countries[war.b]?.capitulated);
+    !game.countries[war.a]?.capitulated && !game.countries[war.b]?.capitulated && !ceasefireEndedWar(game, war));
 }
 function enemyIds(game: WorldGame | null, viewer: string | undefined): Set<string> {
   const enemies = new Set<string>();
@@ -195,9 +201,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   const orderedLabels = [...drawings].sort((a, b) => b.area - a.area);
   const overlayImage = overlayContext.createImageData(COLS, ROWS);
   const previousOwners = new Uint16Array(initialOwners.length);
-  const ownerStride = countries.length + 1;
-  const hostileOwners = new Uint8Array(ownerStride), hostility = new Uint8Array(ownerStride * ownerStride);
-  let hostilityKey = "", paletteKey = "", palette: number[][] = [];
+  let paletteKey = "", palette: number[][] = [];
+  let frontierSections: readonly WorldFrontSection[] | null = null, frontierEnemies = "";
   let baseKey = "", overlayKey = "", miniKey = "", frontier: Path2D | null = null, fallbackFront: Point[][] = [], disposed = false;
   let overlayOwners: Uint16Array | null = null;
   let cachedPlanSignature = "", cachedPlans: Plan[] = [], nextOrderId = 0;
@@ -207,6 +212,11 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   let mapLayer: WorldMapLayer = "political";
   let supplyRaster: HTMLCanvasElement | null = null, supplyKey = "", suppliedMap: Uint8Array | null = null;
   let fogRaster: HTMLCanvasElement | null = null, fogKey = "", fogUnits: readonly WorldUnit[] | null = null;
+  let captureUnits: readonly WorldUnit[] | null = null;
+  const captureBins = new Map<number, WorldUnit[]>(), captureColumns = Math.ceil(WORLD_WIDTH / 2) + 2;
+  let isolatedVisible: readonly WorldUnit[] | null = null, isolatedOwners: Uint16Array | null = null, isolatedRevision = -1;
+  let isolatedTreaties: WorldGame["treaties"], isolated = new Set<number>();
+  let overlayBoundsKey = "", minimapBounds: Bounds | null = null;
   // Online snapshots retain their canonical host player. Perspective is a
   // renderer concern, and the country-selection atlas remains neutral.
   const viewerFor = (game: WorldGame | null) => game ? viewCountry ?? game.player : undefined;
@@ -246,40 +256,29 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     for (const drawing of drawings) countryShape(baseContext, drawing, false);
   }
   function updateTerritory(game: WorldGame, enemies: ReadonlySet<string>) {
-    const wars = activeWars(game);
-    const warKey = wars.map(war => `${war.a}/${war.b}`).join(",");
-    const key = `${game.id}:${game.revision}:${baseKey}:${warKey}`;
+    const sections = worldFrontSections(game), enemyKey = [...enemies].sort().join(",");
+    if (frontierSections !== sections || frontierEnemies !== enemyKey) {
+      frontierSections = sections; frontierEnemies = enemyKey;
+      frontier = typeof Path2D === "undefined" ? null : new Path2D(); fallbackFront = [];
+      const viewer = viewerFor(game);
+      for (const section of sections) if (section.a === viewer && enemies.has(section.b) || section.b === viewer && enemies.has(section.a)) {
+        for (const { a, b } of section.edges) {
+          if (frontier) { frontier.moveTo(a.x, a.y); frontier.lineTo(b.x, b.y); } else fallbackFront.push([a, b]);
+        }
+      }
+    }
+    const key = `${game.id}:${game.revision}:${baseKey}`;
     if (overlayKey === key && overlayOwners === game.territory) return;
     const reset = !overlayKey || !overlayKey.startsWith(`${game.id}:`);
     if (paletteKey !== baseKey) {
       paletteKey = baseKey;
       palette = countries.map(country => hexRgb(layerColor(country.id, viewerFor(game), enemies)));
     }
-    if (hostilityKey !== warKey) {
-      hostilityKey = warKey; hostileOwners.fill(0); hostility.fill(0);
-      for (const war of wars) {
-        const a = countryIndexById.get(war.a) ?? 0, b = countryIndexById.get(war.b) ?? 0;
-        if (a && b) {
-          hostileOwners[a] = hostileOwners[b] = 1;
-          hostility[a * ownerStride + b] = hostility[b * ownerStride + a] = 1;
-        }
-      }
-    }
-    frontier = typeof Path2D === "undefined" ? null : new Path2D(); fallbackFront = [];
     let left = COLS, top = ROWS, right = 0, bottom = 0;
-    const segment = (a: Point, b: Point) => { if (frontier) { frontier.moveTo(a.x, a.y); frontier.lineTo(b.x, b.y); } else fallbackFront.push([a, b]); };
-    const owners = game.territory, belowLimit = owners.length - COLS;
+    const owners = game.territory;
     for (let index = 0; index < owners.length; index++) {
       const owner = owners[index], changed = reset || previousOwners[index] !== owner;
-      let rightEdge = false, bottomEdge = false;
-      if (hostileOwners[owner]) {
-        const across = owners[index + 1], below = owners[index + COLS], row = owner * ownerStride;
-        // Most land is unchanged interior. Avoid hashing diplomacy pairs and
-        // calculating world coordinates until a real hostile edge is found.
-        rightEdge = across > 0 && across !== owner && hostility[row + across] === 1 && (index + 1) % COLS !== 0;
-        bottomEdge = index < belowLimit && below > 0 && below !== owner && hostility[row + below] === 1;
-      }
-      if (!changed && !rightEdge && !bottomEdge) continue;
+      if (!changed) continue;
       const x = index % COLS, y = (index / COLS) | 0;
       if (changed) {
         previousOwners[index] = owner;
@@ -290,8 +289,6 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
         } else overlayImage.data[pixel + 3] = 0;
         left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x + 1); bottom = Math.max(bottom, y + 1);
       }
-      if (rightEdge) segment({ x: (x + 1) * CELL, y: y * CELL }, { x: (x + 1) * CELL, y: (y + 1) * CELL });
-      if (bottomEdge) segment({ x: x * CELL, y: (y + 1) * CELL }, { x: (x + 1) * CELL, y: (y + 1) * CELL });
     }
     if (right > left && bottom > top) overlayContext.putImageData(overlayImage, 0, 0, left, top, right - left, bottom - top);
     overlayKey = key; overlayOwners = game.territory;
@@ -402,14 +399,47 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       ctx.fillStyle = "#f6f0dc"; ctx.fillText(label, city.x + 6 / view.scale, city.y);
     }
   }
-  function drawCaptureProgress(game: WorldGame, view: View, bounds: Bounds) {
+  function captureContested(game: WorldGame, city: WorldCity): boolean {
+    if (!city.capturing) return false;
+    const visible = visibleWorldUnits(game, viewerFor(game)!);
+    if (captureUnits !== visible) {
+      captureBins.clear(); captureUnits = visible;
+      for (const unit of visible) if (unit.kind === "light" || unit.kind === "heavy") {
+        const key = Math.floor(unit.y / 2) * captureColumns + Math.floor(unit.x / 2);
+        let bucket = captureBins.get(key); if (!bucket) { bucket = []; captureBins.set(key, bucket); }
+        bucket.push(unit);
+      }
+    }
+    const x = Math.floor(city.x / 2), y = Math.floor(city.y / 2);
+    for (let row = y - 1; row <= y + 1; row++) for (let col = x - 1; col <= x + 1; col++) {
+      for (const unit of captureBins.get(row * captureColumns + col) ?? []) {
+        if (unit.country === city.capturing || (unit.x - city.x) ** 2 + (unit.y - city.y) ** 2 > 1 + 1e-9) continue;
+        if (unit.country === city.owner || game.countries[city.owner]?.capitulated || game.wars.some(war =>
+          war.a === unit.country && war.b === city.owner || war.b === unit.country && war.a === city.owner)) return true;
+      }
+    }
+    return false;
+  }
+  function ownIsolation(game: WorldGame, visible: readonly WorldUnit[]): ReadonlySet<number> {
+    if (isolatedVisible === visible && isolatedOwners === game.territory && isolatedRevision === game.revision && isolatedTreaties === game.treaties) return isolated;
+    isolated = new Set<number>();
+    for (const unit of visible) if (unit.country === viewerFor(game) && unit.kind !== "aircraft" && !worldSupplied(game, unit)) isolated.add(unit.id);
+    isolatedVisible = visible; isolatedOwners = game.territory; isolatedRevision = game.revision; isolatedTreaties = game.treaties;
+    return isolated;
+  }
+  function drawCaptureProgress(game: WorldGame, view: View, bounds: Bounds, enemies: ReadonlySet<string>) {
     for (const city of game.cities) {
       if (city.progress <= 0 || !inside(city, bounds, 1)) continue;
       if (game.options?.fog && !worldPointVisible(game, viewerFor(game)!, city)) continue;
       const capital = capitalIds.has(city.id);
       if (!capital && view.scale < 4) continue;
-      circle(ctx, city, ((capital ? 3.2 : 2) + 3) / view.scale);
-      ctx.strokeStyle = "#ffe49a"; ctx.lineWidth = 1.5 / view.scale; ctx.stroke();
+      const radius = ((capital ? 3.2 : 2) + 4) / view.scale;
+      circle(ctx, city, radius); ctx.strokeStyle = "#14252ab3"; ctx.lineWidth = 3.5 / view.scale; ctx.stroke();
+      const contested = captureContested(game, city), progress = Math.max(0, Math.min(1, city.progress / CAPTURE));
+      ctx.beginPath(); ctx.arc(city.x, city.y, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+      ctx.strokeStyle = contested ? "#ffba57" : city.capturing ? unitColor(city.capturing, viewerFor(game), enemies) : "#ffe49a";
+      ctx.lineWidth = 2.5 / view.scale; ctx.setLineDash(contested ? [2.5 / view.scale, 1.5 / view.scale] : []);
+      ctx.stroke(); ctx.setLineDash([]);
     }
   }
   function prepareViewport(surface: HTMLCanvasElement, context: CanvasRenderingContext2D, view: View, opaque: boolean) {
@@ -490,7 +520,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     return cachedPlans;
   }
   function drawGroups(game: WorldGame, view: View, bounds: Bounds, visible: readonly WorldUnit[], state: WorldRenderState,
-    totals: readonly WorldArmyTotalLabel[]): GroupBadge[] {
+    totals: readonly WorldArmyTotalLabel[], isolated: ReadonlySet<number>): GroupBadge[] {
     const badges: GroupBadge[] = [];
     const viewer = viewerFor(game), byId = new Map(visible.filter(unit => unit.country === viewer).map(unit => [unit.id, unit]));
     const active = state.selectedGroup ?? state.activeGroupId;
@@ -524,7 +554,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       }
       const soldiers = members.reduce((sum, unit) => sum + soldiersInUnit(unit), 0);
       const name = group.name.length > 20 ? `${group.name.slice(0, 19)}…` : group.name;
-      const text = `${name} · ${formatSoldiers(soldiers)}`, width = Math.min(230, Math.max(90, text.length * 6.5 + 16)), height = 25;
+      const disconnected = members.reduce((count, unit) => count + Number(isolated.has(unit.id)), 0);
+      const warning = disconnected ? `${worldCopy.isolated} · ${disconnected}/${members.length}` : undefined;
+      const text = `${name} · ${formatSoldiers(soldiers)}`, width = Math.min(230, Math.max(90, text.length * 6.5 + 16, (warning?.length ?? 0) * 5.7 + 16)), height = warning ? 41 : 25;
       const px = anchor.x * view.scale + view.x, py = anchor.y * view.scale + view.y;
       const left = Math.max(6, Math.min(view.width - width - 6, px - width / 2));
       let box: Bounds | undefined;
@@ -537,18 +569,70 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       if (!box) continue;
       occupied.push(box);
       const x = (box.left - view.x) / view.scale, y = (box.top - view.y) / view.scale;
-      badges.push({ text, color, x, y, width, height });
+      badges.push({ text, color, x, y, width, height, warning });
     }
     return badges;
   }
   function drawGroupBadges(badges: readonly GroupBadge[], scale: number) {
     // Lines stay below formations, but names and counts must remain readable
     // when moving soldiers and explosion strokes cross their reserved cards.
-    for (const { text, color, x, y, width, height } of badges) {
+    for (const { text, color, x, y, width, height, warning } of badges) {
       ctx.fillStyle = "#14252aee"; ctx.fillRect(x, y, width / scale, height / scale);
       ctx.strokeStyle = color; ctx.lineWidth = 2 / scale; ctx.strokeRect(x, y, width / scale, height / scale);
       ctx.fillStyle = "#ffffff"; ctx.font = `600 ${11 / scale}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText(text, x + width / scale / 2, y + height / scale / 2, (width - 12) / scale);
+      ctx.fillText(text, x + width / scale / 2, y + 12.5 / scale, (width - 12) / scale);
+      if (warning) {
+        ctx.fillStyle = "#ffba57"; ctx.font = `600 ${10 / scale}px sans-serif`;
+        ctx.fillText(warning, x + width / scale / 2, y + 29 / scale, (width - 12) / scale);
+      }
+    }
+  }
+  function frontCards(game: WorldGame, view: View, totals: readonly WorldArmyTotalLabel[], groups: readonly GroupBadge[]): WorldFrontLabel[] {
+    if (view.scale >= 12) return [];
+    const reserved: Bounds[] = totals.map(label => label.bounds);
+    for (const group of groups) reserved.push({ left: group.x * view.scale + view.x, top: group.y * view.scale + view.y,
+      right: group.x * view.scale + view.x + group.width, bottom: group.y * view.scale + view.y + group.height });
+    const key = `${view.width}:${view.height}:${canvas.width}:${canvas.height}`;
+    if (key !== overlayBoundsKey) {
+      overlayBoundsKey = key; minimapBounds = null;
+      if (mini && typeof mini.getBoundingClientRect === "function" && typeof canvas.getBoundingClientRect === "function") {
+        const map = mini.getBoundingClientRect(), field = canvas.getBoundingClientRect();
+        if (map.width > 0 && field.width > 0 && field.height > 0) {
+          const sx = view.width / field.width, sy = view.height / field.height;
+          minimapBounds = { left: (map.left - field.left) * sx - 4, right: (map.right - field.left) * sx + 4,
+            top: (map.top - field.top) * sy - 4, bottom: (map.bottom - field.top) * sy + 4 };
+        }
+      }
+    }
+    if (minimapBounds) reserved.push(minimapBounds);
+    // Prefer clear land and protect capital captions more strongly, but do
+    // not let hundreds of dense town marks suppress every real front card.
+    const cityAvoidance: WorldFrontAvoidance[] = [];
+    for (const city of game.cities) {
+      if (view.scale < 4 && !capitalIds.has(city.id)) continue;
+      const x = city.x * view.scale + view.x, y = city.y * view.scale + view.y;
+      if (x < 0 || y < 0 || x > view.width || y > view.height) continue;
+      const capital = capitalIds.has(city.id);
+      cityAvoidance.push({ left: x - 5, right: x + (capital && view.scale >= 7 ? Math.min(110, city.name.length * 6 + 24) : 5), top: y - 7, bottom: y + 7,
+        weight: capital ? 8 : 1 });
+    }
+    return worldFrontLabels(game, view, viewerFor(game)!, reserved, cityAvoidance);
+  }
+  function drawFrontCards(cards: readonly WorldFrontLabel[], view: View) {
+    for (const card of cards) {
+      const x = (card.bounds.left - view.x) / view.scale, y = (card.bounds.top - view.y) / view.scale;
+      const width = (card.bounds.right - card.bounds.left) / view.scale, height = (card.bounds.bottom - card.bounds.top) / view.scale;
+      // A leader preserves the association when a nearby city or group card
+      // shifts the small card away from its actual political border sector.
+      ctx.beginPath(); ctx.moveTo(card.section.anchor.x, card.section.anchor.y); ctx.lineTo(x + width / 2, y + height / 2);
+      ctx.strokeStyle = "#f3e8c899"; ctx.lineWidth = 1 / view.scale; ctx.stroke();
+      ctx.fillStyle = "#14252aee"; ctx.fillRect(x, y, width, height); ctx.strokeStyle = "#d6cba18c"; ctx.lineWidth = 1 / view.scale; ctx.strokeRect(x, y, width, height);
+      ctx.font = `600 ${10 / view.scale}px sans-serif`; ctx.fillStyle = PAPER; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(card.title, x + width / 2, y + 10 / view.scale, width - 12 / view.scale);
+      ctx.font = `700 ${11 / view.scale}px sans-serif`; ctx.fillStyle = "#a5c6ff"; ctx.textAlign = "left";
+      ctx.fillText(card.ownText, x + 8 / view.scale, y + 28 / view.scale);
+      ctx.fillStyle = "#ffb2a5"; ctx.textAlign = "right";
+      ctx.fillText(`${card.enemyText}${card.seen ? ` (${worldCopy.seenStrength})` : ""}`, x + width - 8 / view.scale, y + 28 / view.scale, width * .58);
     }
   }
   function minimap(game: WorldGame | null, view: View, enemies: ReadonlySet<string>) {
@@ -586,7 +670,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     if (game) {
       ctx.strokeStyle = "#ffb89b"; ctx.lineWidth = Math.max(.12, 2 / view.scale);
       if (frontier) ctx.stroke(frontier); else { ctx.beginPath(); for (const line of fallbackFront) pathLine(ctx, line); ctx.stroke(); }
-      drawCaptureProgress(game, view, bounds);
+      drawCaptureProgress(game, view, bounds, enemies);
     }
     drawViewport(labels, view);
     return { enemies, bounds };
@@ -599,7 +683,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       const armyLabels = worldArmyTotalLabels(game, view, viewerFor(game)!, countryId, armyAnchors);
       const { enemies, bounds } = paintMap(game, view, countryId, armyLabels);
       const visible = visibleWorldUnits(game, viewerFor(game)!);
-      const groupBadges = drawGroups(game, view, bounds, visible, state, armyLabels);
+      const disconnected = ownIsolation(game, visible);
+      const groupBadges = drawGroups(game, view, bounds, visible, state, armyLabels, disconnected);
+      const cards = frontCards(game, view, armyLabels, groupBadges);
       let painted = 0;
       for (const plan of plansFor(game, selected)) if (overlaps(plan.bounds, bounds)) { drawPlan(ctx, plan, view.scale, false); if (++painted >= 8) break; }
       for (let layer = 0; layer < 2; layer++) for (const unit of visible) {
@@ -607,9 +693,15 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
         const point = presentedPosition(unit, state);
         if (!inside(point, bounds, 2)) continue;
         drawUnit(ctx, unit, unitColor(unit.country, viewerFor(game), enemies), view.scale, unit.country === viewerFor(game) && selected.has(unit.id), point);
-        if (mapLayer === "supply" && unit.country === viewerFor(game) && !worldSupplied(game, unit)) {
-          ctx.strokeStyle = "#ffba57"; ctx.lineWidth = 2 / view.scale;
-          ctx.strokeRect(point.x - 8 / view.scale, point.y - 8 / view.scale, 16 / view.scale, 16 / view.scale);
+        if (disconnected.has(unit.id)) {
+          const x = point.x + 7 / view.scale, y = point.y - 7 / view.scale;
+          ctx.beginPath(); ctx.moveTo(x, y - 3 / view.scale); ctx.lineTo(x + 3 / view.scale, y + 3 / view.scale);
+          ctx.lineTo(x - 3 / view.scale, y + 3 / view.scale); ctx.closePath();
+          ctx.fillStyle = "#ffba57"; ctx.strokeStyle = INK; ctx.lineWidth = 1 / view.scale; ctx.fill(); ctx.stroke();
+          if (mapLayer === "supply") {
+            ctx.strokeStyle = "#ffba57"; ctx.lineWidth = 2 / view.scale;
+            ctx.strokeRect(point.x - 8 / view.scale, point.y - 8 / view.scale, 16 / view.scale, 16 / view.scale);
+          }
         }
       }
       for (const flash of flashes) {
@@ -624,6 +716,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
         ctx.stroke(); circle(ctx, flash.to, (support ? 4 + (1 - remaining) * 7 : 2) / view.scale); ctx.stroke();
       }
       ctx.globalAlpha = 1;
+      drawFrontCards(cards, view);
       drawGroupBadges(groupBadges, view.scale);
       for (const label of armyLabels) {
         ctx.save(); ctx.translate((label.x - view.x) / view.scale, (label.y - view.y) / view.scale); ctx.rotate(label.angle);
@@ -667,6 +760,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       if (fogRaster) fogRaster.width = fogRaster.height = 1;
       supplyRaster = null; fogRaster = null; suppliedMap = null; fogUnits = null;
       overlayOwners = null;
+      frontierSections = null; minimapBounds = null;
+      captureUnits = null; captureBins.clear(); isolatedVisible = null; isolatedOwners = null; isolated.clear();
       labelCityIds.length = labelCityOwners.length = 0;
       cachedPlans = []; fallbackFront = []; frontier = null; previewPlan = null; previewPoints = null;
     },

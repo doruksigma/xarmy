@@ -119,6 +119,9 @@ export function validWorld(value: unknown): value is WorldGame {
       if (!object(entry) || !integer(entry.id) || entry.id < 1 || entry.id >= game.nextEvent || eventIds.has(entry.id) ||
         !number(entry.at) || entry.at > game.elapsed + EPSILON || typeof entry.text !== "string" || !entry.text.length || entry.text.length > 1024 ||
         !["war", "capture", "info"].includes(entry.kind)) return false;
+      if ("countries" in entry && (!Object.hasOwn(entry, "countries") || !Array.isArray(entry.countries) ||
+        entry.countries.length < 1 || entry.countries.length > countries.length || !dense(entry.countries, country) ||
+        new Set(entry.countries).size !== entry.countries.length)) return false;
       eventIds.add(entry.id);
     }
     // Validation above proves the immutable land/sea mask. Ownership may still

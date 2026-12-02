@@ -235,6 +235,30 @@ test("diplomacy and event corruption cannot invent unknown countries, duplicate 
   assert.ok(validWorld(game), "the engine's epsilon at a floating-point month boundary is retained");
 });
 
+test("capture participants survive IndexedDB snapshots and resume while legacy events retain absent metadata", async context => {
+  const db = database(); replaceGlobal(context, "indexedDB", db.factory);
+  const game = fixture(), legacyId = game.events[0].id;
+  game.events.unshift({ id: game.nextEvent++, at: game.elapsed, text: "Şehir el değiştirdi.", kind: "capture", countries: ["germany", "france"] });
+  game.events.unshift({ id: game.nextEvent++, at: game.elapsed, text: "Kuşatma tamamlandı.", kind: "capture", countries: ["germany", "france", "poland"] });
+  const expected = structuredClone(game);
+  await saveWorld(game);
+  game.events[0].countries!.push("italy");
+  const restored = await loadWorld(); assert.ok(restored); assert.deepEqual(restored, expected);
+  assert.equal(Object.hasOwn(restored.events.find(event => event.id === legacyId)!, "countries"), false);
+  stepWorld(expected, .1); stepWorld(restored, .1);
+  assert.deepEqual(restored, expected); assert.ok(validWorld(restored));
+});
+
+test("event participants must be bounded unique known countries instead of corrupting fog-safe history", () => {
+  for (const participants of [undefined, null, [], ["germany", "germany"], ["missing"], ["__proto__"], [1],
+    new Array(1), [...countries.map(item => item.id), "germany"]]) {
+    const game = fixture(); Object.assign(game.events[0], { countries: participants });
+    assert.equal(validWorld(game), false, JSON.stringify(participants));
+  }
+  const game = fixture(); game.events[0].countries = countries.map(item => item.id);
+  assert.ok(validWorld(game), "A multi-country event may name every actual participant once");
+});
+
 test("quota failures release transactions and cannot poison later world saves", async context => {
   const db = database({ failWrites: [1] }); replaceGlobal(context, "indexedDB", db.factory);
   const old = fixture(); old.countries.germany.money = 321; db.entries.set("current", old);

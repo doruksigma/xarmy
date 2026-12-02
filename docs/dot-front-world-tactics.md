@@ -12,7 +12,7 @@ Birlikleri seçip **Ordu grupları** panelini açın; isim ve renk vererek grup 
 - **Geri çekil:** Yakındaki daha güvenli kendi şehirlerine çekilir.
 - **Yedekte bekle:** Birlikleri güvenli geri bölgede toplar.
 
-Çizilmemiş savunma grupları yerel cepheyi izler. Emirler küçük konum değişimlerinde yeniden yol hesaplatılmaz; güncellemeler aralıklıdır. Topçular arkada konumlanır. Tek birliğe hareket veya harekât oku emri vermek o birliğin grup otomasyonunu askıya alır; diğer üyeler görevine devam eder. **Grup emrini sürdür** ile yeniden gruba uyabilir. Harekât oku ve savunma hattı ayrı çizim kipleridir; ikinci parmakla kaydırma/yakınlaştırma çizimi iptal eder.
+Çizilmemiş savunma grupları ulaşılabilir gerçek düşman sınırlarını bulur ve bu cephe bölümlerini diğer gruplarla paylaşır. Deniz veya izinsiz tarafsız kara üzerinden ulaşılamayan cepheler seçilmez. Emirler küçük konum değişimlerinde yeniden yol hesaplatılmaz; güncellemeler aralıklıdır. Topçular arkada konumlanır. Tek birliğe hareket veya harekât oku emri vermek o birliğin grup otomasyonunu askıya alır; diğer üyeler görevine devam eder. **Grup emrini sürdür** ile yeniden gruba uyabilir. Harekât oku ve savunma hattı ayrı çizim kipleridir; ikinci parmakla kaydırma/yakınlaştırma çizimi iptal eder.
 
 ## Yapay zekâ
 
@@ -94,6 +94,8 @@ Dağıtım mevcut Next.js/Vercel akışındadır; ayrı oyun sunucusu veya yeni 
 Harita atlası, klasik oyun motoru, diğer oyunlar ve paket bağımlılıkları değiştirilmedi. Mevcut Next.js projesi bütün olarak derlenip yayımlanır; yalnız oyun klasörünü statik sunucuya kopyalamak online oda API'sini yayımlamaz.
 
 ## Ölçülen performans ve sınırlar
+
+Aşağıdaki sayılar ilk taktik sürümün tarihsel ölçümleridir. Son denetimin kapsamı ve doğrulaması `dot-front-world-completion-audit.md`, aradaki 60 Hz çizim güncellemesi `dot-front-world-mobile-performance.md` içindedir.
 
 Şehir güvenliği sıralamasında aynı tehdit puanını tekrar hesaplamak kaldırıldı. İkmal sorguları, değişmeyen bağlantı sonuçlarını yeniden kullanır; şehir, anlaşma, savaş ve toprak değişimleri geciktirilmez. Gerçek 600 birlikli motor örneğinde sis açık ortalama simülasyon adımı **9,51 ms → 4,75 ms** oldu. Önce ve sonra 367 atış, 229 otomatik yol/uçuş planı, 24 grup ve 558 kalan birlik aynıydı. Otomatik yol bütçesi adım başına en fazla dört olarak kaldı.
 

@@ -50,4 +50,6 @@ test("a defender killed by the current volley cannot linger in the shared spatia
   assert.ok(!game.units.includes(defender)); assert.equal(game.countries.poland.losses, 1);
   assert.equal(warsaw.owner, "germany"); assert.equal(warsaw.production, 0); assert.equal(warsaw.progress, 0);
   assert.equal(game.events.filter(event => event.kind === "capture").length, 1);
+  assert.deepEqual(game.events.find(event => event.kind === "capture")!.countries, ["poland", "germany"],
+    "the losing and capturing countries retain their own real event under fog");
 });

@@ -5,6 +5,7 @@ import { units } from "../config";
 import { applyWorldCommand } from "./commands";
 import { createWorldGame, issueWorldMove, issueWorldPlan, stepWorld, WORLD_STEP, warBetween } from "./engine";
 import { groupForUnit } from "./army-groups";
+import { worldFrontSections } from "./fronts";
 import { CELL, COLS, ROWS, cellPoint, countryIndexById, initialOwners, ownerAt, worldCell, worldLineClear } from "./geography";
 import { packWorld, unpackWorld } from "./online-protocol";
 import { validWorld } from "./storage";
@@ -64,6 +65,26 @@ test("real group commands distribute paths over successive engine steps within t
   const targets = army.map(unit => unit.order.mode === "move" ? worldCell(unit.order.point) : -1);
   assert.equal(new Set(targets).size, 8);
   assert.ok(army.every(unit => unit.path.length && unit.path.every(point => ownerAt(game.territory, point) === german)));
+});
+
+test("inland automatic groups use real A* paths to separate reachable German-Polish front positions", () => {
+  const game = fixture(); game.wars = [{ a: "germany", b: "poland", at: 0 }];
+  const army = Array.from({ length: 8 }, (_, index) => troop(game, { x: home.x + .5, y: home.y + .5 + index * .5 }));
+  group(game, army.slice(0, 4), "Distant north"); group(game, army.slice(4), "Distant south");
+  const origins = army.map(unit => ({ x: unit.x, y: unit.y }));
+  const legalFront = new Set(worldFrontSections(game).filter(section => section.a === "germany" || section.b === "germany")
+    .flatMap(section => section.a === "germany" ? section.pointsA : section.pointsB).map(point => point.cell));
+  for (let tick = 0; tick < 4; tick++) stepWorld(game, WORLD_STEP);
+  assert.ok(army.every(unit => unit.order.mode === "move" && unit.path.length > 0));
+  const goals = army.map(unit => unit.order.mode === "move" ? unit.order.point : { x: -1, y: -1 });
+  assert.equal(new Set(goals.map(worldCell)).size, army.length);
+  assert.ok(goals.every(point => legalFront.has(worldCell(point))), "destinations are real friendly-side hostile edges");
+  assert.ok(goals.every((point, index) => Math.hypot(point.x - origins[index].x, point.y - origins[index].y) > 8),
+    "the tested objectives lie beyond the old local search radius");
+  assert.ok(army.every(unit => unit.path.every(point => [german, polish].includes(ownerAt(game.territory, point)))),
+    "real worldPath routes stay on accessible ground");
+  assert.ok(army.every((unit, index) => Math.hypot(unit.x - origins[index].x, unit.y - origins[index].y) > 0),
+    "the actual engine walks these paths instead of merely recording distant goals");
 });
 
 test("real individual move, plan and stance commands suspend group control until a new group order", () => {

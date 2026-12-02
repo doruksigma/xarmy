@@ -3,6 +3,8 @@ import test from "node:test";
 import type { Kind, Point } from "../config";
 import { units } from "../config";
 import { COLS, ROWS, CELL, countryIndexById, ownerAt, worldCell } from "./geography";
+import { worldFrontSections, updateWorldFrontCells } from "./fronts";
+import { worldGroundConnections } from "./logistics";
 import { ARMY_GROUP_COLORS, GROUP_PATH_BUDGET, GROUP_UPDATE_INTERVAL, MAX_ARMY_GROUPS_PER_COUNTRY, MAX_WORLD_ARMY_GROUPS,
   createArmyGroup, deleteArmyGroup, editArmyGroup, groupForUnit, orderArmyGroup, pauseArmyGroupUnits, updateArmyGroups } from "./army-groups";
 import type { ArmyGroupHooks } from "./army-groups";
@@ -328,7 +330,7 @@ test("the four-path budget is global, counts failures and fairly drains larger g
   assert.equal(attempted.length, 16); assert.equal(new Set(attempted).size, 16);
 });
 
-test("automatic defense samples local borders without scanning the full atlas per country", () => {
+test("automatic defense reuses shared front and connectivity indexes instead of scanning the atlas per group", () => {
   const game = fixture(), army = Array.from({ length: 4 }, (_, index) => soldier(game, "germany", 42.25, 30.25 + index * 6));
   soldier(game, "poland", 56.25, 40.25); group(game, army);
   let reads = 0;
@@ -336,9 +338,79 @@ test("automatic defense samples local borders without scanning the full atlas pe
     if (typeof key === "string" && /^\d+$/.test(key)) reads++;
     return Reflect.get(target, key, target);
   } });
+  worldFrontSections(game); worldGroundConnections(game, new Set([own, foe])); reads = 0;
   const h = hooks(game); updateArmyGroups(game, h.values);
-  assert.equal(h.calls.length, 4); assert.ok(reads < 50_000, `bounded local sampling: ${reads}`);
+  assert.equal(h.calls.length, 4); assert.ok(reads < 500, `cached front decisions read only final legal positions: ${reads}`);
   assert.ok(h.calls.every(call => ownerAt(game.territory, call.point) === own));
+});
+
+test("deep inland automatic groups reach the actual distant front and divide its sectors", () => {
+  const game = fixture(), army = Array.from({ length: 12 }, (_, index) => soldier(game, "germany", 25.25, 40.25 + index % 4 * .1));
+  for (let index = 0; index < 3; index++) group(game, army.slice(index * 4, index * 4 + 4), `Sector ${index}`);
+  const h = hooks(game);
+  for (let frame = 0; frame < 3; frame++) { game.elapsed = frame / 10; updateArmyGroups(game, h.values); }
+  assert.equal(h.calls.length, 12); assert.equal(new Set(h.calls.map(call => worldCell(call.point))).size, 12);
+  assert.ok(h.calls.every(call => call.point.x === 49.75), "all targets are on the distant actual friendly side, not near the inland army or city");
+  assert.ok(Math.max(...h.calls.map(call => call.point.y)) - Math.min(...h.calls.map(call => call.point.y)) >= 16,
+    "different groups cover separate sections instead of converging on one point");
+  const before = h.calls.length;
+  game.elapsed = 2.9; updateArmyGroups(game, h.values); assert.equal(h.calls.length, before);
+  game.elapsed = 3.3; updateArmyGroups(game, h.values); assert.equal(h.calls.length, before, "unchanged distant routes survive the next decision without oscillation");
+});
+
+test("automatic front assignment rejects nearer fronts across sea and neutral barriers", () => {
+  const game = fixture();
+  for (let y = 48 / CELL; y < 52 / CELL; y++) for (let x = 20 / CELL; x < 100 / CELL; x++) game.territory[y * COLS + x] = 0;
+  for (let y = 52 / CELL; y < 80 / CELL; y++) for (let x = 20 / CELL; x < 80 / CELL; x++) game.territory[y * COLS + x] = x < 30 / CELL ? own : foe;
+  const unit = soldier(game, "germany", 25.25, 45.25); group(game, [unit]);
+  const h = hooks(game); updateArmyGroups(game, h.values);
+  assert.equal(h.calls.length, 1); assert.equal(h.calls[0].point.x, 49.75); assert.ok(h.calls[0].point.y < 48);
+  const blocked = fixture();
+  for (let y = 20 / CELL; y < 80 / CELL; y++) for (let x = 35 / CELL; x < 40 / CELL; x++) blocked.territory[y * COLS + x] = neutral;
+  const stranded = soldier(blocked, "germany", 25.25, 40.25); group(blocked, [stranded]);
+  const denied = hooks(blocked); updateArmyGroups(blocked, denied.values);
+  assert.equal(denied.calls.length, 0, "a peaceful third country cannot be used to reach a hostile front");
+});
+
+test("automatic front slots keep support behind the line, preserve manual suspension and retreat on supply loss", () => {
+  const game = fixture(), army = (["light", "heavy", "artillery", "aircraft"] as const).map(kind => soldier(game, "germany", 25.25, 40.25, kind));
+  const id = group(game, army), h = hooks(game); updateArmyGroups(game, h.values);
+  assert.equal(h.calls.find(call => call.id === army[0].id)!.point.x, 49.75);
+  assert.equal(h.calls.find(call => call.id === army[2].id)!.point.x, 46.75);
+  assert.equal(h.calls.find(call => call.id === army[3].id)!.point.x, 48.75);
+  pauseArmyGroupUnits(game, [army[0].id]);
+  army[0].order = { mode: "move", point: { x: 22.25, y: 30.25 } }; army[0].path = [{ x: 22.25, y: 30.25 }];
+  const manual = structuredClone(army[0]); game.elapsed = GROUP_UPDATE_INTERVAL; updateArmyGroups(game, h.values);
+  assert.deepEqual(army[0], manual);
+  orderArmyGroup(game, "germany", id, "advance"); game.elapsed += .1;
+  const retreat = hooks(game, { supplied: () => false }); updateArmyGroups(game, retreat.values);
+  assert.ok(retreat.calls.every(call => call.point.x < 32)); assert.ok(army.every(unit => unit.stance === "defend"));
+});
+
+test("front movement refreshes automatic goals after the deadline and resumes identically without an index cache", () => {
+  const game = fixture(), army = [soldier(game, "germany", 25.25, 35.25), soldier(game, "germany", 25.25, 45.25)];
+  group(game, army); updateArmyGroups(game, hooks(game).values);
+  const changed: number[] = [];
+  for (let y = 20 / CELL; y < 80 / CELL; y++) for (let x = 50 / CELL; x < 54 / CELL; x++) {
+    const cell = y * COLS + x; game.territory[cell] = own; changed.push(cell);
+  }
+  game.revision++; updateWorldFrontCells(game, changed);
+  const restored = structuredClone(game), first = hooks(game), second = hooks(restored);
+  game.elapsed = restored.elapsed = 1; updateArmyGroups(game, first.values); updateArmyGroups(restored, second.values);
+  assert.equal(first.calls.length, 0);
+  game.elapsed = restored.elapsed = GROUP_UPDATE_INTERVAL; updateArmyGroups(game, first.values); updateArmyGroups(restored, second.values);
+  assert.equal(first.calls.length, 2); assert.ok(first.calls.every(call => call.point.x === 53.75));
+  assert.deepEqual(first.calls, second.calls); assert.deepEqual(restored, game);
+});
+
+test("hidden enemies cannot reveal their positions by displacing reserved automatic front slots", () => {
+  const game = fixture(), unit = soldier(game, "germany", 25.25, 40.25), hidden = soldier(game, "poland", 70.25, 40.25);
+  group(game, [unit]); const second = structuredClone(game);
+  const a = hooks(game, { visible: () => false }); updateArmyGroups(game, a.values);
+  assert.equal(a.calls.length, 1);
+  Object.assign(second.units.find(unit => unit.id === hidden.id)!, a.calls[0].point);
+  const b = hooks(second, { visible: () => false }); updateArmyGroups(second, b.values);
+  assert.deepEqual(b.calls, a.calls);
 });
 
 test("hidden enemy positions do not alter orders and forbidden territory is never selected", () => {

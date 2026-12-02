@@ -1,6 +1,9 @@
-import { CELL, COLS, ROWS, cellPoint, cities, countries, countryIndexById, initialOwners, worldCell } from "./geography";
+import { CELL, COLS, ROWS, cellPoint, countries, countryIndexById, initialOwners, worldCell } from "./geography";
 import type { WorldGame } from "./types";
 import type { Point } from "../config";
+import { worldInitialCityCell } from "./supply-anchors";
+import { worldPositionSupplied } from "./logistics";
+export { worldInitialSupplyAnchors } from "./supply-anchors";
 
 const SIZE = COLS * ROWS;
 const STRIDE = countries.length + 1;
@@ -11,9 +14,7 @@ const countryNames = ["", ...countries.map(country => country.name)];
 const labels = new Uint32Array(SIZE);
 const queue = new Uint32Array(SIZE);
 const captures = new Uint16Array(SIZE);
-let anchorOwners: Uint16Array | undefined;
-const cityCells = new Map<string, number>();
-const checks = new WeakMap<WorldGame, { territory: Uint16Array; revision: number; at: number }>();
+const checks = new WeakMap<WorldGame, { territory: Uint16Array; revision: number; at: number; state: string }>();
 
 function neighbor(cell: number, direction: number): number {
   if (direction === 0) return cell % COLS ? cell - 1 : -1;
@@ -39,78 +40,45 @@ function localCell(point: Point, owners: ArrayLike<number>, desired?: number, ra
   return best;
 }
 
-function initialAnchors(): Uint16Array {
-  if (anchorOwners) return anchorOwners;
-  const anchors = new Uint16Array(SIZE), priorities = new Map<number, number>();
-  const capitals = new Set(countries.map(country => country.capital));
-  for (const city of cities) {
-    const owner = countryIndexById.get(city.controller)!;
-    const cell = localCell(city, initialOwners, owner);
-    if (cell < 0) continue;
-    cityCells.set(city.id, cell);
-    const priority = capitals.has(city.id) && city.country === city.controller ? 3 : city.port ? 2 : 1;
-    priorities.set(cell, Math.max(priority, priorities.get(cell) ?? 0));
-  }
-  labels.fill(0);
-  for (let start = 0; start < SIZE; start++) {
-    const owner = initialOwners[start];
-    if (!owner || labels[start]) continue;
-    let head = 0, tail = 1, anchor = start, priority = priorities.get(start) ?? 0;
-    queue[0] = start; labels[start] = 1;
-    while (head < tail) {
-      const cell = queue[head++], score = priorities.get(cell) ?? 0;
-      if (score > priority || score === priority && cell < anchor) { anchor = cell; priority = score; }
-      for (let direction = 0; direction < 4; direction++) {
-        const next = neighbor(cell, direction);
-        if (next < 0 || labels[next] || initialOwners[next] !== owner) continue;
-        labels[next] = 1; queue[tail++] = next;
-      }
-    }
-    // Every disconnected original component receives its own anchor, including
-    // overseas colonies, East Prussia and one-cell atlas island markers.
-    anchors[anchor] = owner;
-  }
-  anchorOwners = anchors;
-  return anchors;
-}
-
 type Candidate = { owner: number; captor: number; cells: Uint32Array };
-
-/** Initial disconnected homelands/colonies each keep their historical supply anchor. */
-export const worldInitialSupplyAnchors = initialAnchors;
 
 /** Resolve physical enclosures at most once per second after occupation changes.
  * Returns the number of transferred land cells, never annexes neutral countries,
  * and leaves original disconnected territories supplied by their own anchors. */
 export function resolveWorldPockets(game: WorldGame): number {
   if (game.result || !game.wars.length || game.territory.length !== SIZE || !Number.isFinite(game.elapsed)) return 0;
+  const state = [game.wars.map(war => `${war.a}:${war.b}`).join("|"),
+    game.cities.map(city => `${city.id}:${city.owner}`).join("|"),
+    (game.treaties ?? []).map(treaty => `${treaty.kind}:${treaty.a}:${treaty.b}:${treaty.at <= game.elapsed && (treaty.until === undefined || treaty.until > game.elapsed)}`).join("|"),
+    countries.filter(country => game.countries[country.id]?.capitulated).map(country => country.id).join("|")].join("/");
   const previous = checks.get(game);
   if (previous && previous.territory === game.territory) {
-    if (previous.revision === game.revision) return 0;
+    if (previous.revision === game.revision && previous.state === state) return 0;
     if (game.elapsed >= previous.at && game.elapsed < previous.at + 1 - 1e-8) return 0;
   }
   // Remember the analyzed revision, not a new revision produced by this call.
   // A resulting supply reconnection may legitimately resolve another pocket on
   // the following second, without order-dependent same-frame chain reactions.
-  checks.set(game, { territory: game.territory, revision: game.revision, at: game.elapsed });
-  const anchors = initialAnchors(), atWar = new Uint8Array(STRIDE * STRIDE);
+  checks.set(game, { territory: game.territory, revision: game.revision, at: game.elapsed, state });
+  const atWar = new Uint8Array(STRIDE * STRIDE);
   for (const war of game.wars) {
     const a = countryIndexById.get(war.a), b = countryIndexById.get(war.b);
     if (!a || !b) continue;
     atWar[a * STRIDE + b] = atWar[b * STRIDE + a] = 1;
   }
   labels.fill(0); captures.fill(0);
-  const supplied: boolean[] = [false], candidates: Candidate[] = [];
+  const supplied: (boolean | undefined)[] = [false], starts = [0], owners = [0], candidates: Candidate[] = [];
+  const componentSupplied = (component: number) => supplied[component] ??=
+    worldPositionSupplied(game, countryIds[owners[component]], cellPoint(starts[component]));
   let component = 0;
   for (let start = 0; start < SIZE; start++) {
     const owner = game.territory[start];
     if (!owner || labels[start]) continue;
-    component++;
-    let head = 0, tail = 1, anchored = false, changed = false, boundary = 0, mixedBoundary = false;
+    component++; starts.push(start); owners.push(owner);
+    let head = 0, tail = 1, changed = false, boundary = 0, mixedBoundary = false;
     queue[0] = start; labels[start] = component;
     while (head < tail) {
       const cell = queue[head++];
-      if (anchors[cell] === owner) anchored = true;
       if (initialOwners[cell] !== owner) changed = true;
       for (let direction = 0; direction < 4; direction++) {
         const next = neighbor(cell, direction);
@@ -125,8 +93,7 @@ export function resolveWorldPockets(game: WorldGame): number {
         }
       }
     }
-    supplied[component] = anchored;
-    if (!anchored && changed && boundary && !mixedBoundary && atWar[owner * STRIDE + boundary]) {
+    if (changed && boundary && !mixedBoundary && atWar[owner * STRIDE + boundary] && !componentSupplied(component)) {
       candidates.push({ owner, captor: boundary, cells: queue.slice(0, tail) });
     }
   }
@@ -137,7 +104,7 @@ export function resolveWorldPockets(game: WorldGame): number {
     for (const cell of candidate.cells) {
       for (let direction = 0; direction < 4; direction++) {
         const next = neighbor(cell, direction);
-        if (next >= 0 && game.territory[next] === candidate.captor && supplied[labels[next]]) { grounded = true; break; }
+        if (next >= 0 && game.territory[next] === candidate.captor && componentSupplied(labels[next])) { grounded = true; break; }
       }
       if (grounded) break;
     }
@@ -188,7 +155,7 @@ export function resolveWorldPockets(game: WorldGame): number {
   });
   for (const city of game.cities) {
     const owner = countryIndexById.get(city.owner)!;
-    const anchor = cityCells.get(city.id) ?? localCell(city, game.territory);
+    const anchor = worldInitialCityCell(city.id) ?? localCell(city, game.territory);
     if (anchor < 0) continue;
     let captor = Math.floor(captures[anchor] / STRIDE);
     if (!captor) {
@@ -212,7 +179,7 @@ export function resolveWorldPockets(game: WorldGame): number {
     if (!captor || captor === owner || !atWar[owner * STRIDE + captor]) continue;
     delete city.recruit;
     city.owner = countryIds[captor]; city.capturing = null; city.progress = 0; city.production = 0;
-    game.events.unshift({ id: game.nextEvent++, at: game.elapsed, kind: "capture",
+    game.events.unshift({ id: game.nextEvent++, at: game.elapsed, kind: "capture", countries: [countryIds[captor], countryIds[owner]],
       text: `${countryNames[captor]}, ${city.name} şehrini kuşatmayla ele geçirdi.` });
     game.events.length = Math.min(80, game.events.length);
   }

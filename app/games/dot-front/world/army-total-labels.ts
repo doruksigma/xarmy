@@ -5,6 +5,7 @@ import type { WorldGame } from "./types";
 import type { View } from "./render";
 import { visibleWorldUnits } from "./visibility";
 import { worldCopy } from "./copy";
+import { ceasefireEndedWar } from "./treaties";
 
 export type WorldArmyAnchor = Point & { country: string; area: number };
 export type WorldLabelBounds = { left: number; right: number; top: number; bottom: number };
@@ -80,6 +81,7 @@ export function worldArmyTotalLabels(game: WorldGame, view: View, viewer: string
   if (!alive.has(viewer)) return [];
   const enemies = new Set<string>();
   for (const war of game.wars) {
+    if (ceasefireEndedWar(game, war)) continue;
     if (war.a === viewer && alive.has(war.b) && !game.countries[war.b]?.capitulated) enemies.add(war.b);
     if (war.b === viewer && alive.has(war.a) && !game.countries[war.a]?.capitulated) enemies.add(war.a);
   }

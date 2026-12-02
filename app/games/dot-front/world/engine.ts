@@ -1,5 +1,5 @@
 import { AIRCRAFT_DECAY, ARTILLERY_BLAST_RADIUS, ARTILLERY_TARGET_LIMIT, AIRCRAFT_BLAST_RADIUS,
-  AIRCRAFT_TARGET_LIMIT, CITY_PRODUCTION, SOLDIERS_PER_ARMY,
+  AIRCRAFT_TARGET_LIMIT, CAPTURE as CAPTURE_SECONDS, CITY_PRODUCTION, SOLDIERS_PER_ARMY,
   SUPPORT_INTERVALS, units } from "../config";
 import type { Kind, Point } from "../config";
 import { createBattlePlan } from "../battle-plan";
@@ -12,17 +12,17 @@ import { resolveWorldCapitulations } from "./capitulation";
 import { validWorldOptions } from "./options";
 import { runWorldAI, createWorldWarScorer } from "./ai";
 import { updateArmyGroups, groupForUnit, pauseArmyGroupUnits } from "./army-groups";
-import { allied, passageAllowed, treatyBlocksWar, tickTreaties } from "./treaties";
+import { allied, ceasefireEndedWar, passageAllowed, treatyBlocksWar, tickTreaties } from "./treaties";
 import { worldUnitVisible, invalidateWorldVisibility } from "./visibility";
 import { worldUnitStats, worldAttackDamage, recordWorldHit, updateWorldReadiness, worldTerrainMovementFactor } from "./combat";
 import { worldSupplied, worldPositionSupplied } from "./logistics";
 import { cleanWorldGroups, recordWorldCityChanges } from "./tactical-state";
+import { updateWorldFrontCells } from "./fronts";
 
 export const WORLD_STEP = .1;
 export const MONTH_SECONDS = 120;
 export const JUSTIFY_SECONDS = 30;
 export const MAX_WORLD_UNITS = 600;
-const CAPTURE_SECONDS = 24;
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 // Almost every range check is far from its exact boundary. Keep the previous
 // hypot comparison at floating-point ties, without taking square roots for all
@@ -41,8 +41,9 @@ function random(game: WorldGame) {
   game.seed = (Math.imul(game.seed, 1664525) + 1013904223) >>> 0;
   return game.seed / 4294967296;
 }
-function event(game: WorldGame, text: string, kind: "war" | "capture" | "info" = "info") {
-  game.events.unshift({ id: game.nextEvent++, at: game.elapsed, text, kind });
+function event(game: WorldGame, text: string, kind: "war" | "capture" | "info" = "info", participants?: string[]) {
+  game.events.unshift({ id: game.nextEvent++, at: game.elapsed, text, kind,
+    ...(participants ? { countries: [...new Set(participants)] } : {}) });
   game.events.length = Math.min(80, game.events.length);
 }
 const relations = new WeakMap<WorldGame, { wars: WorldWar[]; countries: WorldGame["countries"]; length: number; treaties: WorldGame["treaties"]; foes: Map<string, Set<string>>; access: Map<string, Set<number>> }>();
@@ -53,7 +54,7 @@ function diplomacy(game: WorldGame) {
     const living = new Set(game.cities.map(city => city.owner));
     for (const unit of game.units) if (unit.hp > 0) living.add(unit.country);
     for (const country of countries) if (game.countries[country.id].capitulated) living.delete(country.id);
-    for (const war of game.wars) if (living.has(war.a) && living.has(war.b)) { foes.get(war.a)?.add(war.b); foes.get(war.b)?.add(war.a); }
+    for (const war of game.wars) if (living.has(war.a) && living.has(war.b) && !ceasefireEndedWar(game, war)) { foes.get(war.a)?.add(war.b); foes.get(war.b)?.add(war.a); }
     const fallen = countries.filter(country => game.countries[country.id].capitulated).map(country => countryIndexById.get(country.id)!);
     cached = { wars: game.wars, countries: game.countries, length: game.wars.length, treaties: game.treaties, foes, access: new Map(countries.map(country =>
       [country.id, new Set([countryIndexById.get(country.id)!, ...fallen, ...countries.filter(other => passageAllowed(game, country.id, other.id)).map(other => countryIndexById.get(other.id)!), ...Array.from(foes.get(country.id)!, enemy => countryIndexById.get(enemy)!)])])) };
@@ -415,7 +416,7 @@ function occupation(game: WorldGame, dt: number, near?: Nearby) {
     for (const city of game.cities) { city.capturing = null; city.progress = 0; }
     return;
   }
-  let changed = false;
+  const changedCells: number[] = [];
   const activeOwners = new Set<number>();
   for (const [country, foes] of relations) if (foes.size) activeOwners.add(countryIndexById.get(country)!);
   for (const country of countries) if (game.countries[country.id].capitulated) activeOwners.add(countryIndexById.get(country.id)!);
@@ -438,10 +439,13 @@ function occupation(game: WorldGame, dt: number, near?: Nearby) {
   for (const [cell, claim] of claims) {
     const owner = game.territory[cell];
     if (claim > 0 && owner !== claim && canOccupy(game, idAt(claim)!, idAt(owner)!)) {
-      game.territory[cell] = claim; changed = true;
+      game.territory[cell] = claim; changedCells.push(cell);
     }
   }
-  if (changed) game.revision++;
+  if (changedCells.length) {
+    game.revision++;
+    updateWorldFrontCells(game, changedCells);
+  }
   for (const city of game.cities) {
     const foes = relations.get(city.owner);
     if (!foes?.size && !game.countries[city.owner].capitulated) { city.capturing = null; city.progress = 0; continue; }
@@ -458,9 +462,10 @@ function occupation(game: WorldGame, dt: number, near?: Nearby) {
     if (city.capturing !== invader) { city.capturing = invader; city.progress = 0; }
     city.progress += dt;
     if (city.progress + 1e-6 < CAPTURE_SECONDS) continue;
+    const previousOwner = city.owner;
     delete city.recruit;
     city.owner = invader; city.progress = 0; city.capturing = null; city.production = 0;
-    event(game, `${metadata.get(city.owner)!.name}, ${city.name} şehrini ele geçirdi.`, "capture");
+    event(game, `${metadata.get(city.owner)!.name}, ${city.name} şehrini ele geçirdi.`, "capture", [previousOwner, invader]);
   }
 }
 

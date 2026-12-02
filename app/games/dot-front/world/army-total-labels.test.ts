@@ -95,6 +95,24 @@ test("peace and even a completed war justification show no white totals, includi
   assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "germany"), [], "ending the war cannot reuse old visible counters");
 });
 
+test("ceasefires end old national war totals without treating expiry, alliances or passage as a declaration", () => {
+  const match = game(); match.units = [army(1, "germany", 289, 72), army(2, "france", 274, 80)];
+  const view = viewOf(960, 600, { x: 283, y: 77, zoom: 14 });
+  match.treaties = [{ a: "germany", b: "france", kind: "alliance", at: 0 }, { a: "germany", b: "france", kind: "access", at: 0 }];
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france"), []);
+  match.wars = [{ a: "germany", b: "france", at: 0 }];
+  assert.equal(worldArmyTotalLabels(match, view, "germany", "france").length, 2);
+  match.treaties = [{ a: "france", b: "germany", kind: "ceasefire", at: 0, until: 20 }];
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france"), [], "the same-clock treaty cannot retain a cached white total");
+  assert.deepEqual(worldArmyTotalLabels(match, view, "france", "germany"), [], "online guests share the bilateral ceasefire");
+  match.elapsed = 20;
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france"), [], "expiry never resurrects a retained old war record");
+  match.wars = [{ a: "germany", b: "france", at: 20 }];
+  assert.equal(worldArmyTotalLabels(match, view, "germany", "france").length, 2, "a genuinely later declaration restores national war totals");
+  match.treaties[0].at = 30;
+  assert.equal(worldArmyTotalLabels(match, view, "germany", "france").length, 2, "a future treaty does not apply early");
+});
+
 test("neutral selected countries and third-party wars stay hidden, and each online viewer sees only its own enemies", () => {
   const match = game();
   match.units = [army(1, "germany", 289, 72), army(2, "france", 274, 80), army(3, "poland", 301, 72), army(4, "uk", 269, 65)];

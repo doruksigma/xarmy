@@ -1,15 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { CITY_PRODUCTION } from "../config";
+import { CITY_PRODUCTION, SOLDIERS_PER_ARMY } from "../config";
 import type { Kind } from "../config";
 import type { WorldCommand } from "./commands";
-import type { WorldArmyGroup, WorldCity, WorldGame, WorldOptions, WorldOfferKind, WorldOffer } from "./types";
+import type { WorldArmyGroup, WorldCity, WorldGame, WorldOptions, WorldOfferKind, WorldOffer, WorldUnit } from "./types";
 import { countries } from "./geography";
 import { countryAlive, warBetween, worldRecruitmentPoint } from "./engine";
 import { allied, passageAllowed, treatyBlocksWar, treatyDecision } from "./treaties";
 import { worldPointVisible } from "./visibility";
 import { worldPositionSupplied } from "./logistics";
+import { formatSoldiers, soldiersInUnit } from "../manpower";
 import { worldCopy as copy } from "./copy";
 import styles from "./world.module.css";
 
@@ -39,44 +40,67 @@ function GroupIdentityForm({ group, disabled, command }: { group: WorldArmyGroup
   </form>;
 }
 
-export function GroupControls({ groups, selectedGroupId, selectedCount, pausedCount, canCommand, creationBlocked, selectedIds, command, onSelect, onDraw }: {
-  groups: WorldArmyGroup[]; selectedGroupId: number | null; selectedCount: number; pausedCount: number; canCommand: boolean; creationBlocked: boolean;
+export function GroupControls({ units, groups, selectedGroupId, selectedCount, canCommand, creationBlocked, selectedIds, command, onSelect, onDraw }: {
+  units: readonly WorldUnit[]; groups: WorldArmyGroup[]; selectedGroupId: number | null; selectedCount: number; canCommand: boolean; creationBlocked: boolean;
   selectedIds(): number[]; command(command: WorldCommand): void; onSelect(id: number | null): void; onDraw(order: "defend" | "advance"): void;
 }) {
   const [name, setName] = useState(""), [color, setColor] = useState("#76b5ff"), [destination, setDestination] = useState<number | null>(null);
   const group = groups.find(item => item.id === selectedGroupId);
   const target = groups.some(item => item.id === destination) ? destination : group?.id ?? groups[0]?.id ?? null;
-  return <details className={styles.groupPanel}>
-    <summary>{copy.groups} · {groups.length}</summary>
-    <div className={styles.groupContent}>
+  const memberIds = new Set(group?.ids ?? []);
+  const members = group ? units.filter(unit => unit.hp > 0 && unit.country === group.country && memberIds.has(unit.id)) : [];
+  const ground = members.filter(unit => unit.kind !== "aircraft");
+  const soldiers = members.reduce((sum, unit) => sum + soldiersInUnit(unit), 0);
+  const strength = members.length ? Math.round(soldiers * 100 / (members.length * SOLDIERS_PER_ARMY)) : 0;
+  const average = (key: "morale" | "experience" | "entrenchment") => {
+    const relevant = key === "entrenchment" ? ground : members;
+    return relevant.length ? relevant.reduce((sum, unit) => sum + (unit[key] ?? (key === "morale" ? 100 : 0)), 0) / relevant.length : 0;
+  };
+  const manual = members.filter(unit => unit.groupPaused).length;
+  return <section className={styles.groupPanel} aria-label={copy.groups}>
+    {groups.length > 0 && <div className={styles.groupSelector}>
       <label>{copy.group}<select value={group?.id ?? ""} disabled={!canCommand} onChange={event => onSelect(event.target.value ? Number(event.target.value) : null)}>
         <option value="">{copy.noGroup}</option>{groups.map(item => <option value={item.id} key={item.id}>{item.name} · {item.ids.length} {copy.armies} · {copy.groupOrders[item.order]}</option>)}
       </select></label>
-      <form className={styles.groupFields} onSubmit={event => { event.preventDefault(); if (!canCommand || !selectedCount || creationBlocked) return; command({ kind: "group-create", ids: selectedIds(), name: name.trim() || `${groups.length + 1}. ${copy.groupDefault}`, color }); setName(""); }}>
-        <label>{copy.groupName}<input value={name} maxLength={32} placeholder={`${groups.length + 1}. ${copy.groupDefault}`} disabled={!canCommand} onChange={event => setName(event.target.value)} /></label>
-        <label>{copy.groupColor}<input type="color" value={color} disabled={!canCommand} onChange={event => setColor(event.target.value)} /></label>
-        <button disabled={!canCommand || !selectedCount || creationBlocked}>{copy.groupCreate}</button>
-      </form>
-      {creationBlocked && <p role="status">{copy.groupLimit}</p>}
-      {target !== null && <div className={styles.groupFields}>
-        <label>{copy.groupDestination}<select value={target} disabled={!canCommand} onChange={event => setDestination(Number(event.target.value))}>{groups.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
-        <button disabled={!canCommand || !selectedCount} onClick={() => command({ kind: "group-assign", groupId: target, ids: selectedIds() })}>{copy.groupAssign}</button>
-      </div>}
-      {group ? <>
-        <div className={styles.groupHeading}><span className={styles.groupSwatch} style={{ backgroundColor: group.color }} aria-hidden="true" /><strong>{group.name}</strong><span>{copy.groupOrders[group.order]}</span></div>
-        <GroupIdentityForm key={`${group.id}:${group.name}:${group.color}`} group={group} disabled={!canCommand} command={command} />
-        <div className={styles.groupActions}>
-          <button disabled={!canCommand || !group.ids.length} onClick={() => onDraw("defend")}>{copy.groupLine}</button>
-          <button disabled={!canCommand || !group.ids.length} onClick={() => onDraw("advance")}>{copy.groupAdvance}</button>
-          {(["hold", "retreat", "reserve"] as const).map(order => <button key={order} disabled={!canCommand} onClick={() => command({ kind: "group-order", groupId: group.id, order })}>{copy.groupOrders[order]}</button>)}
-          <button disabled={!canCommand} onClick={() => command({ kind: "group-order", groupId: group.id, order: group.order, ...(group.line.length ? { line: group.line } : {}) })}>{copy.groupResume}</button>
-          <button disabled={!canCommand} onClick={() => command({ kind: "group-delete", groupId: group.id })}>{copy.groupDelete}</button>
-        </div>
-        {pausedCount > 0 && <p role="status">{copy.groupManual}: {pausedCount}</p>}
-      </> : !groups.length ? <p>{copy.groupEmpty}</p> : null}
-      <p>{copy.groupHelp}</p>
-    </div>
-  </details>;
+    </div>}
+    {group && <div className={styles.groupContent} aria-label={copy.groupReadiness}>
+      <div className={styles.groupHeading}><span className={styles.groupSwatch} style={{ backgroundColor: group.color }} aria-hidden="true" /><strong>{group.name}</strong><span>{copy.groupOrders[group.order]} · {group.line.length ? copy.groupLineDefined : group.order === "defend" || group.order === "advance" ? copy.groupAutomaticLine : copy.groupNoLine}</span></div>
+      <div className={styles.groupReadiness}>
+        <span>{copy.armies}: <b>{members.length}</b> · {copy.total}: <b>{formatSoldiers(soldiers)}</b></span>
+        <span title={copy.groupStrengthHelp}>{copy.groupStrength}: <b>{strength}%</b></span>
+        <span>{copy.morale}: <b>{Math.round(average("morale"))}%</b></span>
+        <span>{copy.experience}: <b>{Math.round(average("experience"))}/100</b></span>
+        {ground.length > 0 && <span>{copy.entrenchment}: <b>{Math.round(average("entrenchment") * 100)}%</b></span>}
+      </div>
+      <div className={styles.groupActions} aria-label={copy.tacticalOrders}>
+        <button disabled={!canCommand || !members.length} onClick={() => onDraw("defend")}>{copy.groupLine}</button>
+        <button disabled={!canCommand || !members.length} onClick={() => onDraw("advance")}>{copy.groupAdvance}</button>
+        {(["hold", "retreat", "reserve"] as const).map(order => <button key={order} disabled={!canCommand || !members.length} aria-pressed={group.order === order} title={copy.groupOrderHelp[order]} onClick={() => command({ kind: "group-order", groupId: group.id, order })}>{copy.groupOrders[order]}</button>)}
+        <button disabled={!canCommand || !members.length} onClick={() => command({ kind: "group-order", groupId: group.id, order: group.order, ...(group.line.length ? { line: group.line } : {}) })}>{copy.groupResume}</button>
+      </div>
+      <p>{copy.groupOrderHelp[group.order]}</p>
+      {manual > 0 && <p role="status">{copy.groupManual}: {manual}. {copy.groupManualHelp}</p>}
+    </div>}
+    <details className={styles.groupManager}>
+      <summary>{copy.groups} · {groups.length}<span>{copy.groupManagement}</span></summary>
+      <div className={styles.groupContent}>
+        <form className={styles.groupFields} onSubmit={event => { event.preventDefault(); if (!canCommand || !selectedCount || creationBlocked) return; command({ kind: "group-create", ids: selectedIds(), name: name.trim() || `${groups.length + 1}. ${copy.groupDefault}`, color }); setName(""); }}>
+          <label>{copy.groupName}<input value={name} maxLength={32} placeholder={`${groups.length + 1}. ${copy.groupDefault}`} disabled={!canCommand} onChange={event => setName(event.target.value)} /></label>
+          <label>{copy.groupColor}<input type="color" value={color} disabled={!canCommand} onChange={event => setColor(event.target.value)} /></label>
+          <button disabled={!canCommand || !selectedCount || creationBlocked}>{copy.groupCreate}</button>
+        </form>
+        {creationBlocked && <p role="status">{copy.groupLimit}</p>}
+        {target !== null && <div className={styles.groupFields}>
+          <label>{copy.groupDestination}<select value={target} disabled={!canCommand} onChange={event => setDestination(Number(event.target.value))}>{groups.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
+          <button disabled={!canCommand || !selectedCount} onClick={() => command({ kind: "group-assign", groupId: target, ids: selectedIds() })}>{copy.groupAssign}</button>
+        </div>}
+        {group ? <><GroupIdentityForm key={`${group.id}:${group.name}:${group.color}`} group={group} disabled={!canCommand} command={command} />
+          <button className={styles.groupDelete} disabled={!canCommand} onClick={() => command({ kind: "group-delete", groupId: group.id })}>{copy.groupDelete}</button></> : !groups.length ? <p>{copy.groupEmpty}</p> : null}
+        <p>{copy.groupHelp}</p>
+        <details className={styles.tacticsHelp}><summary>{copy.tacticalOrders}</summary><p>{copy.orderHelp}</p>{Object.entries(copy.groupOrderHelp).map(([order, description]) => <p key={order}><strong>{copy.groupOrders[order as keyof typeof copy.groupOrders]}:</strong> {description}</p>)}</details>
+      </div>
+    </details>
+  </section>;
 }
 
 function IncomingOffer({ game, offer, canCommand, command }: {

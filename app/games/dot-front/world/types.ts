@@ -38,7 +38,10 @@ export type WorldOffer = { id: number; from: string; to: string; kind: WorldOffe
 export type WorldMapLayer = "political" | "military" | "supply" | "terrain";
 export type WorldWar = { a: string; b: string; at: number };
 export type WorldJustification = { from: string; to: string; started: number; readyAt: number };
-export type WorldEvent = { id: number; at: number; text: string; kind: "war" | "capture" | "info" };
+export type WorldEvent = { id: number; at: number; text: string; kind: "war" | "capture" | "info";
+  /** Parties that know this event even outside sight. Absent in legacy saves. */
+  countries?: string[];
+};
 export type WorldFlash = { from: Point; to: Point; kind: Kind; country: string; expires: number };
 export type WorldGame = {
   version: 1; id: string; player: string; elapsed: number; nextId: number; seed: number;

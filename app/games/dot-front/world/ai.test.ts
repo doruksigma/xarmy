@@ -357,3 +357,81 @@ test("failed group routes cannot starve the same normal AI slice and share exact
     "one real air plan leaves exactly three attempts for grouped infantry");
   assert.equal(grouped.filter(unit => unit.nextOrder <= game.elapsed + .01).length, 1);
 });
+
+function fortifiedObjective() {
+  const game = fixture();
+  game.territory = initialOwners.map(owner => owner ? germany : 0);
+  game.cities = [city("germany-0", "germany", 280.25, 74.25), city("poland-fort", "poland", 300.25, 74.25)];
+  const target = game.cities[1];
+  for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) {
+    const cell = worldCell({ x: target.x + x * CELL, y: target.y + y * CELL });
+    if (game.territory[cell]) game.territory[cell] = poland;
+  }
+  game.units = [soldier(1, 290.25, 72.25), soldier(2, 290.25, 74.25), soldier(3, 290.25, 76.25), soldier(4, 281.25, 74.25),
+    ...Array.from({ length: 8 }, (_, index) => {
+      const defender = soldier(100 + index, target.x + index * .05, target.y, "poland", "heavy");
+      defender.stance = "manual"; return defender;
+    })];
+  return game;
+}
+
+test("outmatched attackers gather on distinct supplied safe positions instead of walking into a visible fortified city", () => {
+  const game = fortifiedObjective(), territory = game.territory.slice(), before = game.units.map(unit => unit.hp);
+  const { api, attempts } = context(game); cycle(game, api);
+  const moves = attempts.filter(attempt => attempt.id < 4);
+  assert.equal(moves.length, 3);
+  assert.ok(moves.every(move => move.moved && ownerAt(game.territory, move.point) === germany &&
+    distance(move.point, game.cities[1]) > 8), "a known hopeless assault stages outside the defended city");
+  assert.equal(new Set(moves.map(move => worldCell(move.point))).size, 3, "waiting troops do not stack on one marker");
+  assert.ok(moves.every(move => game.units.filter(unit => unit.country === "poland")
+    .every(enemy => distance(move.point, enemy) > units[enemy.kind].range + 1)));
+  assert.ok(game.units[3].order.mode === "hold" || game.units[3].order.mode === "move" && distance(game.units[3].order.point, game.cities[0]) < 1.5);
+  assert.deepEqual(game.territory, territory); assert.deepEqual(game.units.map(unit => unit.hp), before);
+});
+
+test("staged infantry waits without reshuffling, then commits only when actual nearby reinforcements arrive", () => {
+  const game = fortifiedObjective(), first = context(game); cycle(game, first.api);
+  for (const unit of game.units.filter(unit => unit.country === "germany")) if (unit.order.mode === "move") {
+    Object.assign(unit, unit.order.point); unit.waypoint = unit.path.length;
+  }
+  const waiting = context(game); cycle(game, waiting.api, 10);
+  assert.equal(waiting.attempts.length, 0, "arrival must not continually shuffle the gathering line");
+  const distant = structuredClone(game), assembled = structuredClone(game);
+  for (const [state, x] of [[distant, 325.25], [assembled, 293.25]] as const) {
+    state.units.push(...Array.from({ length: 8 }, (_, index) => soldier(201 + index, x, 72.25 + index * .5, "germany", "heavy")));
+    state.units.forEach(unit => { unit.nextOrder = 0; });
+  }
+  const cutOff = structuredClone(assembled), disconnected = context(cutOff, { supplied: unit => unit.id < 200 });
+  cycle(cutOff, disconnected.api);
+  assert.ok(!disconnected.attempts.some(move => move.id < 4 && distance(move.point, cutOff.cities[1]) < 2),
+    "nearby but disconnected reinforcements must restore their supply before justifying the assault");
+  const far = context(distant), near = context(assembled); cycle(distant, far.api); cycle(assembled, near.api);
+  assert.ok(!far.attempts.some(move => move.id < 4 && distance(move.point, distant.cities[1]) < 2),
+    "distant army totals cannot justify a locally outmatched attack");
+  assert.ok(near.attempts.some(move => move.id < 4 && distance(move.point, assembled.cities[1]) < 1.5 && move.moved),
+    "real arriving strength releases the assault instead of waiting forever");
+});
+
+test("hidden fortified armies do not change assault plans and a visible weak alternative stays actionable", () => {
+  const unseen = fortifiedObjective(), empty = structuredClone(unseen);
+  empty.units = empty.units.filter(unit => unit.country === "germany");
+  const a = context(unseen, { visible: () => false }), b = context(empty); cycle(unseen, a.api); cycle(empty, b.api);
+  assert.deepEqual(unseen.units.filter(unit => unit.country === "germany"), empty.units);
+  assert.ok(a.attempts.some(move => move.id < 4 && distance(move.point, unseen.cities[1]) < 1.5));
+  const game = fortifiedObjective(), weak = city("poland-weak", "poland", 306.25, 84.25);
+  game.cities.push(weak); game.territory[worldCell(weak)] = poland;
+  const { api, attempts } = context(game); cycle(game, api);
+  const attacks = attempts.filter(move => move.id < 4);
+  assert.equal(attacks.length, 3); assert.ok(attacks.every(move => move.moved && distance(move.point, weak) < 1.5));
+});
+
+test("a unit already at its safe gathering point cancels an obsolete march into the stronger enemy", () => {
+  const game = fortifiedObjective(), unit = soldier(1, 290.25, 74.25), target = game.cities[1];
+  unit.order = { mode: "move", point: { x: target.x, y: target.y } };
+  unit.path = worldPath(unit, target, game.territory, new Set([germany, poland]));
+  assert.ok(unit.path.length); game.units = [unit, ...game.units.filter(candidate => candidate.country === "poland")];
+  const { api, attempts } = context(game); cycle(game, api);
+  assert.equal(attempts.length, 1); assert.equal(attempts[0].moved, true);
+  assert.ok(distance(attempts[0].point, unit) < .45, "being at the new objective cannot leave an old outward path active");
+  assert.ok(unit.order.mode === "move" && distance(unit.order.point, target) > 8);
+});

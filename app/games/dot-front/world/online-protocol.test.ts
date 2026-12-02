@@ -45,6 +45,21 @@ test("world snapshots use empty sparse deltas at peace and preserve every origin
   assert.equal(Object.hasOwn(decoded!, "encoding"), false);
 });
 
+test("online event participants round-trip losslessly and malformed history cannot reveal forged countries", () => {
+  const game = fixture(), legacyId = game.events[0].id;
+  game.events.unshift({ id: game.nextEvent++, at: game.elapsed, text: "Şehir ve kuşatma sonucu.", kind: "capture", countries: ["germany", "france", "poland"] });
+  const packed = packWorld(game), decoded = unpackWorld(JSON.parse(JSON.stringify(packed)));
+  assert.ok(decoded); assert.deepEqual(decoded, game);
+  assert.equal(Object.hasOwn(decoded.events.find(event => event.id === legacyId)!, "countries"), false);
+  decoded.events[0].countries!.push("italy");
+  assert.deepEqual(packed.events[0].countries, ["germany", "france", "poland"]);
+  for (const participants of [null, [], ["germany", "germany"], ["unknown"], ["__proto__"], [2]]) {
+    const invalid = structuredClone(packed); Object.assign(invalid.events[0], { countries: participants });
+    assert.equal(unpackWorld(invalid), null, JSON.stringify(participants));
+  }
+  assert.deepEqual(unpackWorld(packed), game);
+});
+
 test("sparse ownership changes round-trip captures across countries without modifying the shared atlas", () => {
   const game = fixture(), baseline = initialOwners.slice();
   let first = -1;
