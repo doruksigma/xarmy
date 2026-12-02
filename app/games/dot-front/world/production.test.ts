@@ -47,6 +47,9 @@ test("scarce world army vacancies rotate between ready countries and survive a r
 
 test("a ready expensive support request reserves its turn until supply opens, then city recruitment resumes", () => {
   const game = fixture(), city = lightCity(game, "germany"), capacity = worldLogistics(game, "germany").capacity;
+  // This checks ordinary queue fairness after the country's protected opening
+  // ground/artillery deployments have already completed.
+  game.countries.germany.recruitmentMilestones = 3;
   while (worldLogistics(game, "germany").used < capacity - 2) soldier(game, "germany", city);
   city.production = CITY_PRODUCTION - WORLD_STEP * 2;
   game.countries.germany.artillery = 60;
@@ -115,7 +118,7 @@ test("local recruitment checks a bounded neighborhood instead of searching dista
   assert.ok(cellsRead <= 26, `${cellsRead} cells inspected; recruitment must remain a local operation`);
 });
 
-test("legacy campaigns default to fair queue zero and invalid optional cursors are rejected", () => {
+test("legacy campaigns accept absent recruitment state and reject invalid optional cursors or milestones", () => {
   const legacy = fixture(); assert.ok(validWorld(legacy));
   for (const bad of [-1, .5, NaN, countries.length, undefined]) {
     const game = structuredClone(legacy); game.productionCursor = bad;
@@ -125,10 +128,15 @@ test("legacy campaigns default to fair queue zero and invalid optional cursors a
     const game = structuredClone(legacy); game.countries.germany.productionCursor = bad;
     assert.equal(validWorld(game), false);
   }
+  for (const bad of [-1, .5, NaN, 4, undefined]) {
+    const game = structuredClone(legacy); game.countries.germany.recruitmentMilestones = bad;
+    assert.equal(validWorld(game), false);
+  }
   const current = structuredClone(legacy); current.productionCursor = countries.length - 1;
   current.countries.germany.productionCursor = cities.length + 1;
+  current.countries.germany.recruitmentMilestones = 3;
   assert.ok(validWorld(current)); assert.deepEqual(unpackWorld(JSON.parse(JSON.stringify(packWorld(current)))), current);
-  assert.equal(worldProductionSummary(legacy, "uk").reason, "peace");
+  assert.equal(worldProductionSummary(legacy, "uk").reason, "recruiting");
 });
 
 test("paused legacy surrenders do not show fallen countries as active diplomatic enemies", () => {
@@ -138,4 +146,49 @@ test("paused legacy surrenders do not show fallen countries as active diplomatic
   assert.equal(warBetween(game, "germany", "poland"), false);
   assert.deepEqual(summaryWorld(game).wars, []);
   assert.equal(worldProductionSummary(game, "poland").reason, "capitulated");
+});
+
+test("opening ground and artillery supply cannot be spent by an earlier ready aircraft", () => {
+  const game = fixture(), city = lightCity(game, "germany"), capacity = worldLogistics(game, "germany").capacity;
+  for (const state of Object.values(game.countries)) state.recruitmentMilestones = 3;
+  game.countries.germany.recruitmentMilestones = 0;
+  while (worldLogistics(game, "germany").used < capacity - 4) soldier(game, "germany", city);
+  game.countries.germany.aircraft = 10;
+  const nextId = game.nextId;
+  assert.equal(worldProductionSummary(game, "germany").reason, "reserved");
+  stepWorld(game, WORLD_STEP);
+  assert.equal(game.nextId, nextId); assert.equal(game.countries.germany.aircraft, 10);
+  for (const own of game.cities) if (own.owner === "germany") own.production = CITY_PRODUCTION;
+  game.countries.germany.artillery = 60;
+  stepWorld(game, WORLD_STEP);
+  assert.deepEqual(game.units.filter(unit => unit.id >= nextId).map(unit => unit.kind), ["light", "artillery"]);
+  assert.equal(game.countries.germany.recruitmentMilestones, 3);
+  assert.equal(game.countries.germany.aircraft, 10);
+  assert.equal(worldLogistics(game, "germany").used, capacity);
+});
+
+test("first-deployment slots release after city loss, defeat or locally blocked recruitment", () => {
+  for (const release of ["city-loss", "defeat", "blocked"] as const) {
+    const game = fixture(), usa = game.cities.find(city => city.owner === "usa")!;
+    for (const state of Object.values(game.countries)) state.recruitmentMilestones = 3;
+    game.countries.poland.recruitmentMilestones = 2;
+    while (game.units.length < MAX_WORLD_UNITS - 1) soldier(game, "usa", usa);
+    game.countries.germany.aircraft = 10;
+    const nextId = game.nextId;
+    assert.equal(worldProductionSummary(game, "germany").reason, "reserved");
+    stepWorld(game, WORLD_STEP);
+    assert.equal(game.nextId, nextId, release);
+    if (release === "city-loss") {
+      for (const city of game.cities) if (city.owner === "poland") city.owner = "usa";
+    } else if (release === "defeat") game.countries.poland.capitulated = true;
+    else {
+      const polish = countryIndexById.get("poland")!, american = countryIndexById.get("usa")!;
+      game.territory = game.territory.map(owner => owner === polish ? american : owner); game.revision++;
+    }
+    stepWorld(game, WORLD_STEP);
+    assert.equal(game.units.length, MAX_WORLD_UNITS, release);
+    assert.equal(game.units.find(unit => unit.id === nextId)?.country, "germany", release);
+    assert.equal(game.units.find(unit => unit.id === nextId)?.kind, "aircraft", release);
+    assert.equal(game.countries.germany.aircraft, 0, release);
+  }
 });

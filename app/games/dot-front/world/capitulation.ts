@@ -29,6 +29,7 @@ function survey(game: WorldGame) {
 }
 
 const originalCityOwners = new Map(atlasCities.map(city => [city.id, countryIndexById.get(city.controller)!]));
+const capitalCountries = new Map(countries.map(country => [country.capital, countryIndexById.get(country.id)!]));
 
 /** Coastal atlas markers can sit over sea. Use the same one-world-unit local
  * recruitment footprint, considering only surviving legitimate occupiers. */
@@ -88,7 +89,7 @@ function remember(game: WorldGame): void {
   for (let i = 0; i < countries.length; i++) stamp.fallen[i + 1] = Number(Boolean(game.countries[countries[i].id].capitulated));
 }
 
-/** Resolve territorial defeat and clean up old, partially applied surrenders.
+/** Resolve capital capture, territorial defeat and old partial surrenders.
  * Beneficiaries are chosen from one snapshot, never from a preceding country's
  * transfer. Existing saves need no additional conquest-history field. */
 export function resolveWorldCapitulations(game: WorldGame): readonly string[] {
@@ -103,15 +104,24 @@ export function resolveWorldCapitulations(game: WorldGame): readonly string[] {
     enemies[a * stride + b] = enemies[b * stride + a] = 1;
   }
   const cityCounts = new Uint32Array(stride), armyCounts = new Uint32Array(stride), cityOccupiers = new Uint32Array(stride * stride);
+  const capitalCaptors = new Uint16Array(stride);
   for (const city of game.cities) {
     const owner = countryIndexById.get(city.owner)!, home = originalCityOwners.get(city.id)!;
     cityCounts[owner]++;
     if (owner !== home) cityOccupiers[home * stride + owner]++;
+    const capitalHome = capitalCountries.get(city.id);
+    // Actual completed city ownership is decisive. Walking over its ground or
+    // beginning a capture cannot surrender a country; peaceful foreign owners
+    // and already fallen administrative owners are not current attackers.
+    if (capitalHome && owner !== capitalHome && !previouslyFallen.has(owner) && enemies[capitalHome * stride + owner]) {
+      capitalCaptors[capitalHome] = owner;
+    }
   }
   for (const unit of game.units) if (unit.hp > 0) armyCounts[countryIndexById.get(unit.country)!]++;
   const defeated = new Set<number>(), eliminated = new Set<number>();
   for (let owner = 1; owner < stride; owner++) {
     if (previouslyFallen.has(owner)) continue;
+    if (capitalCaptors[owner]) { defeated.add(owner); continue; }
     const lostHomeland = homeland[owner] > 0 &&
       (homeland[owner] - held[owner]) * 100 >= homeland[owner] * CAPITULATION_LOSS_PERCENT;
     const noForcesOrCities = !cityCounts[owner] && !armyCounts[owner];
@@ -131,7 +141,7 @@ export function resolveWorldCapitulations(game: WorldGame): readonly string[] {
   if (!allFallen.size) { remember(game); return []; }
   const recipients = new Uint16Array(stride);
   for (const owner of allFallen) {
-    if (!owned[owner] && !cityCounts[owner]) continue;
+    if (!owned[owner] && !cityCounts[owner] && !capitalCaptors[owner]) continue;
     let heldBySurvivors = 0;
     for (let captor = 1; captor < stride; captor++) if (!allFallen.has(captor)) heldBySurvivors += occupiers[owner * stride + captor];
     // Old releases kept the ended wars, providing reliable hostile ownership
@@ -147,7 +157,11 @@ export function resolveWorldCapitulations(game: WorldGame): readonly string[] {
       if (!fallback || score(captor) > score(fallback)) fallback = captor;
       if (!allFallen.has(captor) && (!best || score(captor) > score(best))) best = captor;
     }
-    recipients[owner] = best || fallback;
+    // The surviving conqueror of the designated capital gets the remaining
+    // country even when another enemy occupied more countryside. A capital
+    // conqueror that also falls uses the existing simultaneous-successor rules.
+    const capitalCaptor = capitalCaptors[owner];
+    recipients[owner] = capitalCaptor && !allFallen.has(capitalCaptor) ? capitalCaptor : best || capitalCaptor || fallback;
   }
   const direct = recipients.slice();
   for (const owner of allFallen) {
@@ -208,7 +222,7 @@ export function resolveWorldCapitulations(game: WorldGame): readonly string[] {
   }
   for (const owner of defeated) {
     const country = countries[owner - 1], recipient = countries[recipients[owner] - 1];
-    const reason = eliminated.has(owner) ? "bütün şehirlerini ve ordularını kaybederek" : `başlangıç toprağının %${CAPITULATION_LOSS_PERCENT}'ini kaybederek`;
+    const reason = capitalCaptors[owner] ? "başkentini kaybederek" : eliminated.has(owner) ? "bütün şehirlerini ve ordularını kaybederek" : `başlangıç toprağının %${CAPITULATION_LOSS_PERCENT}'ini kaybederek`;
     game.events.unshift({ id: game.nextEvent++, at: game.elapsed, kind: "info",
       text: `${country.name}, ${reason} teslim oldu. ${recipient ? `Kalan toprakları ${recipient.name} denetimine geçti.` : "Hayatta kalan bir galip yok; sahipsiz kalan topraklar işgal edilebilir."}` });
   }

@@ -70,6 +70,7 @@ export function validWorld(value: unknown): value is WorldGame {
         !number(state.shortage) || state.shortage > game.elapsed + EPSILON || !integer(state.losses) ||
         ("capitulated" in state && typeof state.capitulated !== "boolean") ||
         ("productionCursor" in state && (!integer(state.productionCursor) || state.productionCursor >= cities.length + 2)) ||
+        ("recruitmentMilestones" in state && (!integer(state.recruitmentMilestones) || state.recruitmentMilestones > 3)) ||
         !number(state.artillery) || state.artillery > SUPPORT_INTERVALS.artillery ||
         !number(state.aircraft) || state.aircraft > SUPPORT_INTERVALS.aircraft) return false;
     }

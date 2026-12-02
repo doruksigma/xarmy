@@ -148,7 +148,7 @@ test("a justified declaration enables combat only against the declared opponent"
 });
 
 test("hostile city capture completes at24seconds, transfers logistics and resets the old production clock", () => {
-  const game = fixture(), city = game.cities.find(item => item.id === "poland-0")!;
+  const game = fixture(), city = game.cities.find(item => item.owner === "poland" && item.id !== "poland-0")!;
   game.wars = [{ a: "germany", b: "poland", at: 0 }]; army(game, "germany", city);
   const capacity = worldLogistics(game, "germany").capacity;
   city.capturing = "germany"; city.progress = 23.8; city.production = 17;

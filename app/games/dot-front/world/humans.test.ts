@@ -37,15 +37,15 @@ test("legacy solo creation and explicit single-human metadata retain exactly the
   assert.deepEqual(copy, solo);
 });
 
-test("both humans produce while peaceful and ordinary AI countries remain inactive", () => {
+test("both humans and ordinary AI countries produce while peaceful without declaring war", () => {
   const game = fixture(); advance(game, 10);
-  for (const country of ["germany", "france"]) {
+  for (const country of ["germany", "france", "poland"]) {
     assert.equal(game.units.filter(unit => unit.country === country && unit.kind === "aircraft").length, 1);
     assert.ok(game.cities.filter(city => city.owner === country).every(city => city.production > 9.9));
+    assert.ok(game.countries[country].artillery > 9.9);
   }
-  assert.equal(game.units.filter(unit => unit.country === "poland" && unit.kind === "aircraft").length, 0);
-  assert.ok(game.cities.filter(city => city.owner === "poland").every(city => city.production === 0));
   assert.deepEqual(game.wars, []);
+  assert.deepEqual(game.justifications, []);
 });
 
 test("the guest's defense stance is not commandeered into an invasion but explicit attack works", () => {

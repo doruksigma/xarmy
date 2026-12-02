@@ -246,6 +246,9 @@ test("a partially repaired save with no old war record recovers a clear survivin
 test("an enemy with no cities and no living armies surrenders its residual land even below the territorial threshold", () => {
   const game = fixture();
   for (const city of game.cities) if (city.owner === "germany") city.owner = "france";
+  // A neutral holder of the capital isolates elimination from the separate
+  // hostile-capital trigger; France still holds the other conquered cities.
+  game.cities.find(city => city.id === "germany-0")!.owner = "poland";
   assert.ok(germanHome.every(cell => game.territory[cell] === index("germany")));
   assert.equal(countryAlive(game, "germany"), false);
   assert.deepEqual(resolveWorldCapitulations(game), ["germany"]);
@@ -311,9 +314,10 @@ test("repeated checks of a repaired peace state preserve collections without cou
 });
 
 test("the idempotence guard still notices the last city changing owner and the last army dying in place", () => {
-  const game = fixture(), city = game.cities.find(item => item.owner === "germany")!;
+  const game = fixture(), city = game.cities.find(item => item.owner === "germany" && item.id !== "germany-0")!;
   const unit = army(game, "germany", city);
   for (const other of game.cities) if (other.owner === "germany" && other !== city) other.owner = "france";
+  game.cities.find(item => item.id === "germany-0")!.owner = "poland";
   assert.deepEqual(resolveWorldCapitulations(game), []);
   const territory = game.territory, revision = game.revision, cities = game.cities, units = game.units;
   city.owner = "france";

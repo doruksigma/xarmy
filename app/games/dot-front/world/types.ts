@@ -16,6 +16,8 @@ export type WorldCountry = {
   capitulated?: boolean;
   /** Next atlas-city/support recruitment slot; absent in older campaigns. */
   productionCursor?: number;
+  /** First deployed reinforcements: bit1 ground, bit2 artillery; absent in older campaigns. */
+  recruitmentMilestones?: number;
 };
 export type WorldWar = { a: string; b: string; at: number };
 export type WorldJustification = { from: string; to: string; started: number; readyAt: number };
