@@ -357,11 +357,22 @@ test("fogged conquered land selects its current political owner without revealin
   assert.deepEqual(f.commands, []);
 });
 
-for (const hz of [60, 120]) test(`world drawing keeps 60Hz cadence on a jittery ${hz}Hz RAF without a second loop`, t => {
+for (const hz of [60, 120, 144]) test(`world drawing uses up to 120Hz on a jittery ${hz}Hz RAF without a second loop`, t => {
   const f = battle(t); f.runFrame(100); const painted = f.canvas.paints;
   for (let index = 1; index <= hz; index++) f.runFrame(100 + index * 1000 / hz + (index % 2 ? -.35 : .35));
-  assert.ok(f.canvas.paints - painted >= 59 && f.canvas.paints - painted <= 61, `painted ${f.canvas.paints - painted} frames`);
+  const target = Math.min(hz, 120);
+  assert.ok(f.canvas.paints - painted >= target - 1 && f.canvas.paints - painted <= target + 1, `painted ${f.canvas.paints - painted} frames`);
   assert.equal(f.game.elapsed, 0, "guest drawing does not simulate"); assert.equal(f.frames.size, 1);
+});
+
+test("120Hz rendering preserves the fixed simulation clock and production rate", t => {
+  const f = battle(t, { simulate: true });
+  for (const city of f.game.cities) city.production = 0;
+  f.runFrame(100);
+  for (let index = 1; index <= 120; index++) f.runFrame(100 + index * 1000 / 120);
+  close(f.game.elapsed, 1);
+  assert.ok(f.game.cities.every(city => Math.abs(city.production - 1) < 1e-8));
+  assert.equal(f.frames.size, 1);
 });
 
 test("country preview camera draws each 60Hz frame and stops painting when stationary", t => {

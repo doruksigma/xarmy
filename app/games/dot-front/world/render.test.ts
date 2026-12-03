@@ -50,6 +50,66 @@ function army(id: number, country: string, kind: WorldUnit["kind"], x: number, y
     path: [], waypoint: 0, replan: 0, nextOrder: 0, pocketed: false };
 }
 
+test("dense armies reuse exact colored 2D glyphs while selection, health, direction and presentation remain live", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas();
+  const kinds = ["light", "heavy", "artillery", "aircraft"] as const;
+  game.wars = [{ a: "turkey", b: "germany", at: 0 }];
+  game.units = Array.from({ length: 600 }, (_, index) => army(index + 1, index % 8 < 4 ? "turkey" : "germany",
+    kinds[index % 4], 317 + index % 30 * .12, 97 + Math.floor(index / 30) * .12));
+  const tracked = game.units[0], heavy = game.units[1], aircraft = game.units[3];
+  heavy.hp /= 2; tracked.morale = 40; tracked.entrenchment = .5;
+  aircraft.order = { mode: "move", point: { x: 320, y: 102 } }; aircraft.path = [aircraft.order.point];
+  const positions = new Map([[tracked.id, { x: tracked.x + .1, y: tracked.y }]]);
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const paint = () => renderer.paint(game, view, new Set([tracked.id]), null, null, [], [], { unitPositions: positions });
+  const before = structuredClone(game); paint();
+  const glyphs = env.canvases.slice(5).filter(surface => surface.width < 100 && surface.height < 100);
+  assert.equal(glyphs.length, 8, "six hundred armies share only four kinds × two faction colors");
+  assert.deepEqual(new Set(glyphs.flatMap(surface => surface.calls.filter(call => call.method === "fill").map(call => call.fill))),
+    new Set(["#3700ff", "#ff0000", "#00000040", "#14252a"]));
+  const counts = glyphs.map(surface => surface.calls.length);
+  const blits = () => canvas.calls.filter(call => call.method === "drawImage" && glyphs.includes(call.args[0] as Canvas));
+  assert.equal(blits().length, 600, "every visible army still gets an individual glyph");
+  assert.ok(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#ffffff"), "selection stays a live ring");
+  assert.ok(canvas.calls.some(call => call.method === "fillRect" && call.fill === "#e8ecc6"), "health bars are not baked into the icon");
+  assert.ok(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#d9bb81"));
+  assert.ok(canvas.calls.some(call => call.method === "fillRect" && call.fill === "#6ed8c1"));
+  const originalX = Number(blits()[0].args[1]);
+  canvas.calls = []; positions.set(tracked.id, { x: tracked.x + .2, y: tracked.y }); paint();
+  assert.equal(blits().length, 600);
+  assert.ok(Math.abs(Number(blits()[0].args[1]) - originalX - .1) < 1e-10, "interpolation still moves each glyph between simulation ticks");
+  assert.deepEqual(glyphs.map(surface => surface.calls.length), counts, "a fresh display frame does not rebuild any unit paths");
+  assert.deepEqual(game, before, "the glyph cache changes no positions, health, orders or visibility");
+  renderer.dispose(); assert.ok(env.canvases.every(surface => surface.width === 1 && surface.height === 1));
+});
+
+test("dense cached glyphs honor fog, viewport culling and resolution changes without leaking hidden armies", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas();
+  game.options = { difficulty: "normal", fog: true };
+  game.wars = [{ a: "turkey", b: "germany", at: 0 }];
+  game.units = Array.from({ length: 80 }, (_, index) => army(index + 1, "turkey", "light", 319 + index % 8 * .1, 99 + Math.floor(index / 8) * .1));
+  const hidden = army(81, "germany", "heavy", 330, 99), offscreen = army(82, "turkey", "light", 450, 240);
+  game.units.push(hidden, offscreen);
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  const paint = () => renderer.paint(game, view, new Set([hidden.id]), null, null, [], []);
+  paint();
+  const glyphs = env.canvases.filter(surface => surface.calls.some(call => call.method === "fill" && call.fill === "#3700ff") && surface.width < 100);
+  assert.equal(glyphs.length, 1);
+  assert.equal(canvas.calls.filter(call => call.method === "drawImage" && call.args[0] === glyphs[0]).length, 80);
+  assert.ok(!env.canvases.some(surface => surface.width < 100 && surface.calls.some(call => call.method === "fill" && call.fill === "#ff0000")));
+  const firstWidth = glyphs[0].width;
+  canvas.width *= 1.5; canvas.height *= 1.5; canvas.calls = []; paint();
+  const replacement = env.canvases.find(surface => surface.width > firstWidth && surface.width < 100 &&
+    surface.calls.some(call => call.method === "fill" && call.fill === "#3700ff"));
+  assert.ok(replacement, "new pixel density obtains a crisp backing glyph without changing world coordinates");
+  assert.equal(canvas.calls.filter(call => call.method === "drawImage" && call.args[0] === replacement).length, 80);
+  game.options.fog = false; canvas.calls = []; paint();
+  assert.ok(env.canvases.some(surface => surface.width < 100 && surface.calls.some(call => call.method === "fill" && call.fill === "#ff0000")),
+    "only the fog-off positive control creates the hostile glyph");
+});
+
 test("world projection preserves picking under arbitrary camera zoom and viewport sizes", () => {
   for (const [width, height, zoom] of [[960, 600, 1], [390, 844, 12], [1200, 760, 30]]) {
     const camera = { x: 319.2, y: 99.1, zoom }, view = viewOf(width, height, camera), point = { x: 322, y: 101 };

@@ -1,5 +1,7 @@
 # 1936 Dünya Seferi — mobil akıcılık güncellemesi
 
+Bu belge önceki 60 FPS sürümünün tarihsel ölçümleridir. Güncel 120 FPS çizim hedefi, ülke başına 600 ordu sınırı ve büyük ordu karşılaştırmaları için [güncel performans raporuna](dot-front-world-performance.md) bakın.
+
 Kapsam `/games/dot-front/world` ve `/games/dot-front/world/online` ile sınırlıdır. Klasik oyun motoru ve diğer oyunlar değiştirilmez. 2D Canvas, 1936 senaryosu, ekonomisiz üretim ve 600 ordu sınırı korunur.
 
 ## Çizim ve mobil kullanım

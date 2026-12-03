@@ -13,9 +13,9 @@ import { validWorldOptions } from "./options";
 import { runWorldAI, createWorldWarScorer } from "./ai";
 import { updateArmyGroups, pauseArmyGroupUnits } from "./army-groups";
 import { allied, ceasefireEndedWar, passageAllowed, treatyBlocksWar, tickTreaties } from "./treaties";
-import { worldUnitVisible, invalidateWorldVisibility } from "./visibility";
+import { worldUnitVisible, invalidateWorldVisibility, createWorldVisibilityReader } from "./visibility";
 import { worldUnitStats, worldAttackDamage, recordWorldHit, updateWorldReadiness, worldTerrainMovementFactor } from "./combat";
-import { worldSupplied, worldPositionSupplied } from "./logistics";
+import { worldSupplied, worldPositionSupplied, createWorldSupplyReader } from "./logistics";
 import { cleanWorldGroups, recordWorldCityChanges } from "./tactical-state";
 import { updateWorldFrontCells } from "./fronts";
 import { worldVolleyTargets } from "./volley-targets";
@@ -375,13 +375,33 @@ function walk(game: WorldGame, unit: WorldUnit, dt: number) {
 const NEARBY_SIZE = 4, NEARBY_COLS = Math.ceil(WORLD_WIDTH / NEARBY_SIZE), NEARBY_ROWS = Math.ceil(WORLD_HEIGHT / NEARBY_SIZE);
 class Nearby {
   private cells = new Map<number, WorldUnit[]>();
+  private countries = new Map<string, WorldUnit[]>();
+  private visibleEnemies = new Map<string, Map<number, WorldUnit[]>>();
   constructor(army: readonly WorldUnit[]) {
     for (const unit of army) if (unit.hp > 0) {
       const key = Math.floor(unit.y / NEARBY_SIZE) * NEARBY_COLS + Math.floor(unit.x / NEARBY_SIZE);
       let items = this.cells.get(key); if (!items) this.cells.set(key, items = []); items.push(unit);
+      let country = this.countries.get(unit.country); if (!country) this.countries.set(unit.country, country = []); country.push(unit);
     }
   }
-  around(point: Point, radius: number, foes?: ReadonlySet<string>, kind?: "ground" | "troops"): WorldUnit[] {
+  combatAround(unit: WorldUnit, radius: number, foes: ReadonlySet<string>, visible: (country: string, target: WorldUnit) => boolean,
+    kind?: "ground"): WorldUnit[] {
+    let cells = this.visibleEnemies.get(unit.country);
+    if (!cells) {
+      cells = new Map();
+      // Target visibility is identical for every same-country attacker in this
+      // simultaneous volley. Build its hostile grid once, instead of scanning
+      // and sight-testing the same dense group for hundreds of attackers.
+      for (const foe of foes) for (const target of this.countries.get(foe) ?? []) {
+        if (!visible(unit.country, target)) continue;
+        const key = Math.floor(target.y / NEARBY_SIZE) * NEARBY_COLS + Math.floor(target.x / NEARBY_SIZE);
+        let bucket = cells.get(key); if (!bucket) cells.set(key, bucket = []); bucket.push(target);
+      }
+      this.visibleEnemies.set(unit.country, cells);
+    }
+    return this.around(unit, radius, undefined, kind, cells);
+  }
+  around(point: Point, radius: number, foes?: ReadonlySet<string>, kind?: "ground" | "troops", cells = this.cells): WorldUnit[] {
     const result: WorldUnit[] = [], squaredRadius = radius * radius;
     const left = Math.max(0, Math.floor((point.x - radius) / NEARBY_SIZE));
     const right = Math.min(NEARBY_COLS - 1, Math.floor((point.x + radius) / NEARBY_SIZE));
@@ -389,7 +409,7 @@ class Nearby {
     const bottom = Math.min(NEARBY_ROWS - 1, Math.floor((point.y + radius) / NEARBY_SIZE));
     for (let y = top; y <= bottom; y++)
       for (let x = left; x <= right; x++) {
-        const items = this.cells.get(y * NEARBY_COLS + x);
+        const items = cells.get(y * NEARBY_COLS + x);
         if (items) for (const unit of items) {
           // Reused after combat: dead defenders must not contest occupation.
           if (unit.hp <= 0 || foes && !foes.has(unit.country) || kind === "ground" && unit.kind === "aircraft" ||
@@ -402,6 +422,7 @@ class Nearby {
 }
 function shoot(game: WorldGame, dt: number, flashes: WorldFlash[], nearby?: Nearby) {
   const damage = new Map<number, number>(), relations = diplomacy(game).foes;
+  const visible = createWorldVisibilityReader(game);
   const hits: { attacker: WorldUnit; victim: WorldUnit; damage: number }[] = [];
   for (const unit of game.units) {
     unit.cooldown = Math.max(0, unit.cooldown - dt);
@@ -409,7 +430,7 @@ function shoot(game: WorldGame, dt: number, flashes: WorldFlash[], nearby?: Near
     const foes = relations.get(unit.country);
     if (!nearby || !foes?.size) continue;
     const stats = worldUnitStats(unit.kind), support = unit.kind === "aircraft" || unit.kind === "artillery";
-    const enemies = nearby.around(unit, stats.range, foes, support ? "ground" : undefined).filter(other => worldUnitVisible(game, unit.country, other));
+    const enemies = nearby.combatAround(unit, stats.range, foes, visible, support ? "ground" : undefined);
     if (!enemies.length) continue;
     const radius = unit.kind === "artillery" ? ARTILLERY_BLAST_RADIUS : AIRCRAFT_BLAST_RADIUS;
     const victims = worldVolleyTargets(unit, enemies, support ? radius : undefined,
@@ -429,11 +450,20 @@ function shoot(game: WorldGame, dt: number, flashes: WorldFlash[], nearby?: Near
   for (const unit of game.units) unit.hp -= damage.get(unit.id) ?? 0;
 }
 function removeDead(game: WorldGame) {
-  game.units = game.units.filter(unit => {
-    if (unit.hp > 1e-8) return true;
-    game.countries[unit.country].losses++; return false;
-  });
+  let living: WorldUnit[] | undefined;
+  for (let index = 0; index < game.units.length; index++) {
+    const unit = game.units[index];
+    if (unit.hp > 1e-8) { living?.push(unit); continue; }
+    living ??= game.units.slice(0, index);
+    game.countries[unit.country].losses++;
+  }
+  // Most simulation steps have no casualty. Keep the roster and avoid two
+  // world-sized array allocations, while real deaths still replace its array.
+  if (living) game.units = living;
 }
+// Reused only inside synchronous occupation. First-touch ordering matches the
+// former Map iteration exactly; clearing touched cells avoids a whole-grid fill.
+const occupationClaims = new Int16Array(COLS * ROWS), occupationCells = new Uint32Array(COLS * ROWS);
 function occupation(game: WorldGame, dt: number, near?: Nearby) {
   const relations = diplomacy(game).foes;
   if (!near) {
@@ -441,10 +471,10 @@ function occupation(game: WorldGame, dt: number, near?: Nearby) {
     return;
   }
   const changedCells: number[] = [];
-  const activeOwners = new Set<number>();
-  for (const [country, foes] of relations) if (foes.size) activeOwners.add(countryIndexById.get(country)!);
-  for (const country of countries) if (game.countries[country.id].capitulated) activeOwners.add(countryIndexById.get(country.id)!);
-  const claims = new Map<number, number>();
+  const activeOwners = new Uint8Array(countries.length + 1);
+  for (const [country, foes] of relations) if (foes.size) activeOwners[countryIndexById.get(country)!] = 1;
+  for (const country of countries) if (game.countries[country.id].capitulated) activeOwners[countryIndexById.get(country.id)!] = 1;
+  let claimCount = 0;
   for (const unit of game.units) {
     if (unit.kind === "aircraft" || unit.hp <= 0) continue;
     const col = Math.floor(unit.x / CELL), row = Math.floor(unit.y / CELL), own = countryIndexById.get(unit.country)!;
@@ -453,14 +483,17 @@ function occupation(game: WorldGame, dt: number, near?: Nearby) {
       const cell = y * COLS + x, owner = game.territory[cell];
       // No country can occupy a peaceful owner's cell. Preserve neutral units'
       // contesting presence on active owners' land, however.
-      if (!owner || !activeOwners.has(owner) || !withinRange(unit.x - (x + .5) * CELL, unit.y - (y + .5) * CELL, .65, .65 * .65)) continue;
-      const previous = claims.get(cell);
-      claims.set(cell, previous === undefined || previous === own ? own : -1);
+      if (!owner || !activeOwners[owner] || !withinRange(unit.x - (x + .5) * CELL, unit.y - (y + .5) * CELL, .65, .65 * .65)) continue;
+      const previous = occupationClaims[cell];
+      if (!previous) occupationCells[claimCount++] = cell;
+      occupationClaims[cell] = !previous || previous === own ? own : -1;
     }
   }
   // Presence is evaluated simultaneously, including defending units. Array
   // order cannot decide which side owns contested ground.
-  for (const [cell, claim] of claims) {
+  for (let index = 0; index < claimCount; index++) {
+    const cell = occupationCells[index], claim = occupationClaims[cell];
+    occupationClaims[cell] = 0;
     const owner = game.territory[cell];
     if (claim > 0 && owner !== claim && canOccupy(game, idAt(claim)!, idAt(owner)!)) {
       game.territory[cell] = claim; changedCells.push(cell);
@@ -659,8 +692,8 @@ export function stepWorld(game: WorldGame, dt: number, flashes: WorldFlash[] = [
     plans++; return moveOrder(game, unit, point);
   }, remainingPlans: () => 4 - plans,
     allowed: (country: string) => allowed(game, country),
-    visible: (country: string, unit: WorldUnit) => worldUnitVisible(game, country, unit),
-    supplied: (unit: WorldUnit) => worldSupplied(game, unit) };
+    visible: createWorldVisibilityReader(game),
+    supplied: createWorldSupplyReader(game) };
   // A direct stance command suspends the group but still needs the ordinary
   // front planner. Membership alone must not strand that soldier forever.
   // Manual moves/holds remain excluded by the planner's explicit stance check.
@@ -682,7 +715,7 @@ export function stepWorld(game: WorldGame, dt: number, flashes: WorldFlash[] = [
   }
   removeDead(game);
   invalidateWorldVisibility(game);
-  updateWorldReadiness(game, dt, unit => worldSupplied(game, unit));
+  updateWorldReadiness(game, dt, createWorldSupplyReader(game));
   // Shooting does not move armies. Reuse this index for surviving occupiers and
   // city capture instead of rebuilding 600 buckets a second time every step.
   const nearby = game.wars.length || countries.some(country => game.countries[country.id].capitulated) ? new Nearby(game.units) : undefined;

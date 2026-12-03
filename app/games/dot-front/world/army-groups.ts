@@ -263,16 +263,19 @@ export function automaticWorldFrontSlots(game: WorldGame, countryId: string, all
   // one enemy owns both, without consulting any hidden unit positions.
   const parent = sectors.map((_, index) => index);
   const root = (index: number): number => { while (parent[index] !== index) { parent[index] = parent[parent[index]]; index = parent[index]; } return index; };
-  const cells = new Map<string, number>();
+  const boundaries = new Map<number, Map<number, number>>();
   sectors.forEach((sector, index) => {
+    const boundary = sector.component * (countryIndexById.size + 1) + sector.enemy;
+    let cells = boundaries.get(boundary);
+    if (!cells) { cells = new Map(); boundaries.set(boundary, cells); }
     for (const point of sector.points) {
-      const col = point.cell % COLS, row = Math.floor(point.cell / COLS), prefix = `${sector.component}:${sector.enemy}:`;
+      const col = point.cell % COLS, row = Math.floor(point.cell / COLS);
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         if (col + dx < 0 || col + dx >= COLS || row + dy < 0 || row + dy >= ROWS) continue;
-        const other = cells.get(prefix + (point.cell + dy * COLS + dx));
+        const other = cells.get(point.cell + dy * COLS + dx);
         if (other !== undefined) parent[root(index)] = root(other);
       }
-      cells.set(prefix + point.cell, index);
+      cells.set(point.cell, index);
     }
   });
   for (const [component, cohort] of cohorts) {
@@ -344,7 +347,11 @@ export function automaticWorldFrontSlots(game: WorldGame, countryId: string, all
       const offset = (advance ? 2 : -.75) - (unit.kind === "artillery" ? 3 : unit.kind === "aircraft" ? 1 : 0);
       let destination: FrontSlot | undefined, shortest = Infinity;
       for (const slot of destinations) {
-        const d = squared(unit.order.point, { x: slot.point.x + slot.facing.x * offset, y: slot.point.y + slot.facing.y * offset });
+        // Six hundred retained orders can inspect 360,000 slots. Keep exactly
+        // the same arithmetic without allocating a temporary point each time.
+        const dx = unit.order.point.x - (slot.point.x + slot.facing.x * offset);
+        const dy = unit.order.point.y - (slot.point.y + slot.facing.y * offset);
+        const d = dx ** 2 + dy ** 2;
         if (d < shortest) { shortest = d; destination = slot; }
       }
       if (destination && shortest < 1) retained.push({ unit, destination, distance: shortest });

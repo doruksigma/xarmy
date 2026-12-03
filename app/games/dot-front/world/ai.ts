@@ -3,6 +3,7 @@ import type { Point } from "../config";
 import { CELL, WORLD_HEIGHT, WORLD_WIDTH, cellPoint, countries, countryIndexById, ownerAt, worldCell } from "./geography";
 import { worldUnitVisible } from "./visibility";
 import { automaticWorldFrontSlots } from "./army-groups";
+import { createTacticalNearby, withinTacticalRange } from "./tactical-nearby";
 import type { WorldCity, WorldDifficulty, WorldGame, WorldUnit } from "./types";
 
 export type WorldAIContext = {
@@ -26,7 +27,6 @@ const unitPower = (unit: WorldUnit) =>
   (unit.kind === "artillery" ? 3 : unit.kind === "aircraft" ? 2 : unit.kind === "heavy" ? 2 : 1) *
   (.25 + .75 * healthy(unit)) * (.5 + .5 * (unit.morale ?? 100) / 100);
 const power = (army: readonly WorldUnit[]) => army.reduce((sum, unit) => sum + unitPower(unit), 0);
-const nearby = (army: readonly WorldUnit[], point: Point, range: number) => army.filter(unit => distance(unit, point) <= range);
 const human = (game: WorldGame, country: string) => (game.humanCountries ?? [game.player]).includes(country);
 const bounded = (point: Point): Point => ({ x: Math.max(.001, Math.min(WORLD_WIDTH - .001, point.x)),
   y: Math.max(.001, Math.min(WORLD_HEIGHT - .001, point.y)) });
@@ -45,6 +45,20 @@ export function nearestWorldAIUnit(army: readonly WorldUnit[], origin: Point): W
     }
   }
   return nearest;
+}
+
+/** Flank planning only needs the closest distance within its ten-unit search
+ * radius. Shrink the cheap bounding box whenever a nearer soldier is found;
+ * a coincident contact is already the exact minimum and ends the search. */
+function nearestWithinDistance(army: readonly WorldUnit[], origin: Point, range: number): number {
+  let shortest = Infinity, bound = range + 1e-10;
+  for (const unit of army) {
+    const dx = unit.x - origin.x, dy = unit.y - origin.y;
+    if (Math.abs(dx) > bound || Math.abs(dy) > bound) continue;
+    const length = Math.hypot(dx, dy);
+    if (length <= range && length < shortest) { shortest = length; if (!shortest) break; bound = shortest + 1e-10; }
+  }
+  return shortest;
 }
 
 /** Snap only a small local footprint. nearestLand can scan the entire atlas;
@@ -68,6 +82,7 @@ type Situation = {
   gathering: Map<number, { target: Point; guards: readonly WorldUnit[]; index: number }>;
   airClusters?: Map<number, number>; airOrder?: Map<number, number>;
   frontSlots?: Map<number, { point: Point; facing: Point }>; hostileOwners: Set<number>;
+  nearby: ReturnType<typeof createTacticalNearby>;
 };
 
 function situation(game: WorldGame, country: string, foes: ReadonlySet<string>, context: WorldAIContext): Situation {
@@ -77,7 +92,7 @@ function situation(game: WorldGame, country: string, foes: ReadonlySet<string>, 
   const targets = game.cities.filter(city => foes.has(city.owner) || game.countries[city.owner]?.capitulated);
   return { army, troops: [], enemies, enemyGround: enemies.filter(unit => unit.kind !== "aircraft"), enemyTroops: enemies.filter(ground),
     home, targets, duties: new Map(), goals: new Map(), gathering: new Map(), groundPlanned: false,
-    hostileOwners: new Set([...foes].map(id => countryIndexById.get(id)!)) };
+    hostileOwners: new Set([...foes].map(id => countryIndexById.get(id)!)), nearby: createTacticalNearby() };
 }
 
 /** Support can make several decisions before infantry needs a new order. Build
@@ -88,7 +103,7 @@ function planGround(game: WorldGame, country: string, state: Situation, context:
   // Human stances remain explicit: a defensive human army is never assigned
   // an invasion just because the same planner also serves computer countries.
   if (human(game, country)) return;
-  const { army, enemies, enemyGround, enemyTroops, home, targets, duties, goals } = state;
+  const { army, enemies, enemyGround, enemyTroops, home, targets, duties, goals, nearby } = state;
   const troops = army.filter(unit => ground(unit) && unit.stance !== "manual" && !unit.groupPaused && !context.managed(unit)).sort(stableUnits);
   state.troops = troops;
   const profile = profiles[game.options?.difficulty ?? "normal"];
@@ -201,13 +216,13 @@ function gatheringPoint(game: WorldGame, unit: WorldUnit, target: Point, guards:
  * Closing a sampled weak gap is a physical troop order, never a territory edit.
  */
 function planFlanks(game: WorldGame, state: Situation, context: WorldAIContext): void {
+  const nearby = state.nearby;
   const available = state.troops.filter(unit => !state.duties.has(unit.id) && healthy(unit) >= .5 &&
     (unit.morale ?? 100) >= 50 && context.supplied(unit));
   if (available.length < 2) return;
   const country = available[0].country, own = countryIndexById.get(country)!;
   const budget = Math.min(2, Math.max(1, Math.floor(state.troops.length / 5)), available.length - 1);
-  const contacts = state.enemyTroops.map(unit => ({ unit, distance: available.reduce((best, friend) =>
-    Math.min(best, distance(friend, unit)), Infinity) })).filter(item => item.distance <= 10)
+  const contacts = state.enemyTroops.map(unit => ({ unit, distance: nearestWithinDistance(available, unit, 10) })).filter(item => item.distance <= 10)
     .sort((a, b) => a.distance - b.distance || stableUnits(a.unit, b.unit)).slice(0, 6);
   let assigned = 0;
   const used = new Set<string>();
@@ -235,6 +250,7 @@ function planFlanks(game: WorldGame, state: Situation, context: WorldAIContext):
 }
 
 function retreat(game: WorldGame, unit: WorldUnit, state: Situation, context: WorldAIContext): Point | null {
+  const nearby = state.nearby;
   const own = new Set([countryIndexById.get(unit.country)!]);
   const candidates: Point[] = [];
   for (const radius of [2, 4, 7]) for (let direction = 0; direction < 8; direction++) {
@@ -263,7 +279,7 @@ function airClusters(enemies: readonly WorldUnit[]): Map<number, number> {
     const x = Math.floor(enemy.x / size), y = Math.floor(enemy.y / size);
     let count = 0;
     for (let by = Math.max(0, y - 1); by <= y + 1; by++) for (let bx = Math.max(0, x - 1); bx <= x + 1; bx++) {
-      for (const other of buckets.get(by * cols + bx) ?? []) if (distance(enemy, other) <= size) count++;
+      for (const other of buckets.get(by * cols + bx) ?? []) if (withinTacticalRange(enemy, other, size)) count++;
     }
     counts.set(enemy.id, count);
   }
@@ -271,6 +287,7 @@ function airClusters(enemies: readonly WorldUnit[]): Map<number, number> {
 }
 
 function objective(game: WorldGame, unit: WorldUnit, state: Situation, context: WorldAIContext): Point | null {
+  const nearby = state.nearby;
   const profile = profiles[game.options?.difficulty ?? "normal"], own = new Set([countryIndexById.get(unit.country)!]);
   const enemies = state.enemyGround;
   if (unit.kind !== "aircraft") {
@@ -293,7 +310,7 @@ function objective(game: WorldGame, unit: WorldUnit, state: Situation, context: 
       if (unit.kind === "aircraft") {
         // Planes support their assigned front instead of every squadron
         // flying to the globally nearest visible cluster.
-        const target = nearestWorldAIUnit(enemies.filter(enemy => distance(enemy, slot.point) <= 12), slot.point);
+        const target = nearestWorldAIUnit(nearby(enemies, slot.point, 12), slot.point);
         if (target) {
           const phase = Math.floor(game.elapsed / 6) + unit.id;
           return bounded({ x: target.x + Math.cos(phase) * 1.5, y: target.y + Math.sin(phase) * 1.5 });
@@ -310,9 +327,12 @@ function objective(game: WorldGame, unit: WorldUnit, state: Situation, context: 
   if (unit.kind === "aircraft") {
     state.airClusters ??= airClusters(enemies);
     state.airOrder ??= new Map(state.army.filter(other => other.kind === "aircraft").sort(stableUnits).map((plane, index) => [plane.id, index]));
-    const targets = enemies.map(other => ({ unit: other, score: distance(unit, other) - state.airClusters!.get(other.id)! * 2 -
-      (other.kind === "artillery" ? 5 : 0) })).sort((a, b) => a.score - b.score || stableUnits(a.unit, b.unit));
-    const target = targets[0]?.unit; if (!target) return null;
+    let target: WorldUnit | undefined, bestScore = Infinity;
+    for (const other of enemies) {
+      const score = distance(unit, other) - state.airClusters.get(other.id)! * 2 - (other.kind === "artillery" ? 5 : 0);
+      if (!target || score < bestScore || score === bestScore && stableUnits(other, target) < 0) { target = other; bestScore = score; }
+    }
+    if (!target) return null;
     const phase = Math.floor(game.elapsed / 6) + state.airOrder.get(unit.id)!;
     return bounded({ x: target.x + Math.cos(phase) * 1.5, y: target.y + Math.sin(phase) * 1.5 });
   }
@@ -340,7 +360,13 @@ function objective(game: WorldGame, unit: WorldUnit, state: Situation, context: 
   }
   const planned = state.goals.get(unit.id);
   if (planned) return localLand(game, planned, context.allowed(unit.country));
-  const target = [...state.targets, ...enemies].sort((a, b) => distance(unit, a) - distance(unit, b))[0];
+  let target: Point | undefined, shortest = Infinity;
+  // Only the first stable distance-sorted item is used. Cities retain priority
+  // over equally distant soldiers, matching the previous concatenation order.
+  for (const candidates of [state.targets, enemies]) for (const candidate of candidates) {
+    const length = distance(unit, candidate);
+    if (length < shortest) { shortest = length; target = candidate; }
+  }
   return target ? localLand(game, target, context.allowed(unit.country)) : null;
 }
 

@@ -30,6 +30,31 @@ test("world white totals sum all living national formations, including offscreen
   assert.equal(worldArmyTotalLabels(match, view, "germany", "france")[0].text, "12.500", "cached placement reads current HP every frame");
 });
 
+test("extra display frames reuse neutral projections while current damage, camera and visibility remain live", () => {
+  const match = game(); match.wars = [{ a: "germany", b: "france", at: 0 }];
+  const own = army(1, "germany", 289, 72), hostile = army(2, "france", 274, 80);
+  let neutralReads = 0;
+  const neutral = Array.from({ length: 5_000 }, (_, index) => {
+    const unit = army(index + 3, "turkey", 450, 180);
+    Object.defineProperty(unit, "x", { get() { neutralReads++; return 450; }, configurable: true });
+    Object.defineProperty(unit, "hp", { get() { neutralReads++; return units.light.hp; }, configurable: true });
+    return unit;
+  });
+  match.units = [own, hostile, ...neutral];
+  const view = viewOf(960, 600, { x: 283, y: 77, zoom: 14 });
+  worldArmyTotalLabels(match, view, "germany", "france"); neutralReads = 0; own.hp /= 2;
+  const labels = worldArmyTotalLabels(match, view, "germany", "france");
+  assert.equal(labels.find(label => label.country === "germany")?.text, "5.000");
+  assert.equal(neutralReads, 0, "unchanged display frames do not survey unrelated armies");
+  worldArmyTotalLabels(match, { ...view, x: view.x + 20 }, "germany", "france");
+  assert.ok(neutralReads > 0, "camera motion recomputes obstacle coordinates");
+  neutralReads = 0; invalidateWorldVisibility(match);
+  worldArmyTotalLabels(match, view, "germany", "france");
+  assert.ok(neutralReads > 0, "a new visibility snapshot recomputes geometry");
+  hostile.hp = 0;
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france"), [], "same-clock defeat hides stale labels");
+});
+
 test("every playable 1936 country can show its own white total at its capital, including tiny states", () => {
   const match = game();
   for (const country of countries) {

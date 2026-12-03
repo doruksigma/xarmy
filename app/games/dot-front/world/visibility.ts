@@ -73,12 +73,31 @@ export function worldUnitVisible(game: WorldGame, viewer: string, unit: WorldUni
   if (unit.hp <= 0 || !valid(unit)) return false;
   if (!game.options?.fog) return true;
   const source = sight(game, viewer);
+  return unitSeen(source, unit);
+}
+
+function unitSeen(source: ViewerSight, unit: WorldUnit): boolean {
   return source.friends.has(unit.country) || seen(source, unit);
+}
+
+/** One synchronous planning/combat phase: sources cannot move or change
+ * diplomacy inside that phase. Recreate after movement/capture or an online
+ * snapshot. Batched callers avoid validating the same frame dependencies for
+ * every nearby attacker/target pair; the public query remains fully live. */
+export function createWorldVisibilityReader(game: WorldGame): (viewer: string, unit: WorldUnit) => boolean {
+  const viewers = new Map<string, ViewerSight>(), fog = Boolean(game.options?.fog);
+  return (viewer, unit) => {
+    if (unit.hp <= 0 || !valid(unit)) return false;
+    if (!fog) return true;
+    let source = viewers.get(viewer);
+    if (!source) { source = sight(game, viewer); viewers.set(viewer, source); }
+    return unitSeen(source, unit);
+  };
 }
 
 export function visibleWorldUnits(game: WorldGame, viewer: string): readonly WorldUnit[] {
   const source = sight(game, viewer);
   if (!source.visible) source.visible = game.units.filter(unit => unit.hp > 0 && valid(unit) &&
-    (!game.options?.fog || source.friends.has(unit.country) || seen(source, unit)));
+    (!game.options?.fog || unitSeen(source, unit)));
   return source.visible;
 }

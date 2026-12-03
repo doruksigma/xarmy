@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Kind, Point } from "../config";
 import { units } from "../config";
-import { nearestWorldAIUnit } from "./ai";
+import { nearestWorldAIUnit, runWorldAI } from "./ai";
+import { createWorldGame } from "./engine";
+import { countryIndexById } from "./geography";
 import type { WorldUnit } from "./types";
 
 function soldier(id: number, x: number, y: number, kind: Kind = "light"): WorldUnit {
@@ -61,4 +63,22 @@ test("nearest selection reads each distinct candidate position once instead of s
   assert.equal(nearestWorldAIUnit(army, { x: 0, y: 0 })?.id, 1);
   assert.equal(xReads, army.length);
   assert.equal(yReads, army.length);
+});
+
+test("dense flank contacts stop at an exact zero distance without quadratic hypot work", () => {
+  const game = createWorldGame("france", "dense-flank-query-budget");
+  game.elapsed = .1; game.nextAi = 0;
+  game.cities = [{ ...game.cities.find(city => city.owner === "poland")!, x: 287.25, y: 74.25 }];
+  game.wars = [{ a: "germany", b: "poland", at: 0 }];
+  const own = Array.from({ length: 600 }, (_, index) => ({ ...soldier(index * 30 + 1, 286.25, 74.25), country: "germany", stance: "attack" as const }));
+  const foes = Array.from({ length: 600 }, (_, index) => ({ ...soldier(60000 + index, 286.25, 74.25), stance: "manual" as const }));
+  game.units = [...own, ...foes]; game.nextId = 61000;
+  const original = Math.hypot; let calls = 0, plans = 0;
+  Math.hypot = (...values) => { calls++; return original(...values); };
+  try {
+    runWorldAI(game, { allowed: () => new Set([countryIndexById.get("germany")!, countryIndexById.get("poland")!]), supplied: () => true, visible: () => true,
+      managed: () => false, move: () => { plans++; return false; } });
+  } finally { Math.hypot = original; }
+  assert.ok(calls < 20_000, `coincident flank contacts must not repeat 600×600 distances (${calls})`);
+  assert.ok(plans <= 4, "the existing bounded planning budget is unchanged");
 });

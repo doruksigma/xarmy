@@ -19,7 +19,9 @@ export type Camera = Point & { zoom: number };
 export type View = { width: number; height: number; scale: number; x: number; y: number };
 export type Box = { from: Point; to: Point };
 export type WorldRenderState = { layer?: WorldMapLayer; selectedGroup?: number | null; activeGroupId?: number | null;
-  previewKind?: "plan" | "defend" | "advance"; unitPositions?: ReadonlyMap<number, Point> };
+  previewKind?: "plan" | "defend" | "advance"; unitPositions?: ReadonlyMap<number, Point>;
+  /** Canonical-order subset from the controller's fog-aware viewport index. */
+  viewportUnits?: readonly WorldUnit[] };
 export function viewOf(width: number, height: number, camera: Camera): View {
   const scale = Math.min(width / WORLD_WIDTH, height / WORLD_HEIGHT) * camera.zoom;
   return { width, height, scale, x: width / 2 - camera.x * scale, y: height / 2 - camera.y * scale };
@@ -79,10 +81,19 @@ function countryShape(ctx: CanvasRenderingContext2D, drawing: CountryDrawing, fi
   if (fill) ctx.fill(); else ctx.stroke();
 }
 function activeWars(game: WorldGame) {
-  const alive = new Set(game.cities.map(city => city.owner));
-  for (const unit of game.units) if (unit.hp > 0) alive.add(unit.country);
-  return game.wars.filter(war => alive.has(war.a) && alive.has(war.b) &&
-    !game.countries[war.a]?.capitulated && !game.countries[war.b]?.capitulated && !ceasefireEndedWar(game, war));
+  const wars = game.wars.filter(war => !game.countries[war.a]?.capitulated &&
+    !game.countries[war.b]?.capitulated && !ceasefireEndedWar(game, war));
+  if (!wars.length) return wars;
+  const candidates = new Set(wars.flatMap(war => [war.a, war.b])), alive = new Set<string>();
+  // Almost every surviving country has cities. Only consult armies for an
+  // otherwise absent participant, such as a surviving force without land.
+  for (const city of game.cities) if (candidates.has(city.owner)) {
+    alive.add(city.owner); if (alive.size === candidates.size) break;
+  }
+  if (alive.size < candidates.size) for (const unit of game.units) if (unit.hp > 0 && candidates.has(unit.country)) {
+    alive.add(unit.country); if (alive.size === candidates.size) break;
+  }
+  return wars.filter(war => alive.has(war.a) && alive.has(war.b));
 }
 function enemyIds(game: WorldGame | null, viewer: string | undefined): Set<string> {
   const enemies = new Set<string>();
@@ -138,19 +149,21 @@ function presentedPosition(unit: WorldUnit, state: WorldRenderState): Point {
   return point && Number.isFinite(point.x) && Number.isFinite(point.y) && point.x >= 0 && point.y >= 0 &&
     point.x < WORLD_WIDTH && point.y < WORLD_HEIGHT ? point : unit;
 }
-function drawUnit(ctx: CanvasRenderingContext2D, unit: WorldUnit, color: string, scale: number, selected: boolean, position: Point = unit) {
-  const radius = Math.max(unit.kind === "aircraft" ? .22 : unit.kind === "heavy" ? .18 : .13,
-    (unit.kind === "aircraft" ? 8 : unit.kind === "heavy" ? 5.5 : 4.3) / scale);
-  if (selected || unit.pocketed) {
-    circle(ctx, position, radius + 3 / scale); ctx.strokeStyle = unit.pocketed ? "#ffba57" : "#ffffff";
-    ctx.lineWidth = 1.7 / scale; ctx.stroke();
-  }
+function unitRadius(kind: WorldUnit["kind"], scale: number): number {
+  return Math.max(kind === "aircraft" ? .22 : kind === "heavy" ? .18 : .13,
+    (kind === "aircraft" ? 8 : kind === "heavy" ? 5.5 : 4.3) / scale);
+}
+function unitAngle(unit: WorldUnit, position: Point): number {
+  if (unit.kind !== "aircraft" && unit.kind !== "artillery") return 0;
+  const target = unit.path[unit.waypoint] ?? (unit.order.mode === "move" ? unit.order.point : null);
+  return target ? Math.atan2(target.y - position.y, target.x - position.x) : 0;
+}
+function drawUnitIcon(ctx: CanvasRenderingContext2D, kind: WorldUnit["kind"], color: string,
+  scale: number, radius: number, position: Point, angle: number) {
   ctx.fillStyle = color; ctx.strokeStyle = INK; ctx.lineWidth = 1.2 / scale;
-  if (unit.kind === "aircraft" || unit.kind === "artillery") {
-    const target = unit.path[unit.waypoint] ?? (unit.order.mode === "move" ? unit.order.point : null);
-    const angle = target ? Math.atan2(target.y - position.y, target.x - position.x) : 0;
+  if (kind === "aircraft" || kind === "artillery") {
     ctx.save(); ctx.translate(position.x, position.y); ctx.rotate(angle); ctx.scale(radius, radius); ctx.lineWidth = 1.2 / (scale * radius);
-    if (unit.kind === "aircraft") {
+    if (kind === "aircraft") {
       ctx.save(); ctx.translate(.2, .3); plane(ctx); ctx.fillStyle = "#00000040"; ctx.fill(); ctx.restore();
       plane(ctx); ctx.fillStyle = color; ctx.fill(); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(.2, 0); ctx.lineTo(.55, 0); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = .12; ctx.stroke();
@@ -162,8 +175,54 @@ function drawUnit(ctx: CanvasRenderingContext2D, unit: WorldUnit, color: string,
     ctx.restore();
   } else {
     circle(ctx, position, radius); ctx.fill(); ctx.stroke();
-    if (unit.kind === "heavy") { circle(ctx, position, radius + 2 / scale); ctx.lineWidth = 1.5 / scale; ctx.stroke(); }
+    if (kind === "heavy") { circle(ctx, position, radius + 2 / scale); ctx.lineWidth = 1.5 / scale; ctx.stroke(); }
   }
+}
+type UnitSprite = { canvas: HTMLCanvasElement; half: number; size: number };
+/** Cache the unchanged 2D glyph, not its health, selection or tactical state.
+ * Each distinct visual has a bounded tiny surface; no army disappears at low
+ * zoom and no game/picking coordinates are quantized. */
+class UnitSprites {
+  private sprites = new Map<string, UnitSprite>();
+  paint(ctx: CanvasRenderingContext2D, unit: WorldUnit, color: string, scale: number,
+    ratio: number, position: Point): void {
+    const radius = unitRadius(unit.kind, scale) * scale;
+    const key = `${unit.kind}:${color}:${radius}:${ratio}`;
+    let sprite = this.sprites.get(key);
+    if (!sprite) {
+      // Include the aircraft shadow, artillery barrel and heavy outer ring.
+      const half = Math.ceil(radius * 1.5 + 4), size = half * 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = Math.ceil(size * ratio);
+      const paint = canvas.getContext("2d")!;
+      paint.setTransform(ratio, 0, 0, ratio, half * ratio, half * ratio);
+      drawUnitIcon(paint, unit.kind, color, 1, radius, { x: 0, y: 0 }, 0);
+      sprite = { canvas, half, size: canvas.width / ratio };
+      if (this.sprites.size >= 512) {
+        const oldest = this.sprites.keys().next().value!;
+        const retired = this.sprites.get(oldest)!;
+        retired.canvas.width = retired.canvas.height = 1; this.sprites.delete(oldest);
+      }
+      this.sprites.set(key, sprite);
+    }
+    const half = sprite.half / scale, size = sprite.size / scale;
+    if (unit.kind === "aircraft" || unit.kind === "artillery") {
+      ctx.save(); ctx.translate(position.x, position.y); ctx.rotate(unitAngle(unit, position));
+      ctx.drawImage(sprite.canvas, -half, -half, size, size); ctx.restore();
+    } else ctx.drawImage(sprite.canvas, position.x - half, position.y - half, size, size);
+  }
+  dispose() {
+    for (const sprite of this.sprites.values()) sprite.canvas.width = sprite.canvas.height = 1;
+    this.sprites.clear();
+  }
+}
+function drawUnit(ctx: CanvasRenderingContext2D, unit: WorldUnit, color: string, scale: number, selected: boolean, position: Point = unit, icon?: () => void) {
+  const radius = unitRadius(unit.kind, scale);
+  if (selected || unit.pocketed) {
+    circle(ctx, position, radius + 3 / scale); ctx.strokeStyle = unit.pocketed ? "#ffba57" : "#ffffff";
+    ctx.lineWidth = 1.7 / scale; ctx.stroke();
+  }
+  if (icon) icon(); else drawUnitIcon(ctx, unit.kind, color, scale, radius, position, unitAngle(unit, position));
   if (selected || unit.hp < units[unit.kind].hp) {
     const width = 16 / scale, y = position.y - radius - 5 / scale;
     ctx.fillStyle = INK; ctx.fillRect(position.x - width / 2, y, width, 2 / scale);
@@ -206,6 +265,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   let baseKey = "", overlayKey = "", miniKey = "", frontier: Path2D | null = null, fallbackFront: Point[][] = [], disposed = false;
   let overlayOwners: Uint16Array | null = null;
   let cachedPlanSignature = "", cachedPlans: Plan[] = [], nextOrderId = 0;
+  const unitSprites = new UnitSprites();
   const orderIds = new WeakMap<object, number>(), orderKeys = new WeakMap<object, string>();
   const groupPlans = new WeakMap<object, { line: readonly Point[]; count: number; plan: Plan }>();
   let previewPoints: readonly Point[] | null = null, previewCount = -1, previewPlan: Plan | null = null;
@@ -217,6 +277,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   let isolatedVisible: readonly WorldUnit[] | null = null, isolatedOwners: Uint16Array | null = null, isolatedRevision = -1;
   let isolatedTreaties: WorldGame["treaties"], isolated = new Set<number>();
   let overlayBoundsKey = "", minimapBounds: Bounds | null = null;
+  let miniVisible: readonly WorldUnit[] | null = null, miniPalette = "", miniHash = 0;
   // Online snapshots retain their canonical host player. Perspective is a
   // renderer concern, and the country-selection atlas remains neutral.
   const viewerFor = (game: WorldGame | null) => game ? viewCountry ?? game.player : undefined;
@@ -500,6 +561,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       -view.x / view.scale, -view.y / view.scale, view.width / view.scale, view.height / view.scale);
   }
   function plansFor(game: WorldGame, selected: ReadonlySet<number>) {
+    if (!selected.size) { cachedPlanSignature = ""; cachedPlans = []; return cachedPlans; }
     let signature = ""; const orders: Extract<WorldUnit["order"], { mode: "route" }>[] = [];
     for (const unit of game.units) if (unit.country === viewerFor(game) && selected.has(unit.id) && unit.order.mode === "route" &&
       worldUnitVisible(game, viewerFor(game)!, unit)) {
@@ -522,6 +584,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   function drawGroups(game: WorldGame, view: View, bounds: Bounds, visible: readonly WorldUnit[], state: WorldRenderState,
     totals: readonly WorldArmyTotalLabel[], isolated: ReadonlySet<number>): GroupBadge[] {
     const badges: GroupBadge[] = [];
+    if (!game.groups?.length) return badges;
     const viewer = viewerFor(game), byId = new Map(visible.filter(unit => unit.country === viewer).map(unit => [unit.id, unit]));
     const active = state.selectedGroup ?? state.activeGroupId;
     const groups = (game.groups ?? []).filter(group => group.country === viewer)
@@ -637,10 +700,13 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   }
   function minimap(game: WorldGame | null, view: View, enemies: ReadonlySet<string>) {
     if (!mini) return;
-    let hash = 0;
-    const visible = game ? visibleWorldUnits(game, viewerFor(game)!) : [];
-    for (const unit of visible) hash = Math.imul(hash ^ unit.id ^ Math.round(unit.x * 2) ^ (Math.round(unit.y * 2) << 10), 16777619);
-    const key = `${baseKey}:${Boolean(game?.options?.fog)}:${game?.id ?? "setup"}:${game?.revision ?? -1}:${hash}:${view.x.toFixed(1)}:${view.y.toFixed(1)}:${view.scale.toFixed(3)}:${view.width}:${view.height}`;
+    const visible = game ? visibleWorldUnits(game, viewerFor(game)!) : null;
+    if (miniVisible !== visible || miniPalette !== baseKey) {
+      miniVisible = visible; miniPalette = baseKey; miniHash = 0;
+      for (const unit of visible ?? []) if (unit.country === viewerFor(game) || enemies.has(unit.country))
+        miniHash = Math.imul(miniHash ^ unit.id ^ Math.round(unit.x * 2) ^ (Math.round(unit.y * 2) << 10), 16777619);
+    }
+    const key = `${baseKey}:${Boolean(game?.options?.fog)}:${game?.id ?? "setup"}:${game?.revision ?? -1}:${miniHash}:${view.x.toFixed(1)}:${view.y.toFixed(1)}:${view.scale.toFixed(3)}:${view.width}:${view.height}`;
     if (miniKey === key) return;
     miniKey = key;
     const map = mini.getContext("2d", { alpha: false })!;
@@ -648,7 +714,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     map.drawImage(base, 0, 0, WORLD_WIDTH, WORLD_HEIGHT);
     if (game) {
       map.drawImage(overlay, 0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-      for (const unit of visible) if (unit.country === viewerFor(game) || enemies.has(unit.country)) {
+      for (const unit of visible ?? []) if (unit.country === viewerFor(game) || enemies.has(unit.country)) {
         map.fillStyle = unitColor(unit.country, viewerFor(game), enemies); map.fillRect(unit.x - 1.6, unit.y - 1.6, 3.2, 3.2);
       }
     }
@@ -688,11 +754,15 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       const cards = frontCards(game, view, armyLabels, groupBadges);
       let painted = 0;
       for (const plan of plansFor(game, selected)) if (overlaps(plan.bounds, bounds)) { drawPlan(ctx, plan, view.scale, false); if (++painted >= 8) break; }
-      for (let layer = 0; layer < 2; layer++) for (const unit of visible) {
+      const viewportUnits = state.viewportUnits ?? visible;
+      const sprites = visible.length >= 64, ratio = Math.max(1, Math.min(2, canvas.width / Math.max(1, view.width)));
+      for (let layer = 0; layer < 2; layer++) for (const unit of viewportUnits) {
         if ((unit.kind === "aircraft") !== Boolean(layer)) continue;
         const point = presentedPosition(unit, state);
         if (!inside(point, bounds, 2)) continue;
-        drawUnit(ctx, unit, unitColor(unit.country, viewerFor(game), enemies), view.scale, unit.country === viewerFor(game) && selected.has(unit.id), point);
+        const color = unitColor(unit.country, viewerFor(game), enemies);
+        drawUnit(ctx, unit, color, view.scale, unit.country === viewerFor(game) && selected.has(unit.id), point,
+          sprites ? () => unitSprites.paint(ctx, unit, color, view.scale, ratio, point) : undefined);
         if (disconnected.has(unit.id)) {
           const x = point.x + 7 / view.scale, y = point.y - 7 / view.scale;
           ctx.beginPath(); ctx.moveTo(x, y - 3 / view.scale); ctx.lineTo(x + 3 / view.scale, y + 3 / view.scale);
@@ -754,13 +824,13 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       const { enemies } = paintMap(null, view, countryId); ctx.restore(); minimap(null, view, enemies);
     },
     dispose() {
-      disposed = true; base.width = base.height = overlay.width = overlay.height = 1;
+      disposed = true; unitSprites.dispose(); base.width = base.height = overlay.width = overlay.height = 1;
       backdrop.width = backdrop.height = decoration.width = decoration.height = labels.width = labels.height = 1;
       if (supplyRaster) supplyRaster.width = supplyRaster.height = 1;
       if (fogRaster) fogRaster.width = fogRaster.height = 1;
       supplyRaster = null; fogRaster = null; suppliedMap = null; fogUnits = null;
       overlayOwners = null;
-      frontierSections = null; minimapBounds = null;
+      frontierSections = null; minimapBounds = null; miniVisible = null;
       captureUnits = null; captureBins.clear(); isolatedVisible = null; isolatedOwners = null; isolated.clear();
       labelCityIds.length = labelCityOwners.length = 0;
       cachedPlans = []; fallbackFront = []; frontier = null; previewPlan = null; previewPoints = null;

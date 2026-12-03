@@ -15,12 +15,13 @@ import { visibleWorldUnits, worldPointVisible, worldUnitVisible } from "./visibi
 import { passageAllowed } from "./treaties";
 import { MAX_ARMY_GROUPS_PER_COUNTRY, MAX_WORLD_ARMY_GROUPS } from "./army-groups";
 import { worldCopy as copy } from "./copy";
+import { WorldPresentationIndex } from "./presentation";
 
 const STEP = .1;
-const FRAME = 1000 / 60;
+const FRAME = 1000 / 120;
 /** Keep the deadline's phase instead of resetting it to a jittery RAF timestamp.
- * The small tolerance accepts a slightly early 60Hz callback; 120Hz still skips
- * its intermediate callbacks. Missed frames never create a drawing backlog. */
+ * Both 60Hz and 120Hz displays use their available frames; faster displays are
+ * bounded at 120Hz. Missed frames never create a drawing backlog. */
 function frameDeadline() {
   let next = 0;
   return (now: number) => {
@@ -129,23 +130,26 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
   let frame = 0, previous = 0, accumulator = 0, published = 0, lastSave = performance.now(), dirty = true;
   const paintDue = frameDeadline();
   const unitPositions = new Map<number, Point>(), fromPositions = new Map<number, Pose>(), authorityPositions = new Map<number, Pose>();
+  const presentation = new WorldPresentationIndex();
+  const capturedIds = new Set<number>(), presentedIds = new Set<number>();
   let knownUnits = game.units, knownElapsed = game.elapsed, fromElapsed = game.elapsed;
   let snapshotAt = 0, snapshotDuration = 0, lastSnapshotAt = 0;
   const viewport = canvasViewport(canvas, camera, () => { dirty = true; }), view = viewport.view;
   const active = () => !disposed && !paused && !hidden && !document.hidden && !game.result;
+  const presentationUnits = () => presentation.query(visibleWorldUnits(game, player), view());
   function capture(target: Map<number, Pose>) {
-    const visible = new Set(visibleWorldUnits(game, player).map(unit => unit.id)), alive = new Set<number>();
-    for (const unit of game.units) if (unit.hp > 0) {
+    const alive = capturedIds; alive.clear();
+    for (const unit of presentationUnits()) if (unit.hp > 0) {
       alive.add(unit.id);
       const pose = target.get(unit.id);
-      const value = { x: unit.x, y: unit.y, country: unit.country, kind: unit.kind, visible: visible.has(unit.id) };
-      if (pose) Object.assign(pose, value); else target.set(unit.id, value);
+      if (pose) { pose.x = unit.x; pose.y = unit.y; pose.country = unit.country; pose.kind = unit.kind; pose.visible = true; }
+      else target.set(unit.id, { x: unit.x, y: unit.y, country: unit.country, kind: unit.kind, visible: true });
     }
     for (const id of target.keys()) if (!alive.has(id)) target.delete(id);
   }
   function resetPresentation() {
-    fromPositions.clear(); unitPositions.clear(); authorityPositions.clear();
-    for (const unit of game.units) if (unit.hp > 0) unitPositions.set(unit.id, { x: unit.x, y: unit.y });
+    fromPositions.clear(); unitPositions.clear(); authorityPositions.clear(); presentation.clear();
+    for (const unit of presentationUnits()) if (unit.hp > 0) unitPositions.set(unit.id, { x: unit.x, y: unit.y });
     capture(authorityPositions); knownUnits = game.units; knownElapsed = game.elapsed; fromElapsed = game.elapsed;
     snapshotAt = snapshotDuration = lastSnapshotAt = 0;
   }
@@ -156,7 +160,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
       resetPresentation(); return;
     }
     fromPositions.clear(); fromElapsed = knownElapsed;
-    for (const unit of game.units) {
+    for (const unit of presentationUnits()) {
       const prior = authorityPositions.get(unit.id), displayed = unitPositions.get(unit.id);
       if (unit.hp > 0 && prior && displayed && prior.country === unit.country && prior.kind === unit.kind) {
         fromPositions.set(unit.id, { ...prior, x: displayed.x, y: displayed.y });
@@ -168,15 +172,14 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
   }
   function present(now: number) {
     const alpha = Math.max(0, Math.min(1, simulate ? accumulator / STEP : snapshotDuration ? (now - snapshotAt) / snapshotDuration : 1));
-    const visible = new Set(visibleWorldUnits(game, player).map(unit => unit.id));
-    let living = 0;
-    for (const unit of game.units) if (unit.hp > 0) {
-      living++;
+    const alive = presentedIds; alive.clear();
+    for (const unit of presentationUnits()) if (unit.hp > 0) {
+      alive.add(unit.id);
       const before = fromPositions.get(unit.id);
       let x = unit.x, y = unit.y;
       // New/revealed armies and corrections snap to known coordinates. No
       // extrapolation, stale faction positions, or unseen movement is drawn.
-      if (before && before.country === unit.country && before.kind === unit.kind && before.visible && visible.has(unit.id) &&
+      if (before && before.country === unit.country && before.kind === unit.kind && before.visible &&
         dist(before, unit) <= units[unit.kind].speed * Math.max(STEP, game.elapsed - fromElapsed) * 1.5 + .25) {
         x = before.x + (unit.x - before.x) * alpha; y = before.y + (unit.y - before.y) * alpha;
         if (unit.country !== player && game.options?.fog && !worldPointVisible(game, player, { x, y })) { x = unit.x; y = unit.y; }
@@ -184,10 +187,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
       const at = unitPositions.get(unit.id);
       if (at) { at.x = x; at.y = y; } else unitPositions.set(unit.id, { x, y });
     }
-    if (unitPositions.size > living) {
-      const alive = new Set(game.units.filter(unit => unit.hp > 0).map(unit => unit.id));
-      for (const id of unitPositions.keys()) if (!alive.has(id)) unitPositions.delete(id);
-    }
+    for (const id of unitPositions.keys()) if (!alive.has(id)) unitPositions.delete(id);
   }
   const displayed = (unit: WorldUnit) => unitPositions.get(unit.id) ?? unit;
   resetPresentation();
@@ -305,7 +305,8 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
       present(now);
       flashes = flashes.filter(flash => flash.expires > game.elapsed).slice(-80);
       renderer.paint(game, viewOf(dimensions.width, dimensions.height, camera), picked, selectedCountry, box, preview, flashes,
-        { layer, activeGroupId: selectedGroupId, previewKind: drawMode ?? "plan", unitPositions }); dirty = false;
+        { layer, activeGroupId: selectedGroupId, previewKind: drawMode ?? "plan", unitPositions,
+          viewportUnits: presentationUnits() }); dirty = false;
     }
     frame = requestAnimationFrame(tick);
   }
@@ -323,6 +324,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
   let cooldowns = new Map(game.units.map(unit => [unit.id, unit.cooldown]));
   function refresh() {
     if (disposed) return;
+    presentation.clear();
     observeSnapshot(performance.now());
     // Guests visualize acknowledged firing without running combat or changing
     // authoritative health. A restored/paused snapshot never replays old sound.
@@ -387,6 +389,6 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
     declare(id: string) { if (active() && send({ kind: "declare", target: id })) { onMessage(copy.warDeclared); update(); } },
     sendToCity() { const city = game.cities.find(item => item.id === selectedCity); if (active() && city) move(city); },
     save,
-    dispose() { if (disposed) return; disposed = true; cancelAnimationFrame(frame); controller.abort(); viewport.dispose(); input.dispose(); audio.dispose(); renderer.dispose(); picked.clear(); unitPositions.clear(); fromPositions.clear(); authorityPositions.clear(); flashes = []; preview = []; },
+    dispose() { if (disposed) return; disposed = true; cancelAnimationFrame(frame); controller.abort(); viewport.dispose(); input.dispose(); audio.dispose(); renderer.dispose(); picked.clear(); unitPositions.clear(); fromPositions.clear(); authorityPositions.clear(); presentation.clear(); capturedIds.clear(); presentedIds.clear(); flashes = []; preview = []; },
   };
 }

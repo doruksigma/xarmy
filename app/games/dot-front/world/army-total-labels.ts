@@ -1,7 +1,7 @@
 import { formatSoldiers, soldiersInUnit } from "../manpower";
 import type { Point } from "../config";
 import { countries, cities, countryIndexById, ownerAt } from "./geography";
-import type { WorldGame } from "./types";
+import type { WorldGame, WorldUnit } from "./types";
 import type { View } from "./render";
 import { visibleWorldUnits } from "./visibility";
 import { worldCopy } from "./copy";
@@ -23,6 +23,42 @@ const overlaps = (a: WorldLabelBounds, b: WorldLabelBounds, padding = 0) =>
 type Geometry = { key: string; owners: Uint16Array; points: Map<string, Point[]> };
 type Layout = { key: string; labels: WorldArmyTotalLabel[]; elapsed: number; owners: Uint16Array };
 const geometries = new WeakMap<WorldGame, Geometry>(), layouts = new WeakMap<WorldGame, Layout>();
+type ArmySnapshot = { visible: readonly WorldUnit[]; all: Map<string, WorldUnit[]>; seen: Map<string, WorldUnit[]>;
+  obstacleKey: string; obstacles: WorldLabelBounds[] };
+const armySnapshots = new WeakMap<WorldGame, ArmySnapshot>();
+
+function armySnapshot(game: WorldGame, visible: readonly WorldUnit[]): ArmySnapshot {
+  const previous = armySnapshots.get(game);
+  if (previous?.visible === visible) return previous;
+  const group = (source: readonly WorldUnit[]) => {
+    const result = new Map<string, WorldUnit[]>();
+    for (const unit of source) {
+      let bucket = result.get(unit.country);
+      if (!bucket) { bucket = []; result.set(unit.country, bucket); }
+      bucket.push(unit);
+    }
+    return result;
+  };
+  const all = group(game.units), snapshot = { visible, all, seen: game.options?.fog ? group(visible) : all,
+    obstacleKey: "", obstacles: [] };
+  armySnapshots.set(game, snapshot); return snapshot;
+}
+
+function armyObstacles(snapshot: ArmySnapshot, view: View): readonly WorldLabelBounds[] {
+  const key = `${view.width}:${view.height}:${view.x}:${view.y}:${view.scale}`;
+  if (snapshot.obstacleKey === key) return snapshot.obstacles;
+  const obstacles: WorldLabelBounds[] = [], radius = Math.max(9, view.scale * .25);
+  for (const unit of snapshot.visible) {
+    if (unit.hp <= 0) continue;
+    const point = screenPoint(view, unit);
+    if (point.x + radius < 0 || point.x - radius > view.width || point.y + radius < 0 || point.y - radius - 6 > view.height) continue;
+    obstacles.push({ left: point.x - radius, right: point.x + radius, top: point.y - radius - 6, bottom: point.y + radius });
+  }
+  // Canonical visibility changes after movement, captures, diplomacy and
+  // snapshots. Extra display frames can reuse projection without resurveying
+  // every neutral formation. Health-dependent totals remain live below.
+  snapshot.obstacleKey = key; snapshot.obstacles = obstacles; return obstacles;
+}
 
 /** These are national totals, not visible-unit counts or front-sector sums. */
 export function worldArmyTotals(game: Pick<WorldGame, "units">): Map<string, number> {
@@ -74,9 +110,19 @@ export function worldArmyTotalLabels(game: WorldGame, view: View, viewer: string
   if (view.scale <= 0 || view.width < 120 || view.height < 80) return [];
   if (game.countries[viewer]?.capitulated) return [];
   if (!game.wars.some(war => war.a === viewer || war.b === viewer)) return [];
-  const allTotals = worldArmyTotals(game), alive = new Set(allTotals.keys());
   const visible = visibleWorldUnits(game, viewer);
-  const totals = game.options?.fog ? worldArmyTotals({ units: [...visible] }) : allTotals;
+  const snapshot = armySnapshot(game, visible), candidates = new Set([viewer]);
+  for (const war of game.wars) {
+    if (ceasefireEndedWar(game, war)) continue;
+    const enemy = war.a === viewer ? war.b : war.b === viewer ? war.a : null;
+    if (enemy && !game.countries[enemy]?.capitulated) candidates.add(enemy);
+  }
+  const alive = new Set<string>(), totals = new Map<string, number>();
+  for (const country of candidates) {
+    if (snapshot.all.get(country)?.some(unit => unit.hp > 0)) alive.add(country);
+    for (const unit of snapshot.seen.get(country) ?? []) if (unit.hp > 0)
+      totals.set(country, (totals.get(country) ?? 0) + soldiersInUnit(unit));
+  }
   for (const city of game.cities) alive.add(city.owner);
   if (!alive.has(viewer)) return [];
   const enemies = new Set<string>();
@@ -95,13 +141,7 @@ export function worldArmyTotalLabels(game: WorldGame, view: View, viewer: string
     (country === viewer || !game.options?.fog || totals.has(country))).sort((a, b) =>
     priority(a) - priority(b) || (area.get(b) ?? 0) - (area.get(a) ?? 0) || a.localeCompare(b));
   const key = `${game.id}:${Boolean(game.options?.fog)}:${view.width}:${view.height}:${view.x}:${view.y}:${view.scale}:${viewer}:${selectedEnemy ?? ""}:${order.map(country => `${country}/${formatSoldiers(totals.get(country) ?? 0).length}`).join(",")}`;
-  const obstacles: WorldLabelBounds[] = [];
-  for (const unit of visible) {
-    if (unit.hp <= 0) continue;
-    const point = screenPoint(view, unit), radius = Math.max(9, view.scale * .25);
-    if (point.x + radius < 0 || point.x - radius > view.width || point.y + radius < 0 || point.y - radius - 6 > view.height) continue;
-    obstacles.push({ left: point.x - radius, right: point.x + radius, top: point.y - radius - 6, bottom: point.y + radius });
-  }
+  const obstacles = armyObstacles(snapshot, view);
   const cached = layouts.get(game);
   if (cached?.key === key && cached.owners === game.territory && cached.labels.length && game.elapsed >= cached.elapsed &&
     (cached.labels.length === order.length && cached.labels.every(label => label.clearOfUnits) || game.elapsed - cached.elapsed < .5) &&

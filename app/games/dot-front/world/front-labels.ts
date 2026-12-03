@@ -15,7 +15,7 @@ export type WorldFrontAvoidance = WorldLabelBounds & { weight?: number };
 type FrontPoint = Point & { section: number };
 type FrontAssignment = { unit: WorldUnit; section: number; own: boolean };
 type FrontCache = { sections: readonly WorldFrontSection[]; viewer: string; alive: string;
-  relevant: readonly WorldFrontSection[]; bins: Map<string, FrontPoint[]>;
+  relevant: readonly WorldFrontSection[]; participants: Set<string>; bins: Map<string, FrontPoint[]>;
   visible: readonly WorldUnit[] | null; assignments: FrontAssignment[] };
 const caches = new WeakMap<WorldGame, FrontCache>(), countryNames = new Map(countries.map(country => [country.id, country.name]));
 const BIN = 8;
@@ -26,8 +26,22 @@ const overlaps = (a: WorldLabelBounds, b: WorldLabelBounds) => a.left < b.right 
  * the canonical visibility list; hidden movement cannot move cards or totals. */
 export function worldFrontStrengths(game: WorldGame, viewer: string): WorldFrontStrength[] {
   if (game.countries[viewer]?.capitulated || !game.wars.some(war => war.a === viewer || war.b === viewer)) return [];
-  const alive = new Set(game.cities.map(city => city.owner));
-  for (const unit of game.units) if (unit.hp > 0) alive.add(unit.country);
+  // Only countries on this viewer's wars can contribute a card. Cities usually
+  // establish all of them without reading every neutral army on the planet.
+  const candidates = new Set([viewer]);
+  for (const war of game.wars) {
+    const other = war.a === viewer ? war.b : war.b === viewer ? war.a : null;
+    if (other && !game.countries[other]?.capitulated) candidates.add(other);
+  }
+  const alive = new Set<string>();
+  for (const city of game.cities) {
+    if (candidates.has(city.owner)) alive.add(city.owner);
+    if (alive.size === candidates.size) break;
+  }
+  if (alive.size < candidates.size) for (const unit of game.units) {
+    if (unit.hp > 0 && candidates.has(unit.country)) alive.add(unit.country);
+    if (alive.size === candidates.size) break;
+  }
   if (!alive.has(viewer)) return [];
   const signature = [...alive].sort().join(","), sections = worldFrontSections(game), visible = visibleWorldUnits(game, viewer);
   let cache = caches.get(game);
@@ -41,11 +55,12 @@ export function worldFrontStrengths(game: WorldGame, viewer: string): WorldFront
         bucket.push({ x: point.x, y: point.y, section: index });
       }
     });
-    cache = { sections, viewer, alive: signature, relevant, bins, visible: null, assignments: [] }; caches.set(game, cache);
+    cache = { sections, viewer, alive: signature, relevant, participants: new Set(relevant.flatMap(section => [section.a, section.b])), bins, visible: null, assignments: [] }; caches.set(game, cache);
   }
   if (cache.visible !== visible) {
     cache.visible = visible; cache.assignments = [];
     for (const unit of visible) {
+      if (!cache.participants.has(unit.country)) continue;
       const reach = unit.kind === "aircraft" || unit.kind === "artillery" ? 10 : 6;
       let distance = reach * reach, chosen = -1;
       const left = Math.floor((unit.x - reach) / BIN), right = Math.floor((unit.x + reach) / BIN);

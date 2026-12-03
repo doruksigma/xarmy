@@ -4,7 +4,7 @@ import { units } from "../config";
 import { COLS, ROWS, countryIndexById } from "./geography";
 import type { WorldGame, WorldUnit } from "./types";
 import { worldFrontLabels, worldFrontStrengths } from "./front-labels";
-import { invalidateWorldVisibility } from "./visibility";
+import { invalidateWorldVisibility, visibleWorldUnits } from "./visibility";
 import type { View } from "./render";
 
 function army(id: number, country: string, x: number, y: number, hp = units.light.hp): WorldUnit {
@@ -34,6 +34,20 @@ test("real front sectors count each living nearby formation once, scale HP, and 
   game.units[0].hp *= 2; assert.deepEqual(game, before, "counting and placement never issue orders or mutate the campaign");
   game.units[2].x = 109; invalidateWorldVisibility(game);
   assert.deepEqual(total(game), { own: 25_000, hostile: 7_500 }, "a reserve joins the count only after physically reaching the front");
+});
+
+test("front strength lookup never surveys thousands of unrelated visible neutral positions", () => {
+  const game = campaign();
+  game.cities = ["germany", "france"].map(owner => ({ id: owner, name: owner, owner, home: owner, x: 109, y: 72,
+    terrain: "plains", port: false, capturing: null, progress: 0, production: 0 }));
+  let reads = 0;
+  game.units = [army(1, "germany", 109, 72), army(2, "france", 111, 72),
+    ...Array.from({ length: 5000 }, (_, index) => ({ ...army(index + 3, "turkey", 120, 80), get x() { reads++; return 120; } }))];
+  visibleWorldUnits(game, "germany"); reads = 0;
+  assert.deepEqual(total(game), { own: 10_000, hostile: 10_000 });
+  assert.equal(reads, 0, "neutral formations never enter the nearest-front search");
+  game.units[0].hp /= 2;
+  assert.deepEqual(total(game), { own: 5_000, hostile: 10_000 }, "cached assignment still uses live friendly health");
 });
 
 test("fog front counts ignore unseen troops and hidden movement without leaking a reserve or enemy sector", () => {

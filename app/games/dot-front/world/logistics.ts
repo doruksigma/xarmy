@@ -233,6 +233,38 @@ export function worldSupplied(game: WorldGame, unit: WorldUnit): boolean {
   return false;
 }
 
+/** A synchronous phase shares one political/supply snapshot. The caller must
+ * create a new reader after territory, cities or diplomacy change. Positions
+ * are read from each argument, including candidate retreat positions; nothing
+ * is keyed only by a soldier ID. Standalone public queries remain live. */
+export function createWorldSupplyReader(game: WorldGame): (unit: WorldUnit) => boolean {
+  let graph: Graph | undefined, lookup: CityLookup | undefined;
+  const reaches = new Map<string, Reach>(), air = new Map<string, boolean>();
+  return unit => {
+    const own = countryIndexById.get(unit.country);
+    if (unit.hp <= 0 || !own || game.countries[unit.country]?.capitulated) return false;
+    graph ??= graphFor(game);
+    let reach = reaches.get(unit.country);
+    if (!reach) { reach = reachFor(game, unit.country, graph); reaches.set(unit.country, reach); }
+    if (unit.kind !== "aircraft") {
+      let cell = worldCell(unit);
+      if (cell < 0) return false;
+      if (!game.territory[cell]) cell = localCell(unit, game.territory, own, 1);
+      return cell >= 0 && Boolean(reach.reached[graph.labels[cell]]);
+    }
+    const known = air.get(unit.country); if (known !== undefined) return known;
+    lookup ??= cityLookup(game);
+    if (reach.base?.owner === unit.country && lookup.byId.get(reach.base.id) === reach.base) { air.set(unit.country, true); return true; }
+    reach.base = undefined;
+    for (const city of game.cities) {
+      if (city.owner !== unit.country) continue;
+      const cell = localCell(city, game.territory, own, 1);
+      if (cell >= 0 && reach.reached[graph.labels[cell]]) { reach.base = city; air.set(unit.country, true); return true; }
+    }
+    air.set(unit.country, false); return false;
+  };
+}
+
 /** Connected ground clusters through precisely the requested owners. This
  * reuses the political component graph, never floods another full atlas.
  * A cluster is not a supply promise: separately rooted colonies stay distinct,
