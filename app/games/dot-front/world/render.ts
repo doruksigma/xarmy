@@ -7,7 +7,7 @@ import { worldArmyTotalLabels } from "./army-total-labels";
 import type { WorldArmyTotalLabel } from "./army-total-labels";
 import { visibleWorldUnits, worldPointVisible, worldUnitVisible } from "./visibility";
 import { formatSoldiers, soldiersInUnit } from "../manpower";
-import { worldSupplied, worldSupplyMap } from "./logistics";
+import { createWorldSupplyReader, worldSupplyMap } from "./logistics";
 import { worldCopy } from "./copy";
 import { worldFrontSections } from "./fronts";
 import type { WorldFrontSection } from "./fronts";
@@ -21,7 +21,11 @@ export type Box = { from: Point; to: Point };
 export type WorldRenderState = { layer?: WorldMapLayer; selectedGroup?: number | null; activeGroupId?: number | null;
   previewKind?: "plan" | "defend" | "advance"; unitPositions?: ReadonlyMap<number, Point>;
   /** Canonical-order subset from the controller's fog-aware viewport index. */
-  viewportUnits?: readonly WorldUnit[] };
+  viewportUnits?: readonly WorldUnit[];
+  /** Authoritative local-worker supply results for this applied snapshot. */
+  suppliedIds?: ReadonlySet<number>;
+  /** Trusted local-worker delta; a missed baseline always falls back to a scan. */
+  territoryChanges?: { previousRevision: number; revision: number; indices: Uint32Array } };
 export function viewOf(width: number, height: number, camera: Camera): View {
   const scale = Math.min(width / WORLD_WIDTH, height / WORLD_HEIGHT) * camera.zoom;
   return { width, height, scale, x: width / 2 - camera.x * scale, y: height / 2 - camera.y * scale };
@@ -31,6 +35,7 @@ type Bounds = { left: number; top: number; right: number; bottom: number };
 type GroupBadge = { text: string; color: string; x: number; y: number; width: number; height: number; warning?: string };
 const WORLD = { width: WORLD_WIDTH, height: WORLD_HEIGHT };
 const OCEAN = "#234c5d", BLUE = "#3700ff", RED = "#ff0000", INK = "#14252a", PAPER = "#f3e8c8";
+const FULL_MORALE_DETAIL_LIMIT = 600;
 const countryById = new Map(countries.map(country => [country.id, country]));
 const capitalIds = new Set(countries.map(country => country.capital));
 const atlasCityById = new Map(atlasCities.map(city => [city.id, city]));
@@ -179,13 +184,14 @@ function drawUnitIcon(ctx: CanvasRenderingContext2D, kind: WorldUnit["kind"], co
   }
 }
 type UnitSprite = { canvas: HTMLCanvasElement; half: number; size: number };
+type UnitProjection = { a: number; d: number; e: number; f: number };
 /** Cache the unchanged 2D glyph, not its health, selection or tactical state.
  * Each distinct visual has a bounded tiny surface; no army disappears at low
  * zoom and no game/picking coordinates are quantized. */
 class UnitSprites {
   private sprites = new Map<string, UnitSprite>();
   paint(ctx: CanvasRenderingContext2D, unit: WorldUnit, color: string, scale: number,
-    ratio: number, position: Point): void {
+    ratio: number, position: Point, projection: UnitProjection): void {
     const radius = unitRadius(unit.kind, scale) * scale;
     const key = `${unit.kind}:${color}:${radius}:${ratio}`;
     let sprite = this.sprites.get(key);
@@ -206,9 +212,16 @@ class UnitSprites {
       this.sprites.set(key, sprite);
     }
     const half = sprite.half / scale, size = sprite.size / scale;
-    if (unit.kind === "aircraft" || unit.kind === "artillery") {
-      ctx.save(); ctx.translate(position.x, position.y); ctx.rotate(unitAngle(unit, position));
-      ctx.drawImage(sprite.canvas, -half, -half, size, size); ctx.restore();
+    const angle = unitAngle(unit, position);
+    if (angle !== 0) {
+      const cosine = Math.cos(angle), sine = Math.sin(angle);
+      // Only the transform changes here. Avoid copying/restoring the complete
+      // native Canvas state for every gun/plane; the two matrices are exactly
+      // the former world × translation × rotation and unchanged world matrix.
+      ctx.setTransform(projection.a * cosine, projection.d * sine, -projection.a * sine, projection.d * cosine,
+        projection.e + projection.a * position.x, projection.f + projection.d * position.y);
+      ctx.drawImage(sprite.canvas, -half, -half, size, size);
+      ctx.setTransform(projection.a, 0, 0, projection.d, projection.e, projection.f);
     } else ctx.drawImage(sprite.canvas, position.x - half, position.y - half, size, size);
   }
   dispose() {
@@ -216,13 +229,205 @@ class UnitSprites {
     this.sprites.clear();
   }
 }
-function drawUnit(ctx: CanvasRenderingContext2D, unit: WorldUnit, color: string, scale: number, selected: boolean, position: Point = unit, icon?: () => void) {
+type Body = { unit: WorldUnit; point: Point; color: string; stationary: boolean };
+function stationaryBody(unit: WorldUnit, point: Point): boolean {
+  if (point.x !== unit.x || point.y !== unit.y || unit.path[unit.waypoint]) return false;
+  // Ground formations may retain a move/attack order after consuming a path.
+  if (unit.kind !== "aircraft") return true;
+  return unit.order.mode === "hold" || unit.order.mode === "move" &&
+    Math.abs(unit.order.point.x - unit.x) <= 1e-8 && Math.abs(unit.order.point.y - unit.y) <= 1e-8;
+}
+function visibleMorale(unit: WorldUnit, selected: boolean, scale: number): number | undefined {
+  // The cache only runs for crowded views, where ordinary unselected morale
+  // is hidden. Only values that actually change pixels invalidate this layer.
+  return scale >= 12 && unit.morale !== undefined && (selected || unit.morale < 35)
+    ? Math.max(0, Math.min(100, unit.morale)) : undefined;
+}
+function visibleEntrenchment(unit: WorldUnit, scale: number): number | undefined {
+  return scale >= 12 && unit.kind !== "aircraft" && (unit.entrenchment ?? 0) > 0 ? Math.min(1, unit.entrenchment!) : undefined;
+}
+type BodyStamp = { id: number; kind: WorldUnit["kind"]; x: number; y: number; angle: number; color: string };
+type BodyLayer = { canvas: HTMLCanvasElement; members: BodyStamp[] };
+type DetailStamp = { id: number; kind: WorldUnit["kind"]; x: number; y: number; hp: number;
+  morale: number | undefined; entrenchment: number | undefined; selected: boolean; pocketed: boolean; disconnected: boolean };
+const BODY_CACHE_MINIMUM = 1000, BODY_CACHE_PIXELS = 8 * 1024 * 1024;
+
+
+type LayerBounds = { left: number; top: number; right: number; bottom: number };
+const RASTER_TILE = 128;
+function layerBounds(kind: WorldUnit["kind"], x: number, y: number, angle: number, scale: number,
+  projection: UnitProjection, detail = false): LayerBounds {
+  const radius = unitRadius(kind, scale);
+  const reach = detail ? Math.max(radius + 8 / scale, 12 / scale)
+    : Math.ceil(radius * scale * 1.5 + 4) / scale * (Math.abs(Math.cos(angle)) + Math.abs(Math.sin(angle)));
+  const centerX = projection.e + projection.a * x, centerY = projection.f + projection.d * y;
+  return { left: Math.floor(centerX - projection.a * reach - 2), top: Math.floor(centerY - projection.d * reach - 2),
+    right: Math.ceil(centerX + projection.a * reach + 2), bottom: Math.ceil(centerY + projection.d * reach + 2) };
+}
+/** Dirty tiles share one pixel-aligned clip. Edge-crossing icons draw once, in
+ * original static order, and old bounds clear deaths and departed formations. */
+function repaintLayer<T extends { id: number }>(ctx: CanvasRenderingContext2D, previous: readonly T[],
+  bodies: readonly Body[], first: number, end: number, width: number, height: number, projection: UnitProjection,
+  matches: (old: T, body: Body) => boolean, oldBounds: (old: T) => LayerBounds,
+  newBounds: (body: Body) => LayerBounds, draw: (body: Body) => void) {
+  const columns = Math.ceil(width / RASTER_TILE), rows = Math.ceil(height / RASTER_TILE), dirty = new Set<number>();
+  const visit = (box: LayerBounds, visitor: (key: number) => boolean): boolean => {
+    if (box.right <= 0 || box.bottom <= 0 || box.left >= width || box.top >= height) return false;
+    const left = Math.max(0, Math.floor(box.left / RASTER_TILE)), top = Math.max(0, Math.floor(box.top / RASTER_TILE));
+    const right = Math.min(columns - 1, Math.floor((box.right - 1) / RASTER_TILE));
+    const bottom = Math.min(rows - 1, Math.floor((box.bottom - 1) / RASTER_TILE));
+    for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) if (visitor(y * columns + x)) return true;
+    return false;
+  };
+  const mark = (box: LayerBounds) => visit(box, key => { dirty.add(key); return false; });
+  let full = previous.length === 0;
+  if (!full) {
+    const old = new Map(previous.map(stamp => [stamp.id, stamp]));
+    for (let index = first; index < end; index++) {
+      const body = bodies[index]; if (!body.stationary) continue;
+      const stamp = old.get(body.unit.id);
+      if (!stamp || !matches(stamp, body)) { if (stamp) mark(oldBounds(stamp)); mark(newBounds(body)); }
+      old.delete(body.unit.id);
+    }
+    for (const stamp of old.values()) mark(oldBounds(stamp));
+    if (dirty.size === 0) return;
+    full = dirty.size >= columns * rows * .6;
+  }
+  if (!full) ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (!full) {
+    ctx.beginPath();
+    for (const key of dirty) {
+      const x = key % columns * RASTER_TILE, y = Math.floor(key / columns) * RASTER_TILE;
+      ctx.rect(x, y, Math.min(RASTER_TILE, width - x), Math.min(RASTER_TILE, height - y));
+    }
+    ctx.clip();
+  }
+  ctx.clearRect(0, 0, width, height);
+  ctx.setTransform(projection.a, 0, 0, projection.d, projection.e, projection.f);
+  for (let index = first; index < end; index++) {
+    const body = bodies[index];
+    if (body.stationary && (full || visit(newBounds(body), key => dirty.has(key)))) draw(body);
+  }
+  if (!full) ctx.restore();
+}
+
+/** Two viewport-sized body layers replace thousands of unchanged sprite blits.
+ * Moving formations paint above stationary formations within their ground/air
+ * class. Health, morale, selection and all tactical marks always remain live. */
+class StationaryBodies {
+  private layers: (BodyLayer | undefined)[] = [];
+  private details: { canvas: HTMLCanvasElement; members: DetailStamp[]; supply: boolean } | undefined;
+  private view = "";
+  private cacheAllowed = false;
+  paint(ctx: CanvasRenderingContext2D, bodies: readonly Body[], sprites: UnitSprites, scale: number, ratio: number,
+    projection: UnitProjection, width: number, height: number) {
+    const direct = (body: Body, context = ctx) => sprites.paint(context, body.unit, body.color, scale, ratio, body.point, projection);
+    const view = `${projection.a}:${projection.d}:${projection.e}:${projection.f}:${width}:${height}:${ratio}`;
+    this.cacheAllowed = bodies.length > BODY_CACHE_MINIMUM && view === this.view && width * height * 3 <= BODY_CACHE_PIXELS;
+    if (!this.cacheAllowed) {
+      this.dispose(); this.view = view; for (const body of bodies) direct(body); return;
+    }
+    let first = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      let end = first;
+      while (end < bodies.length && Number(bodies[end].unit.kind === "aircraft") === pass) end++;
+      let layer = this.layers[pass], count = 0, current = Boolean(layer);
+      for (let index = first; index < end; index++) {
+        const body = bodies[index]; if (!body.stationary) continue;
+        const old = layer?.members[count]; count++;
+        if (!old || old.id !== body.unit.id || old.kind !== body.unit.kind || old.color !== body.color ||
+          old.x !== body.point.x || old.y !== body.point.y || old.angle !== unitAngle(body.unit, body.point)) current = false;
+      }
+      if (layer?.members.length !== count) current = false;
+      if (count === 0) {
+        if (layer) { layer.canvas.width = layer.canvas.height = 1; this.layers[pass] = undefined; }
+      } else {
+        if (!layer) {
+          const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
+          layer = { canvas, members: [] }; this.layers[pass] = layer;
+        }
+        if (!current) {
+          const paint = layer.canvas.getContext("2d")!;
+          repaintLayer(paint, layer.members, bodies, first, end, width, height, projection,
+            (old, body) => old.kind === body.unit.kind && old.color === body.color && old.x === body.point.x &&
+              old.y === body.point.y && old.angle === unitAngle(body.unit, body.point),
+            old => layerBounds(old.kind, old.x, old.y, old.angle, scale, projection),
+            body => layerBounds(body.unit.kind, body.point.x, body.point.y, unitAngle(body.unit, body.point), scale, projection),
+            body => direct(body, paint));
+          let member = 0;
+          for (let index = first; index < end; index++) {
+            const body = bodies[index]; if (!body.stationary) continue;
+            const stamp = layer.members[member] ?? (layer.members[member] = {} as BodyStamp);
+            stamp.id = body.unit.id; stamp.kind = body.unit.kind; stamp.color = body.color;
+            stamp.x = body.point.x; stamp.y = body.point.y; stamp.angle = unitAngle(body.unit, body.point); member++;
+          }
+          layer.members.length = member;
+        }
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(layer.canvas, 0, 0);
+        ctx.setTransform(projection.a, 0, 0, projection.d, projection.e, projection.f);
+      }
+      for (let index = first; index < end; index++) if (!bodies[index].stationary) direct(bodies[index]);
+      first = end;
+    }
+  }
+  paintDetails(ctx: CanvasRenderingContext2D, bodies: readonly Body[], selected: ReadonlySet<number>, viewer: string,
+    disconnected: ReadonlySet<number>, supply: boolean, scale: number, projection: UnitProjection, width: number, height: number,
+    draw: (context: CanvasRenderingContext2D, body: Body) => void) {
+    if (!this.cacheAllowed) { for (const body of bodies) draw(ctx, body); return; }
+    let layer = this.details, count = 0, current = Boolean(layer && layer.supply === supply);
+    for (const body of bodies) {
+      if (!body.stationary) continue;
+      const { unit, point } = body, old = layer?.members[count]; count++;
+      if (!old || old.id !== unit.id || old.kind !== unit.kind || old.x !== point.x || old.y !== point.y || old.hp !== unit.hp ||
+        old.morale !== visibleMorale(unit, unit.country === viewer && selected.has(unit.id), scale) ||
+        old.entrenchment !== visibleEntrenchment(unit, scale) || old.pocketed !== unit.pocketed ||
+        old.selected !== (unit.country === viewer && selected.has(unit.id)) || old.disconnected !== disconnected.has(unit.id)) current = false;
+    }
+    if (layer?.members.length !== count) current = false;
+    if (count) {
+      if (!layer) {
+        const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
+        layer = { canvas, members: [], supply }; this.details = layer;
+      }
+      if (!current) {
+        const paint = layer.canvas.getContext("2d")!;
+        repaintLayer(paint, layer.members, bodies, 0, bodies.length, width, height, projection,
+          (old, body) => layer!.supply === supply && old.kind === body.unit.kind && old.x === body.point.x && old.y === body.point.y &&
+            old.hp === body.unit.hp && old.morale === visibleMorale(body.unit, body.unit.country === viewer && selected.has(body.unit.id), scale) &&
+            old.entrenchment === visibleEntrenchment(body.unit, scale) && old.pocketed === body.unit.pocketed &&
+            old.selected === (body.unit.country === viewer && selected.has(body.unit.id)) && old.disconnected === disconnected.has(body.unit.id),
+          old => layerBounds(old.kind, old.x, old.y, 0, scale, projection, true),
+          body => layerBounds(body.unit.kind, body.point.x, body.point.y, 0, scale, projection, true), body => draw(paint, body));
+        let member = 0;
+        for (const body of bodies) {
+          if (!body.stationary) continue;
+          const { unit, point } = body, stamp = layer.members[member] ?? (layer.members[member] = {} as DetailStamp);
+          stamp.id = unit.id; stamp.kind = unit.kind; stamp.x = point.x; stamp.y = point.y; stamp.hp = unit.hp;
+          stamp.morale = visibleMorale(unit, unit.country === viewer && selected.has(unit.id), scale);
+          stamp.entrenchment = visibleEntrenchment(unit, scale); stamp.pocketed = unit.pocketed;
+          stamp.selected = unit.country === viewer && selected.has(unit.id); stamp.disconnected = disconnected.has(unit.id); member++;
+        }
+        layer.members.length = member; layer.supply = supply;
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(layer.canvas, 0, 0);
+      ctx.setTransform(projection.a, 0, 0, projection.d, projection.e, projection.f);
+    } else if (layer) { layer.canvas.width = layer.canvas.height = 1; this.details = undefined; }
+    for (const body of bodies) if (!body.stationary) draw(ctx, body);
+  }
+  dispose() {
+    for (const layer of this.layers) if (layer) layer.canvas.width = layer.canvas.height = 1;
+    if (this.details) this.details.canvas.width = this.details.canvas.height = 1;
+    this.details = undefined; this.layers.length = 0; this.view = ""; this.cacheAllowed = false;
+  }
+}
+function drawUnitDetails(ctx: CanvasRenderingContext2D, unit: WorldUnit, scale: number, selected: boolean, position: Point = unit,
+  normalMorale = true) {
   const radius = unitRadius(unit.kind, scale);
   if (selected || unit.pocketed) {
     circle(ctx, position, radius + 3 / scale); ctx.strokeStyle = unit.pocketed ? "#ffba57" : "#ffffff";
     ctx.lineWidth = 1.7 / scale; ctx.stroke();
   }
-  if (icon) icon(); else drawUnitIcon(ctx, unit.kind, color, scale, radius, position, unitAngle(unit, position));
   if (selected || unit.hp < units[unit.kind].hp) {
     const width = 16 / scale, y = position.y - radius - 5 / scale;
     ctx.fillStyle = INK; ctx.fillRect(position.x - width / 2, y, width, 2 / scale);
@@ -235,7 +440,7 @@ function drawUnit(ctx: CanvasRenderingContext2D, unit: WorldUnit, color: string,
         -Math.PI / 2 + Math.PI * 2 * Math.max(0, Math.min(1, unit.entrenchment!)));
       ctx.strokeStyle = "#d9bb81"; ctx.lineWidth = 2 / scale; ctx.setLineDash([3 / scale, 2 / scale]); ctx.stroke(); ctx.setLineDash([]);
     }
-    if (unit.morale !== undefined && (selected || unit.morale < 99)) {
+    if (unit.morale !== undefined && (selected || unit.morale < 35 || normalMorale && unit.morale < 99)) {
       const width = 16 / scale, y = position.y + radius + 4 / scale, fraction = Math.max(0, Math.min(1, unit.morale / 100));
       ctx.fillStyle = INK; ctx.fillRect(position.x - width / 2, y, width, 2 / scale);
       ctx.fillStyle = fraction < .35 ? "#f18e75" : "#6ed8c1"; ctx.fillRect(position.x - width / 2, y, width * fraction, 2 / scale);
@@ -263,9 +468,10 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   let paletteKey = "", palette: number[][] = [];
   let frontierSections: readonly WorldFrontSection[] | null = null, frontierEnemies = "";
   let baseKey = "", overlayKey = "", miniKey = "", frontier: Path2D | null = null, fallbackFront: Point[][] = [], disposed = false;
-  let overlayOwners: Uint16Array | null = null;
+  let overlayOwners: Uint16Array | null = null, overlayRevision = -1;
   let cachedPlanSignature = "", cachedPlans: Plan[] = [], nextOrderId = 0;
   const unitSprites = new UnitSprites();
+  const stationaryBodies = new StationaryBodies(), bodies: Body[] = [];
   const orderIds = new WeakMap<object, number>(), orderKeys = new WeakMap<object, string>();
   const groupPlans = new WeakMap<object, { line: readonly Point[]; count: number; plan: Plan }>();
   let previewPoints: readonly Point[] | null = null, previewCount = -1, previewPlan: Plan | null = null;
@@ -276,6 +482,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   const captureBins = new Map<number, WorldUnit[]>(), captureColumns = Math.ceil(WORLD_WIDTH / 2) + 2;
   let isolatedVisible: readonly WorldUnit[] | null = null, isolatedOwners: Uint16Array | null = null, isolatedRevision = -1;
   let isolatedTreaties: WorldGame["treaties"], isolated = new Set<number>();
+  let isolatedSupply: ReadonlySet<number> | undefined;
   let overlayBoundsKey = "", minimapBounds: Bounds | null = null;
   let miniVisible: readonly WorldUnit[] | null = null, miniPalette = "", miniHash = 0;
   // Online snapshots retain their canonical host player. Perspective is a
@@ -316,7 +523,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     baseContext.strokeStyle = "#263c35b5"; baseContext.lineWidth = .34;
     for (const drawing of drawings) countryShape(baseContext, drawing, false);
   }
-  function updateTerritory(game: WorldGame, enemies: ReadonlySet<string>) {
+  function updateTerritory(game: WorldGame, enemies: ReadonlySet<string>, changes?: WorldRenderState["territoryChanges"]) {
     const sections = worldFrontSections(game), enemyKey = [...enemies].sort().join(",");
     if (frontierSections !== sections || frontierEnemies !== enemyKey) {
       frontierSections = sections; frontierEnemies = enemyKey;
@@ -330,14 +537,17 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     }
     const key = `${game.id}:${game.revision}:${baseKey}`;
     if (overlayKey === key && overlayOwners === game.territory) return;
-    const reset = !overlayKey || !overlayKey.startsWith(`${game.id}:`);
+    const reset = !overlayKey || !overlayKey.startsWith(`${game.id}:`) || paletteKey !== baseKey;
     if (paletteKey !== baseKey) {
       paletteKey = baseKey;
       palette = countries.map(country => hexRgb(layerColor(country.id, viewerFor(game), enemies)));
     }
     let left = COLS, top = ROWS, right = 0, bottom = 0;
     const owners = game.territory;
-    for (let index = 0; index < owners.length; index++) {
+    const indices = !reset && overlayOwners === owners && changes?.previousRevision === overlayRevision &&
+      changes.revision === game.revision ? changes.indices : undefined;
+    for (let offset = 0, length = indices ? indices.length : owners.length; offset < length; offset++) {
+      const index = indices ? indices[offset] : offset;
       const owner = owners[index], changed = reset || previousOwners[index] !== owner;
       if (!changed) continue;
       const x = index % COLS, y = (index / COLS) | 0;
@@ -352,7 +562,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       }
     }
     if (right > left && bottom > top) overlayContext.putImageData(overlayImage, 0, 0, left, top, right - left, bottom - top);
-    overlayKey = key; overlayOwners = game.territory;
+    overlayKey = key; overlayOwners = game.territory; overlayRevision = game.revision;
   }
   function drawRaster(ctx: CanvasRenderingContext2D, source: HTMLCanvasElement, bounds: Bounds) {
     const width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
@@ -481,11 +691,15 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     }
     return false;
   }
-  function ownIsolation(game: WorldGame, visible: readonly WorldUnit[]): ReadonlySet<number> {
-    if (isolatedVisible === visible && isolatedOwners === game.territory && isolatedRevision === game.revision && isolatedTreaties === game.treaties) return isolated;
+  function ownIsolation(game: WorldGame, visible: readonly WorldUnit[], suppliedIds?: ReadonlySet<number>): ReadonlySet<number> {
+    if (isolatedVisible === visible && isolatedOwners === game.territory && isolatedRevision === game.revision && isolatedTreaties === game.treaties && isolatedSupply === suppliedIds) return isolated;
     isolated = new Set<number>();
-    for (const unit of visible) if (unit.country === viewerFor(game) && unit.kind !== "aircraft" && !worldSupplied(game, unit)) isolated.add(unit.id);
+    // One paint observes one authoritative state. Share its connection graph
+    // and country reach instead of revalidating every city for every soldier.
+    const supplied = suppliedIds ? (unit: WorldUnit) => suppliedIds.has(unit.id) : createWorldSupplyReader(game);
+    for (const unit of visible) if (unit.country === viewerFor(game) && unit.kind !== "aircraft" && !supplied(unit)) isolated.add(unit.id);
     isolatedVisible = visible; isolatedOwners = game.territory; isolatedRevision = game.revision; isolatedTreaties = game.treaties;
+    isolatedSupply = suppliedIds;
     return isolated;
   }
   function drawCaptureProgress(game: WorldGame, view: View, bounds: Bounds, enemies: ReadonlySet<string>) {
@@ -721,9 +935,10 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     map.strokeStyle = "#fff2bf"; map.lineWidth = WORLD_WIDTH / mini.width;
     map.strokeRect(-view.x / view.scale, -view.y / view.scale, view.width / view.scale, view.height / view.scale);
   }
-  function paintMap(game: WorldGame | null, view: View, countryId: string | null, armyLabels: readonly WorldArmyTotalLabel[] = []) {
+  function paintMap(game: WorldGame | null, view: View, countryId: string | null, armyLabels: readonly WorldArmyTotalLabel[] = [],
+    changes?: WorldRenderState["territoryChanges"]) {
     const enemies = enemiesFor(game), bounds = boundsOf(view);
-    updateBase(game, enemies); if (game) updateTerritory(game, enemies);
+    updateBase(game, enemies); if (game) updateTerritory(game, enemies, changes);
     updateViewports(game, view, bounds, countryId, enemies, armyLabels);
     ctx.setTransform(canvas.width / Math.max(1, view.width), 0, 0, canvas.height / Math.max(1, view.height), 0, 0);
     ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
@@ -747,33 +962,60 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       if (disposed) return;
       mapLayer = state.layer ?? "political";
       const armyLabels = worldArmyTotalLabels(game, view, viewerFor(game)!, countryId, armyAnchors);
-      const { enemies, bounds } = paintMap(game, view, countryId, armyLabels);
+      const { enemies, bounds } = paintMap(game, view, countryId, armyLabels, state.territoryChanges);
       const visible = visibleWorldUnits(game, viewerFor(game)!);
-      const disconnected = ownIsolation(game, visible);
+      const disconnected = ownIsolation(game, visible, state.suppliedIds);
       const groupBadges = drawGroups(game, view, bounds, visible, state, armyLabels, disconnected);
       const cards = frontCards(game, view, armyLabels, groupBadges);
       let painted = 0;
       for (const plan of plansFor(game, selected)) if (overlaps(plan.bounds, bounds)) { drawPlan(ctx, plan, view.scale, false); if (++painted >= 8) break; }
       const viewportUnits = state.viewportUnits ?? visible;
       const sprites = visible.length >= 64, ratio = Math.max(1, Math.min(2, canvas.width / Math.max(1, view.width)));
+      const projection: UnitProjection = { a: canvas.width / Math.max(1, view.width) * view.scale,
+        d: canvas.height / Math.max(1, view.height) * view.scale, e: canvas.width / Math.max(1, view.width) * view.x,
+        f: canvas.height / Math.max(1, view.height) * view.y };
+      let onScreenArmies = 0;
       for (let layer = 0; layer < 2; layer++) for (const unit of viewportUnits) {
         if ((unit.kind === "aircraft") !== Boolean(layer)) continue;
         const point = presentedPosition(unit, state);
         if (!inside(point, bounds, 2)) continue;
         const color = unitColor(unit.country, viewerFor(game), enemies);
-        drawUnit(ctx, unit, color, view.scale, unit.country === viewerFor(game) && selected.has(unit.id), point,
-          sprites ? () => unitSprites.paint(ctx, unit, color, view.scale, ratio, point) : undefined);
+        const body = bodies[onScreenArmies];
+        if (body) { body.unit = unit; body.point = point; body.color = color; body.stationary = stationaryBody(unit, point); }
+        else bodies.push({ unit, point, color, stationary: stationaryBody(unit, point) });
+        onScreenArmies++;
+      }
+      bodies.length = onScreenArmies;
+      if (sprites) stationaryBodies.paint(ctx, bodies, unitSprites, view.scale, ratio, projection, canvas.width, canvas.height);
+      else {
+        stationaryBodies.dispose();
+        for (const body of bodies) drawUnitIcon(ctx, body.unit.kind, body.color, view.scale,
+          unitRadius(body.unit.kind, view.scale), body.point, unitAngle(body.unit, body.point));
+      }
+      // Keep textures in one pass and live tactical marks in the next. Alternating
+      // drawImage/fillRect for thousands of armies repeatedly flushes Canvas's
+      // native pipeline. Every formation remains represented; tactical indicators
+      // stay current and readable above neighboring bodies.
+      stationaryBodies.paintDetails(ctx, bodies, selected, viewerFor(game)!, disconnected, mapLayer === "supply",
+        view.scale, projection, canvas.width, canvas.height, (detailsContext, { unit, point }) => {
+        // Thousands of ordinary morale bars obscure the battlefield and force
+        // costly solid fills. Crowded views retain every formation, selected
+        // detail, wounded health bar and critical warning; ordinary morale is
+        // still available immediately by selecting that army or zooming in.
+        drawUnitDetails(detailsContext, unit, view.scale, unit.country === viewerFor(game) && selected.has(unit.id), point,
+          onScreenArmies <= FULL_MORALE_DETAIL_LIMIT);
         if (disconnected.has(unit.id)) {
           const x = point.x + 7 / view.scale, y = point.y - 7 / view.scale;
-          ctx.beginPath(); ctx.moveTo(x, y - 3 / view.scale); ctx.lineTo(x + 3 / view.scale, y + 3 / view.scale);
-          ctx.lineTo(x - 3 / view.scale, y + 3 / view.scale); ctx.closePath();
-          ctx.fillStyle = "#ffba57"; ctx.strokeStyle = INK; ctx.lineWidth = 1 / view.scale; ctx.fill(); ctx.stroke();
+          detailsContext.beginPath(); detailsContext.moveTo(x, y - 3 / view.scale); detailsContext.lineTo(x + 3 / view.scale, y + 3 / view.scale);
+          detailsContext.lineTo(x - 3 / view.scale, y + 3 / view.scale); detailsContext.closePath();
+          detailsContext.fillStyle = "#ffba57"; detailsContext.strokeStyle = INK; detailsContext.lineWidth = 1 / view.scale;
+          detailsContext.fill(); detailsContext.stroke();
           if (mapLayer === "supply") {
-            ctx.strokeStyle = "#ffba57"; ctx.lineWidth = 2 / view.scale;
-            ctx.strokeRect(point.x - 8 / view.scale, point.y - 8 / view.scale, 16 / view.scale, 16 / view.scale);
+            detailsContext.strokeStyle = "#ffba57"; detailsContext.lineWidth = 2 / view.scale;
+            detailsContext.strokeRect(point.x - 8 / view.scale, point.y - 8 / view.scale, 16 / view.scale, 16 / view.scale);
           }
         }
-      }
+      });
       for (const flash of flashes) {
         if (flash.expires <= game.elapsed || !inside(flash.from, bounds, 2) && !inside(flash.to, bounds, 2)) continue;
         if (game.options?.fog && (!worldPointVisible(game, viewerFor(game)!, flash.from) || !worldPointVisible(game, viewerFor(game)!, flash.to))) continue;
@@ -824,14 +1066,14 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       const { enemies } = paintMap(null, view, countryId); ctx.restore(); minimap(null, view, enemies);
     },
     dispose() {
-      disposed = true; unitSprites.dispose(); base.width = base.height = overlay.width = overlay.height = 1;
+      disposed = true; stationaryBodies.dispose(); bodies.length = 0; unitSprites.dispose(); base.width = base.height = overlay.width = overlay.height = 1;
       backdrop.width = backdrop.height = decoration.width = decoration.height = labels.width = labels.height = 1;
       if (supplyRaster) supplyRaster.width = supplyRaster.height = 1;
       if (fogRaster) fogRaster.width = fogRaster.height = 1;
       supplyRaster = null; fogRaster = null; suppliedMap = null; fogUnits = null;
       overlayOwners = null;
       frontierSections = null; minimapBounds = null; miniVisible = null;
-      captureUnits = null; captureBins.clear(); isolatedVisible = null; isolatedOwners = null; isolated.clear();
+      captureUnits = null; captureBins.clear(); isolatedVisible = null; isolatedOwners = null; isolatedSupply = undefined; isolated.clear();
       labelCityIds.length = labelCityOwners.length = 0;
       cachedPlans = []; fallbackFront = []; frontier = null; previewPlan = null; previewPoints = null;
     },

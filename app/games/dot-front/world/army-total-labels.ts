@@ -1,6 +1,6 @@
 import { formatSoldiers, soldiersInUnit } from "../manpower";
 import type { Point } from "../config";
-import { countries, cities, countryIndexById, ownerAt } from "./geography";
+import { countries, cities, countryIndexById, ownerAt, worldCell } from "./geography";
 import type { WorldGame, WorldUnit } from "./types";
 import type { View } from "./render";
 import { visibleWorldUnits } from "./visibility";
@@ -20,7 +20,8 @@ const worldPoint = (view: View, point: Point): Point => ({ x: (point.x - view.x)
 const screenPoint = (view: View, point: Point): Point => ({ x: point.x * view.scale + view.x, y: point.y * view.scale + view.y });
 const overlaps = (a: WorldLabelBounds, b: WorldLabelBounds, padding = 0) =>
   a.left < b.right + padding && a.right > b.left - padding && a.top < b.bottom + padding && a.bottom > b.top - padding;
-type Geometry = { key: string; owners: Uint16Array; points: Map<string, Point[]> };
+type Geometry = { key: string; viewKey: string; owners: Uint16Array; points: Map<string, Point[]>;
+  samples: { cell: number; owner: number }[] };
 type Layout = { key: string; labels: WorldArmyTotalLabel[]; elapsed: number; owners: Uint16Array };
 const geometries = new WeakMap<WorldGame, Geometry>(), layouts = new WeakMap<WorldGame, Layout>();
 type ArmySnapshot = { visible: readonly WorldUnit[]; all: Map<string, WorldUnit[]>; seen: Map<string, WorldUnit[]>;
@@ -68,15 +69,28 @@ export function worldArmyTotals(game: Pick<WorldGame, "units">): Map<string, num
 }
 
 function geometry(game: WorldGame, view: View, anchors: readonly WorldArmyAnchor[]): Geometry {
-  const key = `${game.id}:${game.revision}:${view.width}:${view.height}:${view.x}:${view.y}:${view.scale}`;
+  const viewKey = `${game.id}:${view.width}:${view.height}:${view.x}:${view.y}:${view.scale}`, key = `${viewKey}:${game.revision}`;
   const cached = geometries.get(game);
   if (cached?.key === key && cached.owners === game.territory) return cached;
+  // Worldwide battles often change territory far outside this camera. Check
+  // only the exact cells used by this layout before allocating and sorting its
+  // 1,536 screen samples again. Local ownership and replacement snapshots still
+  // rebuild immediately; validation of each final label footprint stays live.
+  if (cached?.viewKey === viewKey && cached.owners === game.territory &&
+    cached.samples.every(sample => (sample.cell < 0 ? 0 : game.territory[sample.cell] ?? 0) === sample.owner)) {
+    cached.key = key; return cached;
+  }
+  const samples: Geometry["samples"] = [];
+  const sampleOwner = (point: Point) => {
+    const cell = worldCell(point), owner = cell < 0 ? 0 : game.territory[cell] ?? 0;
+    samples.push({ cell, owner }); return owner;
+  };
   const points = new Map<string, Point[]>(), sums = new Map<string, Point & { count: number }>();
   // At most 1536 samples, even at global zoom. Never scan the 712,800-cell
   // political raster just to place text, and do no work for offscreen land.
   for (let row = 0; row < 32; row++) for (let col = 0; col < 48; col++) {
     const point = { x: (col + .5) * view.width / 48, y: (row + .5) * view.height / 32 };
-    const index = ownerAt(game.territory, worldPoint(view, point)), country = countries[index - 1]?.id;
+    const index = sampleOwner(worldPoint(view, point)), country = countries[index - 1]?.id;
     if (!country) continue;
     let group = points.get(country); if (!group) { group = []; points.set(country, group); }
     group.push(point);
@@ -84,7 +98,7 @@ function geometry(game: WorldGame, view: View, anchors: readonly WorldArmyAnchor
     sum.x += point.x; sum.y += point.y; sum.count++; sums.set(country, sum);
   }
   const addAnchor = (country: string, source: Point | undefined) => {
-    if (!source || ownerAt(game.territory, source) !== countryIndexById.get(country)) return;
+    if (!source || sampleOwner(source) !== countryIndexById.get(country)) return;
     const point = screenPoint(view, source);
     if (point.x < 0 || point.x > view.width || point.y < 0 || point.y > view.height) return;
     let group = points.get(country); if (!group) { group = []; points.set(country, group); }
@@ -97,9 +111,9 @@ function geometry(game: WorldGame, view: View, anchors: readonly WorldArmyAnchor
   for (const [country, group] of points) {
     const sum = sums.get(country), center = sum ? { x: sum.x / sum.count, y: sum.y / sum.count } : group[0];
     group.sort((a, b) => (a.x - center.x) ** 2 + (a.y - center.y) ** 2 - (b.x - center.x) ** 2 - (b.y - center.y) ** 2 || a.y - b.y || a.x - b.x);
-    if (ownerAt(game.territory, worldPoint(view, center)) === countryIndexById.get(country)) group.unshift(center);
+    if (sampleOwner(worldPoint(view, center)) === countryIndexById.get(country)) group.unshift(center);
   }
-  const result = { key, owners: game.territory, points }; geometries.set(game, result); return result;
+  const result = { key, viewKey, owners: game.territory, points, samples }; geometries.set(game, result); return result;
 }
 
 /** White totals appear only during the viewer's own active wars: the viewer

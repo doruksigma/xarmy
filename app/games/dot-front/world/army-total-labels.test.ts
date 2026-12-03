@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { units } from "../config";
 import { worldArmyTotalLabels, worldArmyTotals } from "./army-total-labels";
-import { countries, cities, countryIndexById, initialOwners, ownerAt } from "./geography";
+import { countries, cities, countryIndexById, initialOwners, ownerAt, worldCell } from "./geography";
 import { toWorld, viewOf } from "./render";
 import type { WorldGame, WorldUnit } from "./types";
 import { invalidateWorldVisibility } from "./visibility";
@@ -86,6 +86,26 @@ test("camera changes and same-clock territory-array replacement cannot leave tot
   for (const label of labels) assert.equal(ownerAt(match.territory, toWorld(view, label)), french);
   const remote = viewOf(390, 540, { x: 450, y: 180, zoom: 20 });
   assert.equal(worldArmyTotalLabels(match, remote, "germany", "france").length, 0, "offscreen owned territories have no stale counters");
+});
+
+test("distant occupation reuses label sampling while a local ownership change rebuilds the same placement as a fresh snapshot", () => {
+  const match = game(); match.units = [army(1, "germany", 289, 72), army(2, "france", 274, 80)];
+  match.wars = [{ a: "germany", b: "france", at: 0 }];
+  const view = viewOf(960, 600, { x: 283, y: 77, zoom: 14 });
+  const german = countryIndexById.get("germany")!, french = countryIndexById.get("france")!;
+  let anchorReads = 0;
+  const anchors = [{ country: "germany", area: 100, get x() { anchorReads++; return 289; }, y: 72 }];
+  const initial = worldArmyTotalLabels(match, view, "germany", "france", anchors);
+  assert.ok(initial.length); anchorReads = 0;
+  match.territory[worldCell({ x: 500.25, y: 250.25 })] = german; match.revision++;
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france", anchors), initial);
+  assert.equal(anchorReads, 0, "far-away occupation does not reproject or sort this camera's sample geometry");
+  for (let cell = 0; cell < match.territory.length; cell++) if (match.territory[cell] === german) match.territory[cell] = french;
+  match.revision++;
+  const updated = worldArmyTotalLabels(match, view, "germany", "france", anchors);
+  assert.ok(anchorReads > 0, "changed local sample ownership rebuilds geometry immediately");
+  assert.deepEqual(updated, worldArmyTotalLabels(structuredClone(match), view, "germany", "france", anchors));
+  assert.deepEqual(updated.map(label => label.country), ["france"]);
 });
 
 test("global country totals remain bounded, prioritize the viewer and never overlap each other", () => {

@@ -7,6 +7,7 @@ import { MAX_WORLD_BODY_BYTES, MAX_WORLD_RESPONSE_BYTES, packWorld, replaceWorld
 import type { WorldRoomAccess, WorldRoomAction, WorldRoomSession, WorldRoomView, WorldQueuedCommand } from "./online-types";
 import { WORLD_ONLINE_SESSION_KEY } from "./online-types";
 import { countryIndexById } from "./geography";
+import { getWorldSimulationAuthority } from "./authority-registry";
 
 const BASE = "/api/dot-front/world/rooms";
 const REQUEST_TIMEOUT = 4000;
@@ -160,6 +161,8 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
   let room: WorldRoomView | null = null, game: WorldGame | null = null, guestApplied = 0, nextGuestSeq = 0, displayedSeq = -1;
   let retryUpload: Extract<WorldRoomAction, { action: "sync" }> | undefined;
   let outbox: WorldQueuedCommand[] = [];
+  let authorityEpoch = 0, guestQueued = 0, authorityFailure: unknown;
+  let authorityPending = Promise.resolve();
   type PendingAction = { value: ControlAction; resolve(): void; reject(reason: unknown): void };
   const actions: PendingAction[] = [];
   let activeAction: PendingAction | undefined;
@@ -172,16 +175,49 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
   const restore = (snapshot: WorldGame) => {
     // Both roles keep the attached object stable. The guest's view country is
     // UI state, never a rewrite of the host's canonical game.player identity.
-    if (game) replaceWorldSnapshot(game, snapshot); else game = snapshot;
+    if (game) {
+      replaceWorldSnapshot(game, snapshot);
+      // Reset the worker generation synchronously after replacing its mirror.
+      // Late replies from unpublished history cannot resurrect that history.
+      getWorldSimulationAuthority(game)?.replace();
+    } else game = snapshot;
     callbacks.replaceSnapshot?.(game);
+  };
+  const resetAuthorityPending = () => {
+    authorityEpoch++; guestQueued = guestApplied;
+    authorityPending = Promise.resolve(); authorityFailure = undefined;
+  };
+  const authorityCommand = (country: string, command: WorldCommand, applied?: () => void): boolean => {
+    const authority = game && getWorldSimulationAuthority(game);
+    if (!authority) return false;
+    const epoch = authorityEpoch;
+    let execution: Promise<boolean>;
+    try { execution = authority.command(country, command); }
+    catch (error) { execution = Promise.reject(error); }
+    // Enqueue immediately so host input and guest input keep their true order.
+    // Completion/acknowledgement is serialized even for out-of-order adapters.
+    // A valid stale-target no-op still counts as an applied intent.
+    authorityPending = Promise.all([authorityPending, execution]).then(() => {
+      if (!disposed && epoch === authorityEpoch) applied?.();
+    });
+    void authorityPending.catch(error => {
+      if (disposed || epoch !== authorityEpoch || authorityFailure !== undefined) return;
+      authorityFailure = error ?? new Error("Oyun işlemi tamamlanamadı.");
+      failures++; recoverWithHeartbeat = true;
+      report("reconnecting", "Oyun işlemi tamamlanamadı; son onaylı durum yükleniyor."); wake();
+    });
+    return true;
   };
   const applyGuest = () => {
     if (session.role !== "host" || !game || !room?.guestCountry || room.paused || room.status !== "playing") return;
     for (const queued of [...room.commands].sort((a, b) => a.seq - b.seq)) {
-      if (queued.seq <= guestApplied) continue;
-      if (queued.seq !== guestApplied + 1) break;
-      applyWorldCommand(game, room.guestCountry, queued.command); // Stale/dead targets are acknowledged no-ops.
-      guestApplied = queued.seq;
+      if (queued.seq <= guestQueued) continue;
+      if (queued.seq !== guestQueued + 1) break;
+      guestQueued = queued.seq;
+      if (!authorityCommand(room.guestCountry, queued.command, () => { guestApplied = queued.seq; })) {
+        applyWorldCommand(game, room.guestCountry, queued.command); // Stale/dead targets are acknowledged no-ops.
+        guestApplied = queued.seq;
+      }
     }
   };
   const receive = (next: WorldRoomView, sent?: Extract<WorldRoomAction, { action: "sync" }>, ownCheckpointedControl = false) => {
@@ -205,7 +241,9 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
     const previousPending = outbox.length;
     outbox = outbox.filter(command => command.seq > next.guestSeq);
     if (outbox.length && outbox.length < previousPending) urgent = true;
-    if (initial || rejectedUpload || changedControl || recovered) guestApplied = next.ack;
+    if (initial || rejectedUpload || changedControl || recovered) {
+      guestApplied = next.ack; resetAuthorityPending();
+    }
     retryUpload = undefined;
     recoverWithHeartbeat = false;
     // Pause/control is delivered before replacing or applying a state snapshot.
@@ -236,7 +274,7 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
       requestTimer = undefined; abort = undefined;
     }
   };
-  const sync = (): Extract<WorldRoomAction, { action: "sync" }> => {
+  const sync = async (): Promise<Extract<WorldRoomAction, { action: "sync" }>> => {
     const body: Extract<WorldRoomAction, { action: "sync" }> = { action: "sync", present: environment.visible() };
     // A lost response may have committed this exact upload. Reuse it until the
     // server replies instead of silently changing the payload under the same seq.
@@ -248,10 +286,29 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
     if (session.role === "guest" && body.present) {
       if (outbox.length) body.commands = outbox.slice(0, 32).map(entry => ({ seq: entry.seq, command: structuredClone(entry.command) }));
     } else if (game && room?.status === "playing" && !room.paused && body.present) {
-      try { body.snapshot = packWorld(game); }
+      const authority = getWorldSimulationAuthority(game), epoch = authorityEpoch;
+      let checkpointAck = guestApplied;
+      try {
+        if (authority) {
+          await authorityPending;
+          await authority.flush();
+          if (disposed || !environment.visible() || epoch !== authorityEpoch || authority !== getWorldSimulationAuthority(game)) {
+            return { action: "sync", present: environment.visible() };
+          }
+          // Freeze ack before asynchronous packing: later completions must
+          // never be acknowledged by an older simulation checkpoint.
+          checkpointAck = guestApplied;
+          body.snapshot = authority.pack ? await authority.pack() : packWorld(game);
+        } else body.snapshot = packWorld(game);
+      }
       catch { throw new RelayError("Dünya kaydı oda sınırını aştı veya doğrulanamadı; oyun duraklatıldı.", 413); }
+      // A flush can span browser events. Hiding/disposal/replacement must not
+      // publish the packet that was started before that lifecycle change.
+      if (disposed || !environment.visible() || epoch !== authorityEpoch || authority !== getWorldSimulationAuthority(game)) {
+        return { action: "sync", present: environment.visible() };
+      }
       body.snapshotSeq = room.snapshotSeq + 1;
-      body.ack = guestApplied; body.controlVersion = room.controlVersion;
+      body.ack = checkpointAck; body.controlVersion = room.controlVersion;
     }
     return body;
   };
@@ -276,7 +333,8 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
         // A speed change may span RAFs; an exactly acknowledged own control
         // must not rewind those later frames or replay already applied inputs.
         try {
-          const checkpoint = sync();
+          const checkpoint = await sync();
+          if (disposed) return;
           if (checkpoint.snapshot) {
             retryUpload = checkpoint;
             const next = await request(checkpoint);
@@ -292,7 +350,8 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
           retryUpload = undefined;
         }
       }
-      body = action?.value ?? sync();
+      body = action?.value ?? await sync();
+      if (disposed) return;
       if (session.role === "host" && body.action === "sync" && body.snapshot) retryUpload = body;
       const next = await request(body);
       if (!disposed) receive(next, body.action === "sync" ? body : undefined,
@@ -344,7 +403,9 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
     command(command) {
       if (disposed || closed || failures || !room || room.status !== "playing" || room.paused || !game ||
         !environment.visible() || !isWorldCommand(command) || !canApplyWorldCommand(game, room.country, command)) return;
-      if (session.role === "host") applyWorldCommand(game, room.country, command);
+      if (session.role === "host") {
+        if (!authorityCommand(room.country, command)) applyWorldCommand(game, room.country, command);
+      }
       else {
         if (outbox.length >= 64) { report("reconnecting", "Komutlar gönderilmeyi bekliyor."); return; }
         outbox.push({ seq: ++nextGuestSeq, command: structuredClone(command) });
@@ -369,6 +430,7 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
       activeAction?.reject(new Error("Oda bağlantısı kapalı."));
       for (const action of actions.splice(0)) action.reject(new Error("Oda bağlantısı kapalı."));
       outbox = []; game = null;
+      resetAuthorityPending();
     },
   };
 }

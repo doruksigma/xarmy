@@ -51,9 +51,17 @@ function indexFor(game: WorldGame): FrontIndex {
  * just to receive this hint. Replacements, pockets, capitulations and missed
  * revisions safely rebuild on the next query instead of retaining stale edges. */
 export function updateWorldFrontCells(game: WorldGame, changedCells: Iterable<number>): void {
+  updateWorldFrontCellsSince(game, changedCells, game.revision - 1);
+}
+
+/** A worker snapshot may batch several political revisions. Its delta must
+ * include every final cell difference since baseRevision. Reuse a matching
+ * edge index without rescanning the world; missed/replaced bases still rebuild.
+ */
+export function updateWorldFrontCellsSince(game: WorldGame, changedCells: Iterable<number>, baseRevision: number): void {
   const current = indexes.get(game);
   if (!current) return;
-  if (current.territory !== game.territory || game.revision !== current.revision + 1) {
+  if (current.territory !== game.territory || current.revision !== baseRevision || game.revision <= baseRevision) {
     if (current.territory !== game.territory || game.revision !== current.revision) indexes.delete(game);
     return;
   }

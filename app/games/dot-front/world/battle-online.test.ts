@@ -11,6 +11,13 @@ import type { WorldCommand } from "./commands";
 import { worldCopy as copy } from "./copy";
 import { cities, countries, countryIndexById, initialOwners, worldCell } from "./geography";
 import type { WorldGame, WorldUnit } from "./types";
+import { applyWorldCommand } from "./commands";
+import { stepWorld, summaryWorld, WORLD_STEP } from "./engine";
+import { worldSupplied } from "./logistics";
+import { createWorldSnapshotEncoder } from "./simulation-snapshot";
+import type { WorldSimulationPort } from "./simulation-client";
+import type { WorldSimulationRequest, WorldSimulationResponse } from "./simulation-runtime";
+import { visibleWorldUnits } from "./visibility";
 
 // Controlled DOM/RAF integration checks. These do not replace browser or device QA.
 class Surface extends EventTarget {
@@ -117,6 +124,24 @@ function battle(t: TestContext, options: WorldBattleOptions = {}) {
     tap(point: Point, extra: Record<string, unknown> = {}) { pointer("pointerdown", point, extra); pointer("pointerup", point, extra); } };
 }
 const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} differs from ${expected}`);
+
+test("dense touch views reduce backing pixels without changing picking and restore detail with hysteresis", t => {
+  const f = battle(t);
+  Object.assign(navigator, { maxTouchPoints: 5 });
+  const selected = f.game.units[0], start = { x: selected.x, y: selected.y };
+  f.game.units = [selected, ...Array.from({ length: 2500 }, (_, index) =>
+    army(index + 10, ["germany", "france", "uk", "italy", "ussr"][index % 5], "light", -2))];
+  f.runFrame(100);
+  assert.equal(f.canvas.width, Math.round(f.canvas.clientWidth * .75));
+  assert.equal(f.canvas.height, Math.round(f.canvas.clientHeight * .75));
+  f.tap(start, { pointerType: "touch" }); assert.equal(f.latest().selectedCount, 1);
+  f.game.units = f.game.units.slice(0, 2100); f.controller.refresh(); f.runFrame(200);
+  assert.equal(f.canvas.width, Math.round(f.canvas.clientWidth * .75), "edge fluctuations retain the current quality level");
+  f.game.units = f.game.units.slice(0, 1700); f.controller.refresh(); f.runFrame(300);
+  assert.equal(f.canvas.width, f.canvas.clientWidth, "less crowded views recover normal touch resolution");
+  f.tap(start, { pointerType: "touch" }); assert.equal(f.latest().selectedCount, 1);
+  assert.deepEqual({ x: selected.x, y: selected.y }, start); assert.equal(f.game.elapsed, 0);
+});
 
 test("world guest RAF renders and pans but never advances authoritative time, recruitment or aircraft health", t => {
   const f = battle(t), before = structuredClone(f.game);
@@ -507,4 +532,111 @@ test("stationary country preview remeasures only after resize and repaints a DPR
   canvas.clientWidth = 390; canvas.clientHeight = 520;
   for (const observer of env.observers) observer.notify(); env.runFrame(300);
   assert.equal(canvas.width, 390); assert.equal(canvas.height, 520);
+});
+
+/** Keep the existing compact campaign fixture: the real worker initialization
+ * validator is covered by simulation-runtime.test. Here the real step, command
+ * and snapshot implementations run behind an asynchronous browser-like port. */
+class BattleWorker extends Surface implements WorldSimulationPort {
+  readonly requests: WorldSimulationRequest[] = [];
+  readonly waiting: WorldSimulationRequest[] = [];
+  private authority?: WorldGame;
+  private encoder = createWorldSnapshotEncoder();
+  private paused = true;
+  private viewer = "";
+  terminated = 0;
+  postMessage(value: unknown) { const request = structuredClone(value) as WorldSimulationRequest; this.requests.push(request); this.waiting.push(request); }
+  terminate() { this.terminated++; }
+  process(): WorldSimulationResponse {
+    const request = this.waiting.shift(); assert.ok(request);
+    assert.notEqual(request.kind, "pack");
+    if (request.kind === "init") {
+      this.authority = request.game; this.encoder = createWorldSnapshotEncoder(); this.viewer = request.viewer ?? request.game.player;
+      this.paused = request.paused !== false;
+    }
+    const game = this.authority!; assert.ok(game);
+    if ("paused" in request && request.paused !== undefined) this.paused = request.paused;
+    const commands = "commands" in request ? (request.commands ?? []).map(item => ({ id: item.id, applied: applyWorldCommand(game, item.actor, item.command) })) : [];
+    const shots: Parameters<typeof stepWorld>[2] = [];
+    let steps = 0;
+    if (request.kind === "step" && !this.paused) for (; steps < request.steps && !game.result; steps++) stepWorld(game, WORLD_STEP, shots);
+    const encoded = this.encoder.encode(game, request.kind === "init");
+    return structuredClone({ kind: "state", generation: request.generation, requestId: request.requestId,
+      packet: encoded.packet, shots, commands, steps, paused: this.paused,
+      visibleIds: visibleWorldUnits(game, this.viewer).map(unit => unit.id),
+      suppliedIds: game.units.filter(unit => unit.country === this.viewer && unit.hp > 0 && worldSupplied(game, unit)).map(unit => unit.id),
+      summary: summaryWorld(game, new Set(), this.viewer) }, { transfer: encoded.transfer });
+  }
+  async deliver(response: WorldSimulationResponse) { await Promise.resolve(); this.emit("message", { data: response }); await Promise.resolve(); }
+  async next() { await this.deliver(this.process()); }
+}
+
+test("an in-flight worker step cannot block 120 camera frames or cause main-thread simulation", async t => {
+  const worker = new BattleWorker(), f = battle(t, { simulate: true, command: undefined, worker: () => worker });
+  await worker.next(); f.runFrame(100); f.runFrame(200);
+  assert.equal(worker.waiting.length, 1); assert.equal(worker.waiting[0].kind, "step");
+  const before = structuredClone(f.game), painted = f.canvas.paints, view = { ...f.canvas.drawnView };
+  f.canvas.focus(); f.canvas.emit("keydown", { key: "d" });
+  for (let frame = 1; frame <= 120; frame++) f.runFrame(200 + frame * 1000 / 120);
+  f.window.emit("keyup", { key: "d" });
+  assert.ok(f.canvas.paints - painted >= 119, "drawing remains independent of the blocked worker");
+  assert.notEqual(f.canvas.drawnView.x, view.x, "camera input still responds while simulation is busy");
+  assert.deepEqual(f.game, before, "render frames must not secretly run a second simulation");
+  assert.equal(worker.requests.filter(request => request.kind === "step").length, 1);
+  assert.equal(f.frames.size, 1);
+});
+
+test("hiding a worker battle saves after its pause barrier and resumes without background catch-up", async t => {
+  const worker = new BattleWorker(), f = battle(t, { simulate: true, command: undefined, worker: () => worker });
+  await worker.next(); f.runFrame(100); f.runFrame(210);
+  const inFlight = worker.process(); close(f.game.elapsed, 0);
+  f.document.hidden = true; f.document.emit("visibilitychange");
+  assert.equal(f.frames.size, 0); assert.equal(f.saves.length, 0, "save must await authoritative in-flight work");
+  await worker.deliver(inFlight); close(f.game.elapsed, .1);
+  assert.equal(worker.waiting[0]?.kind, "barrier");
+  await worker.next(); await Promise.resolve(); await Promise.resolve();
+  assert.equal(f.saves.length, 1); close(f.saves[0].elapsed, .1);
+  assert.equal(worker.waiting.length, 0); assert.equal(f.frames.size, 0);
+  f.document.hidden = false; f.document.emit("visibilitychange"); f.runFrame(100000);
+  close(f.game.elapsed, .1); assert.equal(worker.waiting.length, 0, "returning to the tab still requires explicit resume");
+  f.controller.setPaused(false); f.runFrame(100020);
+  // Real wall time makes the normal autosave due, but its barrier must not
+  // turn the hidden interval into simulation time.
+  assert.equal(worker.waiting.at(0)?.kind, "barrier"); await worker.next(); close(f.game.elapsed, .1);
+  f.runFrame(100130);
+  assert.equal(worker.waiting.length, 1);
+  const request = worker.waiting.at(0)!; assert.equal(request.kind, "step"); if (request.kind === "step") assert.equal(request.steps, 1);
+  await worker.next(); close(f.game.elapsed, .2);
+});
+
+test("disposing a worker battle terminates once and late replies cannot repaint or mutate its campaign", async t => {
+  const worker = new BattleWorker(); let starts = 0;
+  const f = battle(t, { simulate: true, command: undefined, worker: () => { starts++; return worker; } });
+  await worker.next(); f.runFrame(100); f.runFrame(210);
+  const late = worker.process(), before = structuredClone(f.game), notified = f.hud.length, paints = f.canvas.paints;
+  f.controller.dispose(); f.controller.dispose();
+  assert.equal(starts, 1); assert.equal(worker.terminated, 1); assert.equal(f.frames.size, 0);
+  assert.equal(worker.listenerCount("message", "error", "messageerror"), 0);
+  await worker.deliver(late); worker.emit("error");
+  assert.deepEqual(f.game, before); assert.equal(f.hud.length, notified); assert.equal(f.canvas.paints, paints);
+});
+
+test("a worker failure during pause/menu barriers saves its last acknowledged state once", async t => {
+  const worker = new BattleWorker(), f = battle(t, { simulate: true, command: undefined, worker: () => worker });
+  await worker.next(); f.runFrame(100); f.runFrame(210); await worker.next();
+  close(f.game.elapsed, .1);
+  const confirmed = structuredClone(f.game);
+  f.controller.setPaused(true);
+  assert.equal(worker.waiting[0]?.kind, "barrier");
+  const late = worker.process(), menuSave = f.controller.save();
+  assert.equal(f.saves.length, 0, "pause and menu are still waiting for worker barriers");
+  worker.emit("error");
+  await menuSave; await Promise.resolve(); await Promise.resolve();
+  assert.equal(f.saves.length, 1, "fallback persists the confirmed mirror despite the existing pause");
+  assert.deepEqual(f.saves[0], confirmed);
+  assert.equal(worker.terminated, 1); assert.ok(f.messages.includes(copy.workerFallback));
+  await worker.deliver(late); f.runFrame(1000); f.runFrame(2000);
+  assert.deepEqual(f.game, confirmed, "failure recovery stays paused and rejects late worker state");
+  assert.equal(f.saves.length, 1);
+  assert.equal(worker.requests.filter(request => request.kind === "step").length, 1);
 });

@@ -72,6 +72,7 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
   const battle = useRef<ReturnType<typeof startWorldBattle> | null>(null), dialog = useRef<HTMLDivElement>(null);
   const audioSettings = useRef({ sound, mix });
   const networkRef = useRef(online);
+  const leaving = useRef(false);
   useEffect(() => { networkRef.current = online; }, [online]);
   useEffect(() => {
     let cancelled = false, settingsUnavailable = false;
@@ -103,6 +104,9 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
       if (network && !game.result && !document.hidden) void requestOnline({ action: "pause" });
     }, persist, setMessage, audioSettings.current.sound, audioSettings.current.mix,
     { country: viewer, simulate: role !== "guest", initiallyPaused: network,
+      ...(role !== "guest" && typeof Worker !== "undefined" ? {
+        worker: () => new Worker(new URL("./simulation.worker.ts", import.meta.url), { type: "module", name: "dot-front-world-simulation" }),
+      } : {}),
       ...(network ? { command: command => networkRef.current?.onCommand(command) } : {}) });
     battle.current = instance;
     return () => { instance.dispose(); battle.current = null; };
@@ -140,11 +144,19 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
     setMix(value);
     try { saveSettings({ ...readSettings(), sound, ...value }); } catch { setStorageMessage(copy.noSave); }
   }
-  function leave(returnToDotFront: boolean) {
+  async function leave(returnToDotFront: boolean) {
+    if (leaving.current) return;
     if (online) { battle.current?.setPaused(true); online.onLeave(); return; }
-    if (game) { battle.current?.setPaused(true); void persist(game); }
-    if (returnToDotFront) onBack();
-    else { setGame(null); setHud(null); setPaused(false); setWide(false); }
+    leaving.current = true;
+    try {
+      if (game) {
+        const current = battle.current;
+        if (current) { current.setPaused(true); await current.save(); }
+        else await persist(game);
+      }
+      if (returnToDotFront) onBack();
+      else { setGame(null); setHud(null); setPaused(false); setWide(false); }
+    } finally { leaving.current = false; }
   }
   async function fullscreen() {
     if (document.fullscreenElement) { try { await document.exitFullscreen(); return; } catch { /* Page expansion remains available. */ } }

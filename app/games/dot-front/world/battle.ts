@@ -11,11 +11,15 @@ import { applyWorldCommand } from "./commands";
 import type { WorldCommand } from "./commands";
 import { units } from "../config";
 import type { WorldFlash, WorldGame, WorldMapLayer, WorldUnit } from "./types";
-import { visibleWorldUnits, worldPointVisible, worldUnitVisible } from "./visibility";
+import { visibleWorldUnits, worldPointVisible, worldUnitVisible, primeWorldVisibility } from "./visibility";
 import { passageAllowed } from "./treaties";
 import { MAX_ARMY_GROUPS_PER_COUNTRY, MAX_WORLD_ARMY_GROUPS } from "./army-groups";
 import { worldCopy as copy } from "./copy";
 import { WorldPresentationIndex } from "./presentation";
+import { createWorldSimulationClient } from "./simulation-client";
+import type { WorldSimulationPort } from "./simulation-client";
+import { registerWorldSimulationAuthority } from "./authority-registry";
+import { soldiersInUnit } from "../manpower";
 
 const STEP = .1;
 const FRAME = 1000 / 120;
@@ -43,12 +47,14 @@ export type WorldHud = ReturnType<typeof summaryWorld> & {
   selectedEntrenching: boolean; selectedGroundCount: number; groupPausedCount: number; groupCreationBlocked: boolean;
 };
 
-function size(canvas: HTMLCanvasElement, dimensions?: Pick<View, "width" | "height">) {
+function size(canvas: HTMLCanvasElement, dimensions?: Pick<View, "width" | "height">, dense = false) {
   const rect = dimensions ?? canvas.getBoundingClientRect(), width = Math.max(1, rect.width), height = Math.max(1, rect.height);
   // Keep large political-map canvases at CSS resolution on touch devices;
   // doubling pixel density multiplies the browser's raster/compositing work.
   const touch = navigator.maxTouchPoints > 0 || window.matchMedia?.("(pointer: coarse)").matches;
-  const ratio = Math.min(touch ? 1 : 1.5, window.devicePixelRatio || 1);
+  // Only the battlefield backing store changes; camera, input and HTML text
+  // retain CSS coordinates. Dense views recover their normal detail on zoom-in.
+  const ratio = Math.min(dense ? touch ? .75 : 1 : touch ? 1 : 1.5, window.devicePixelRatio || 1);
   const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio);
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) { canvas.width = pixelWidth; canvas.height = pixelHeight; }
   return { width, height };
@@ -113,6 +119,7 @@ export type WorldBattleOptions = {
   simulate?: boolean;
   initiallyPaused?: boolean;
   command?(command: WorldCommand): void;
+  worker?(): WorldSimulationPort;
 };
 
 export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, mini: HTMLCanvasElement,
@@ -134,6 +141,11 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
   const capturedIds = new Set<number>(), presentedIds = new Set<number>();
   let knownUnits = game.units, knownElapsed = game.elapsed, fromElapsed = game.elapsed;
   let snapshotAt = 0, snapshotDuration = 0, lastSnapshotAt = 0;
+  let simulation: ReturnType<typeof createWorldSimulationClient> | undefined;
+  let unregisterSimulation: (() => void) | undefined;
+  let workerSummary: ReturnType<typeof summaryWorld> | undefined, suppliedIds: ReadonlySet<number> | undefined;
+  let territoryChanges: { previousRevision: number; revision: number; indices: Uint32Array } | undefined;
+  let denseRendering = false;
   const viewport = canvasViewport(canvas, camera, () => { dirty = true; }), view = viewport.view;
   const active = () => !disposed && !paused && !hidden && !document.hidden && !game.result;
   const presentationUnits = () => presentation.query(visibleWorldUnits(game, player), view());
@@ -156,7 +168,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
   function observeSnapshot(now: number) {
     if (knownUnits === game.units && knownElapsed === game.elapsed) return;
     const elapsed = game.elapsed - knownElapsed;
-    if (simulate || !active() || elapsed <= 0 || elapsed > 4 || lastSnapshotAt && now - lastSnapshotAt > 1200) {
+    if (simulate && !simulation || !active() || elapsed <= 0 || elapsed > 4 || lastSnapshotAt && now - lastSnapshotAt > 1200) {
       resetPresentation(); return;
     }
     fromPositions.clear(); fromElapsed = knownElapsed;
@@ -171,7 +183,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
     capture(authorityPositions); knownUnits = game.units; knownElapsed = game.elapsed;
   }
   function present(now: number) {
-    const alpha = Math.max(0, Math.min(1, simulate ? accumulator / STEP : snapshotDuration ? (now - snapshotAt) / snapshotDuration : 1));
+    const alpha = Math.max(0, Math.min(1, simulate && !simulation ? accumulator / STEP : snapshotDuration ? (now - snapshotAt) / snapshotDuration : 1));
     const alive = presentedIds; alive.clear();
     for (const unit of presentationUnits()) if (unit.hp > 0) {
       alive.add(unit.id);
@@ -179,7 +191,11 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
       let x = unit.x, y = unit.y;
       // New/revealed armies and corrections snap to known coordinates. No
       // extrapolation, stale faction positions, or unseen movement is drawn.
-      if (before && before.country === unit.country && before.kind === unit.kind && before.visible &&
+      // The viewport roster already passed current fog visibility. Only a
+      // genuinely intermediate position needs another sight query; unchanged
+      // formations otherwise repeat thousands of identical queries per frame.
+      if (alpha < 1 && before && (before.x !== unit.x || before.y !== unit.y) &&
+        before.country === unit.country && before.kind === unit.kind && before.visible &&
         dist(before, unit) <= units[unit.kind].speed * Math.max(STEP, game.elapsed - fromElapsed) * 1.5 + .25) {
         x = before.x + (unit.x - before.x) * alpha; y = before.y + (unit.y - before.y) * alpha;
         if (unit.country !== player && game.options?.fog && !worldPointVisible(game, player, { x, y })) { x = unit.x; y = unit.y; }
@@ -192,9 +208,19 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
   const displayed = (unit: WorldUnit) => unitPositions.get(unit.id) ?? unit;
   resetPresentation();
   const focus = () => canvas.focus({ preventScroll: true });
-  const save = () => { lastSave = performance.now(); return onSave(game).catch(() => {}); };
+  const save = async () => {
+    lastSave = performance.now();
+    try { if (simulation) await simulation.flush(); if (!disposed) await onSave(game); } catch { /* Storage and worker errors have their own visible feedback. */ }
+  };
   const send = (command: WorldCommand): boolean => {
     if (options.command) { options.command(command); return true; }
+    if (simulation) {
+      void simulation.command(player, command).then(applied => {
+        if (disposed) return;
+        if (!applied) onMessage(copy.refused); update();
+      }, () => { if (!disposed) onMessage(copy.refused); });
+      return true;
+    }
     return applyWorldCommand(game, player, command);
   };
   function update() {
@@ -216,7 +242,9 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
     const survivingGroups = (game.groups ?? []).filter(group => group.ids.some(id => !picked.has(id)));
     const groupCreationBlocked = picked.size > 0 && (survivingGroups.length >= MAX_WORLD_ARMY_GROUPS ||
       survivingGroups.filter(group => group.country === player).length >= MAX_ARMY_GROUPS_PER_COUNTRY);
-    notify({ ...summaryWorld(game, picked, player), selectedCountry, selectedCity, drawing: drawMode !== null, drawMode, selectedKinds,
+    const summary = workerSummary ? { ...workerSummary, selectedCount: picked.size,
+      selectedSoldiers: game.units.reduce((total, unit) => total + (picked.has(unit.id) ? soldiersInUnit(unit) : 0), 0) } : summaryWorld(game, picked, player);
+    notify({ ...summary, selectedCountry, selectedCity, drawing: drawMode !== null, drawMode, selectedKinds,
       selectedGroupId, layer, selectedMorale: morale / count, selectedExperience: experience / count,
       selectedEntrenchment: entrenchment * 100 / count, selectedEntrenching: selectedGroundCount > 0 && entrenching === selectedGroundCount, selectedGroundCount, groupPausedCount, groupCreationBlocked });
   }
@@ -266,6 +294,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
     const next = value || document.hidden || hidden || Boolean(game.result), changed = paused !== next;
     if (!changed) return;
     paused = next; accumulator = 0; previous = 0; input.reset(); box = null; preview = []; drawMode = null;
+    simulation?.setPaused(paused);
     resetPresentation();
     if (paused) { audio.stop(); if (changed) void save(); }
     else if (sound) void audio.enable();
@@ -288,25 +317,34 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
     input.moveCamera(delta);
     if (active() && simulate) {
       accumulator += delta * speed;
-      let steps = 0;
-      while (accumulator >= STEP && steps++ < 8 && active()) {
-        capture(fromPositions); fromElapsed = game.elapsed;
-        const shots: WorldFlash[] = []; stepWorld(game, STEP, shots); accumulator -= STEP;
-        knownUnits = game.units; knownElapsed = game.elapsed;
-        flashes.push(...shots);
-        playShots(shots);
+      if (simulation) {
+        const steps = Math.min(8, Math.floor((accumulator + 1e-9) / STEP));
+        if (steps && simulation.advance(steps)) accumulator = Math.max(0, accumulator - steps * STEP);
+      } else {
+        let steps = 0;
+        while (accumulator >= STEP && steps++ < 8 && active()) {
+          capture(fromPositions); fromElapsed = game.elapsed;
+          const shots: WorldFlash[] = []; stepWorld(game, STEP, shots); accumulator -= STEP;
+          knownUnits = game.units; knownElapsed = game.elapsed;
+          flashes.push(...shots);
+          playShots(shots);
+        }
       }
       if (game.result) { setPaused(true); onPause(); }
       if (now - lastSave >= 15000) void save();
     }
     if (active() && now - published >= 250) { update(); published = now; }
     if ((active() || dirty) && paintDue(now)) {
-      const dimensions = view(); size(canvas, dimensions); clampCamera(camera, dimensions);
+      const dimensions = view();
+      const visibleCount = presentationUnits().length;
+      // Hysteresis avoids reallocating canvases as armies cross a view edge.
+      denseRendering = visibleCount > (denseRendering ? 1800 : 2400);
+      size(canvas, dimensions, denseRendering); clampCamera(camera, dimensions);
       present(now);
       flashes = flashes.filter(flash => flash.expires > game.elapsed).slice(-80);
       renderer.paint(game, viewOf(dimensions.width, dimensions.height, camera), picked, selectedCountry, box, preview, flashes,
         { layer, activeGroupId: selectedGroupId, previewKind: drawMode ?? "plan", unitPositions,
-          viewportUnits: presentationUnits() }); dirty = false;
+          viewportUnits: presentationUnits(), suppliedIds, territoryChanges }); dirty = false;
     }
     frame = requestAnimationFrame(tick);
   }
@@ -343,6 +381,40 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
       flashes.push(...shots); playShots(shots);
     }
     observedTime = game.elapsed; cooldowns = new Map(game.units.map(unit => [unit.id, unit.cooldown])); update();
+  }
+  if (simulate && options.worker) {
+    try {
+      simulation = createWorldSimulationClient(game, player, options.worker(), state => {
+        workerSummary = state.summary; suppliedIds = new Set(state.suppliedIds);
+        const delta = state.packet.territory;
+        territoryChanges = delta.full ? undefined : { previousRevision: delta.previousRevision,
+          revision: game.revision, indices: delta.indices ?? new Uint32Array() };
+        primeWorldVisibility(game, player, state.visibleIds);
+        observeSnapshot(performance.now()); dirty = true;
+        if (active()) { flashes.push(...state.shots); playShots(state.shots); }
+        if (game.result) { setPaused(true); onPause(); }
+        if (!active()) update();
+      }, () => {
+        // Preserve the last acknowledged state and explicitly pause. A failed
+        // worker must neither freeze the UI forever nor silently replay intent.
+        queueMicrotask(() => {
+          if (disposed) return;
+          const alreadyPaused = paused;
+          unregisterSimulation?.(); unregisterSimulation = undefined;
+          simulation?.dispose(); simulation = undefined; workerSummary = undefined; suppliedIds = undefined; territoryChanges = undefined;
+          setPaused(true);
+          // A pause/menu save may be the request that failed. Once the worker
+          // is detached, persist its last acknowledged mirror even though the
+          // existing pause state makes setPaused a no-op.
+          if (alreadyPaused) void save();
+          onPause(); onMessage(copy.workerFallback);
+        });
+      }, paused);
+      const worker = simulation;
+      unregisterSimulation = registerWorldSimulationAuthority(game, { ...worker, replace() {
+        workerSummary = undefined; suppliedIds = undefined; territoryChanges = undefined; resetPresentation(); worker.replace();
+      } });
+    } catch { onMessage(copy.workerUnavailable); }
   }
   const initialView = view(); size(canvas, initialView); clampCamera(camera, initialView); update(); frame = requestAnimationFrame(tick);
   if (sound && !paused) void audio.enable();
@@ -389,6 +461,6 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
     declare(id: string) { if (active() && send({ kind: "declare", target: id })) { onMessage(copy.warDeclared); update(); } },
     sendToCity() { const city = game.cities.find(item => item.id === selectedCity); if (active() && city) move(city); },
     save,
-    dispose() { if (disposed) return; disposed = true; cancelAnimationFrame(frame); controller.abort(); viewport.dispose(); input.dispose(); audio.dispose(); renderer.dispose(); picked.clear(); unitPositions.clear(); fromPositions.clear(); authorityPositions.clear(); presentation.clear(); capturedIds.clear(); presentedIds.clear(); flashes = []; preview = []; },
+    dispose() { if (disposed) return; disposed = true; unregisterSimulation?.(); simulation?.dispose(); cancelAnimationFrame(frame); controller.abort(); viewport.dispose(); input.dispose(); audio.dispose(); renderer.dispose(); picked.clear(); unitPositions.clear(); fromPositions.clear(); authorityPositions.clear(); presentation.clear(); capturedIds.clear(); presentedIds.clear(); flashes = []; preview = []; },
   };
 }

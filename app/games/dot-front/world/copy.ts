@@ -3,6 +3,8 @@ import { AIRCRAFT_TARGET_LIMIT, CAPITULATION_LOSS_PERCENT, CITY_PRODUCTION, SUPP
 import { MAX_COUNTRY_UNITS } from "./limits";
 
 export const worldCopy = {
+  workerFallback: "Ayrı hesaplama durdu. Sefer son doğrulanmış durumda duraklatıldı. Son emrini yeniden verip devam edebilirsin.",
+  workerUnavailable: "Ayrı hesaplama bu tarayıcıda açılamadı; standart hesaplama kullanılıyor.",
   soloMode: "Bota karşı · Ülkeni seç", onlineMode: "Online Dünya Seferi", onlineRoom: "Oda kodu",
   onlineLeave: "Odadan ayrıl · Teslim ol", onlineConnected: "Bağlı", onlineReconnecting: "Yeniden bağlanılıyor; sefer duraklatıldı.",
   onlineError: "Oda işlemi tamamlanamadı.", onlineWaitHost: "Devam etmek için oda sahibini bekle. İki oyuncu da bağlı olmalı.",

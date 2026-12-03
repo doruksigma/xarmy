@@ -3,6 +3,7 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import { CAPTURE, units } from "../config";
 import { createWorldRenderer, toWorld, viewOf } from "./render";
+import type { WorldRenderState } from "./render";
 import { cities, countries, initialOwners, countryIndexById, COLS, ROWS, CELL } from "./geography";
 import type { WorldGame, WorldUnit } from "./types";
 import { invalidateWorldVisibility } from "./visibility";
@@ -110,6 +111,73 @@ test("dense cached glyphs honor fog, viewport culling and resolution changes wit
     "only the fog-off positive control creates the hostile glyph");
 });
 
+test("stationary support glyphs blit without per-army Canvas state stacks and moving support keeps its exact heading", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas();
+  game.units = Array.from({ length: 600 }, (_, index) => army(index + 1, "turkey", index % 2 ? "aircraft" : "artillery", 319, 99));
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  const paint = () => { canvas.calls = []; renderer.paint(game, view, new Set(), null, null, [], []); };
+  paint();
+  const glyphs = env.canvases.filter(surface => surface.width < 100 && surface.height < 100);
+  assert.equal(canvas.calls.filter(call => call.method === "drawImage" && glyphs.includes(call.args[0] as Canvas)).length, 600);
+  assert.equal(canvas.calls.filter(call => call.method === "rotate").length, 0);
+  assert.equal(canvas.calls.filter(call => call.method === "save").length, 1, "only the map projection needs a state stack");
+  assert.equal(canvas.calls.filter(call => call.method === "restore").length, 1);
+  game.units[0].path = [{ x: 319, y: 100 }]; paint();
+  assert.equal(canvas.calls.filter(call => call.method === "rotate").length, 0);
+  assert.equal(canvas.calls.filter(call => call.method === "save").length, 1);
+  assert.equal(canvas.calls.filter(call => call.method === "restore").length, 1);
+  const angle = Math.PI / 2, scale = view.scale;
+  assert.ok(canvas.calls.some(call => call.method === "setTransform" &&
+    JSON.stringify(call.args) === JSON.stringify([scale * Math.cos(angle), scale * Math.sin(angle), -scale * Math.sin(angle), scale * Math.cos(angle),
+      view.x + scale * 319, view.y + scale * 99])), "the direct matrix retains the exact vertical heading and world position");
+  assert.ok(canvas.calls.some(call => call.method === "setTransform" &&
+    JSON.stringify(call.args) === JSON.stringify([scale, 0, 0, scale, view.x, view.y])), "the ordinary world matrix is restored after the icon");
+});
+
+test("dense army bodies finish before live health, morale and selection overlays without dropping any formation", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas();
+  game.units = Array.from({ length: 600 }, (_, index) => army(index + 1, "turkey", index % 4 === 3 ? "aircraft" : "light", 319, 99));
+  const tracked = game.units[0]; tracked.hp = units.light.hp / 2; tracked.morale = 60; tracked.entrenchment = .25;
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  const paint = () => { canvas.calls = []; renderer.paint(game, view, new Set([tracked.id]), null, null, [], []); };
+  paint(); const glyphs = env.canvases.filter(surface => surface.width < 100 && surface.height < 100);
+  const bodyIndexes = canvas.calls.flatMap((call, index) => call.method === "drawImage" && glyphs.includes(call.args[0] as Canvas) ? [index] : []);
+  assert.equal(bodyIndexes.length, 600);
+  const health = canvas.calls.findIndex(call => call.method === "fillRect" && call.fill === "#e8ecc6");
+  const morale = canvas.calls.findIndex(call => call.method === "fillRect" && call.fill === "#6ed8c1");
+  const selected = canvas.calls.findIndex(call => call.method === "stroke" && call.stroke === "#ffffff");
+  const trench = canvas.calls.findIndex(call => call.method === "stroke" && call.stroke === "#d9bb81");
+  assert.ok([health, morale, selected, trench].every(index => index > bodyIndexes.at(-1)!));
+  const healthWidth = Number(canvas.calls[health].args[2]), moraleWidth = Number(canvas.calls[morale].args[2]);
+  tracked.hp /= 2; tracked.morale = 30; paint();
+  assert.equal(Number(canvas.calls.find(call => call.method === "fillRect" && call.fill === "#e8ecc6")!.args[2]), healthWidth / 2);
+  assert.equal(Number(canvas.calls.find(call => call.method === "fillRect" && call.fill === "#f18e75")!.args[2]), moraleWidth / 2);
+});
+
+test("crowded views simplify only ordinary unselected morale while wounded, selected and critical details remain live", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas();
+  game.units = Array.from({ length: 700 }, (_, index) => ({ ...army(index + 1, "turkey", "light", 319, 99), morale: 80 }));
+  game.units[1].morale = 25; game.units[2].hp /= 2; game.units[3].entrenchment = .25; game.units[4].pocketed = true;
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  const paint = () => { canvas.calls = []; renderer.paint(game, view, new Set([1]), null, null, [], []); };
+  paint(); const glyphs = env.canvases.filter(surface => surface.width < 100 && surface.height < 100);
+  assert.equal(canvas.calls.filter(call => call.method === "drawImage" && glyphs.includes(call.args[0] as Canvas)).length, 700);
+  assert.equal(canvas.calls.filter(call => call.method === "fillRect" && call.fill === "#6ed8c1").length, 1, "selected normal morale stays visible");
+  assert.equal(canvas.calls.filter(call => call.method === "fillRect" && call.fill === "#f18e75").length, 1, "unselected critical morale stays visible");
+  assert.equal(canvas.calls.filter(call => call.method === "fillRect" && call.fill === "#e8ecc6").length, 2, "both selected and wounded health stay visible");
+  assert.ok(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#d9bb81"));
+  assert.ok(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#ffba57"));
+  game.units[1].morale = 10; paint();
+  assert.equal(Number(canvas.calls.find(call => call.method === "fillRect" && call.fill === "#f18e75")!.args[2]), 16 / view.scale * .1);
+  for (const unit of game.units.slice(5)) { unit.x = 450; unit.y = 200; }
+  invalidateWorldVisibility(game); paint();
+  assert.equal(canvas.calls.filter(call => call.method === "fillRect" && call.fill === "#6ed8c1").length, 4,
+    "once fewer armies are on screen, ordinary morale detail returns even with 700 armies in the world");
+});
+
 test("world projection preserves picking under arbitrary camera zoom and viewport sizes", () => {
   for (const [width, height, zoom] of [[960, 600, 1], [390, 844, 12], [1200, 760, 30]]) {
     const camera = { x: 319.2, y: 99.1, zoom }, view = viewOf(width, height, camera), point = { x: 322, y: 101 };
@@ -117,6 +185,119 @@ test("world projection preserves picking under arbitrary camera zoom and viewpor
     const decoded = toWorld(view, { x: point.x * view.scale + view.x, y: point.y * view.scale + view.y });
     assert.ok(Math.hypot(point.x - decoded.x, point.y - decoded.y) < 1e-10);
   }
+});
+
+test("dense stationary bodies and tactical details use three bounded viewport layers without stale state", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas();
+  game.units = Array.from({ length: 1200 }, (_, index) => army(index + 1, "turkey", index % 4 ? "light" : "aircraft", 319, 99));
+  const tracked = game.units[1], moving = game.units[2]; tracked.hp /= 2; tracked.morale = 25; tracked.entrenchment = .5;
+  moving.path = [{ x: 320, y: 99 }]; moving.hp /= 2;
+  const positions = new Map([[moving.id, { x: 319.25, y: 99 }]]), selected = new Set([tracked.id]);
+  let roster = game.units, view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const paint = () => { canvas.calls = []; renderer.paint(game, view, selected, null, null, [], [],
+    { viewportUnits: roster, unitPositions: positions, suppliedIds: new Set(roster.map(unit => unit.id)) }); };
+  const glyphs = () => env.canvases.filter(surface => surface.width < 100 && surface.calls.some(call => call.method === "fill" && call.fill === "#3700ff"));
+  const layers = () => env.canvases.filter(surface => surface.width === canvas.width && surface.height === canvas.height &&
+    surface.calls.some(call => call.method === "clearRect"));
+  paint(); const before = env.canvases.length; paint();
+  const caches = env.canvases.slice(before), bodyLayers = caches.filter(surface => surface.calls.some(call => call.method === "drawImage"));
+  const detailLayer = caches.find(surface => surface.calls.some(call => call.method === "fillRect" && call.fill === "#e8ecc6"))!;
+  assert.equal(caches.length, 3); assert.equal(bodyLayers.length, 2); assert.ok(detailLayer);
+  assert.equal(bodyLayers.flatMap(surface => surface.calls.filter(call => call.method === "drawImage")).length, 1199);
+  assert.equal(canvas.calls.filter(call => call.method === "drawImage" && glyphs().includes(call.args[0] as Canvas)).length, 1);
+  const counts = caches.map(surface => surface.calls.length); paint();
+  assert.deepEqual(caches.map(surface => surface.calls.length), counts, "unchanged bodies and tactical values are not rerasterized");
+  const unselected = game.units[3]; unselected.morale = 60; paint(); unselected.morale = 80; paint();
+  assert.deepEqual(caches.map(surface => surface.calls.length), counts, "hidden ordinary morale recovery does not invalidate the HUD");
+  unselected.morale = 20; paint();
+  assert.ok(detailLayer.calls.length > counts[2], "crossing the critical morale threshold immediately redraws its warning");
+  assert.equal(canvas.calls.filter(call => call.method === "fillRect" && call.fill === "#e8ecc6").length, 1,
+    "moving health remains a live overlay above stationary details");
+  const bodyCounts = bodyLayers.map(surface => surface.calls.length), detailBefore = detailLayer.calls.length;
+  tracked.hp /= 2; tracked.morale = 10; selected.clear(); tracked.pocketed = true; paint();
+  assert.deepEqual(bodyLayers.map(surface => surface.calls.length), bodyCounts);
+  const updates = detailLayer.calls.slice(detailBefore);
+  assert.ok(updates.some(call => call.method === "fillRect" && call.fill === "#f18e75" && call.args[2] === 16 / view.scale * .1));
+  assert.ok(updates.some(call => call.method === "stroke" && call.stroke === "#ffba57"));
+  assert.ok(updates.some(call => call.method === "fillRect" && call.fill === "#ffba57" && call.args[2] === 4 / view.scale));
+  const allocated = env.canvases.length; tracked.x += .01; paint();
+  assert.equal(env.canvases.length, allocated, "pose changes reuse the viewport backing surfaces");
+  const ground = bodyLayers[0], previous = ground.calls.length; roster = roster.filter(unit => unit.id !== tracked.id); paint();
+  assert.equal(ground.calls.slice(previous).filter(call => call.method === "drawImage").length, 898,
+    "fog roster changes repaint exactly the remaining stationary ground formations");
+  positions.set(moving.id, { x: 319.5, y: 99 }); paint();
+  assert.ok(canvas.calls.some(call => call.method === "fillRect" && call.fill === "#e8ecc6" &&
+    call.args[0] === 319.5 - 8 / view.scale), "interpolated moving HUD uses the same presented coordinates as the body");
+  assert.equal(layers().filter(surface => caches.includes(surface)).length, 3);
+  assert.ok(caches.reduce((sum, surface) => sum + surface.width * surface.height, 0) <= 8 * 1024 * 1024);
+  view = viewOf(960, 600, { x: 319.01, y: 99, zoom: 20 }); paint();
+  assert.ok(caches.every(surface => surface.width === 1), "camera changes retire every cached physical-pixel layer");
+  paint(); const densityLayers = env.canvases.slice(allocated).filter(surface => surface.width === canvas.width);
+  canvas.width = 1440; canvas.height = 900; paint();
+  assert.ok(densityLayers.every(surface => surface.width === 1));
+  renderer.dispose(); assert.ok(env.canvases.every(surface => surface.width === 1 && surface.height === 1));
+});
+
+test("dense viewport layers fall back without allocating an oversized backing store", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas(); canvas.width = 3840; canvas.height = 2160;
+  game.units = Array.from({ length: 1200 }, (_, index) => army(index + 1, "turkey", "light", 319, 99));
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  renderer.paint(game, view, new Set(), null, null, [], []); const count = env.canvases.length;
+  canvas.calls = []; renderer.paint(game, view, new Set(), null, null, [], []);
+  assert.equal(env.canvases.length, count);
+  const glyph = env.canvases.find(surface => surface.width < 100 && surface.calls.some(call => call.method === "fill" && call.fill === "#3700ff"))!;
+  assert.equal(canvas.calls.filter(call => call.method === "drawImage" && call.args[0] === glyph).length, 1200);
+});
+
+test("dirty body tiles clear old positions and deaths while preserving edge-crossing neighbors and distant pixels", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas();
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  const near = toWorld(view, { x: 128, y: 128 }), far = toWorld(view, { x: 700, y: 500 });
+  game.units = Array.from({ length: 1200 }, (_, index) => army(index + 1, "turkey", "light", far.x, far.y));
+  for (const unit of game.units.slice(0, 3)) { unit.x = near.x; unit.y = near.y; }
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const paint = () => renderer.paint(game, view, new Set(), null, null, [], [], { viewportUnits: game.units });
+  paint(); const before = env.canvases.length; paint();
+  const layer = env.canvases.slice(before).find(surface => surface.calls.some(call => call.method === "drawImage"))!;
+  const tracked = game.units[0], destination = toWorld(view, { x: 390, y: 390 }), count = layer.calls.length;
+  tracked.x = destination.x; tracked.y = destination.y; paint();
+  const updates = layer.calls.slice(count);
+  assert.equal(updates.filter(call => call.method === "drawImage").length, 3,
+    "only the moved body and two neighbors touching its old dirty tiles redraw; 1,197 distant bodies remain cached");
+  assert.equal(updates.filter(call => call.method === "clip").length, 1,
+    "one combined clip draws each crossing icon once, avoiding seams or double alpha");
+  const rectangles = updates.filter(call => call.method === "rect").map(call => call.args);
+  for (const [x, y] of [[0, 0], [128, 0], [0, 128], [128, 128]])
+    assert.ok(rectangles.some(args => args[0] === x && args[1] === y), "both sides of each old tile boundary are included");
+  assert.ok(rectangles.every(args => args.every(value => Number.isInteger(value))));
+  const deathCount = layer.calls.length; game.units = game.units.filter(unit => unit.id !== tracked.id); paint();
+  const death = layer.calls.slice(deathCount);
+  assert.ok(death.some(call => call.method === "clearRect"));
+  assert.ok(death.some(call => call.method === "rect" && call.args[0] === 384 && call.args[1] === 384));
+  assert.equal(death.filter(call => call.method === "drawImage").length, 0, "a dead formation clears its old pixels without redrawing distant survivors");
+});
+
+test("dirty HUD tiles react immediately to health, selection and supply without repainting distant tactical marks", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas();
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  const near = toWorld(view, { x: 128, y: 128 }), far = toWorld(view, { x: 700, y: 500 });
+  game.units = Array.from({ length: 1200 }, (_, index) => ({ ...army(index + 1, "turkey", "light", far.x, far.y), hp: units.light.hp / 2 }));
+  const tracked = game.units[0]; tracked.x = near.x; tracked.y = near.y;
+  const selected = new Set<number>(); let supplied = new Set(game.units.map(unit => unit.id));
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const paint = () => renderer.paint(game, view, selected, null, null, [], [], { viewportUnits: game.units, suppliedIds: supplied });
+  paint(); const before = env.canvases.length; paint();
+  const layer = env.canvases.slice(before).find(surface => surface.calls.some(call => call.method === "fillRect"))!;
+  const count = layer.calls.length; tracked.hp /= 2; selected.add(tracked.id);
+  supplied = new Set([...supplied].filter(id => id !== tracked.id)); paint();
+  const updates = layer.calls.slice(count);
+  assert.equal(updates.filter(call => call.method === "fillRect" && call.fill === "#e8ecc6").length, 1,
+    "one changed health bar updates while 1,199 distant bars remain cached");
+  assert.ok(updates.some(call => call.method === "fillRect" && call.fill === "#e8ecc6" && call.args[2] === 4 / view.scale));
+  assert.ok(updates.some(call => call.method === "stroke" && call.stroke === "#ffffff"));
+  assert.ok(updates.some(call => call.method === "fill" && call.fill === "#ffba57"), "new supply isolation appears in the same paint");
 });
 
 test("1936 renders white national army totals on the map for bot and online viewers, including offscreen reserves", t => {
@@ -332,6 +513,23 @@ test("isolated own ground armies warn across layers and group cards, and reconne
   invalidateWorldVisibility(game); canvas.calls = []; renderer.paint(game, view, new Set(), null, null, [], []);
   assert.equal(canvas.calls.some(call => call.method === "fill" && call.fill === "#ffba57"), false);
   assert.equal(canvas.calls.some(call => call.method === "fillText" && String(call.args[0]).startsWith("İkmal kesildi")), false);
+});
+
+test("worker supply snapshots update own ground warnings without treating foreign or airborne units as isolated", t => {
+  environment(t); const game = campaign(), canvas = new Canvas();
+  game.units = [army(1, "turkey", "light", 319, 99), army(2, "turkey", "heavy", 320, 99),
+    army(3, "turkey", "aircraft", 319, 100), army(4, "germany", "light", 320, 100)];
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 14 });
+  const paint = (suppliedIds: ReadonlySet<number>) => {
+    canvas.calls = []; renderer.paint(game, view, new Set(), null, null, [], [], { suppliedIds });
+    return canvas.calls.filter(call => call.method === "fill" && call.fill === "#ffba57").length;
+  };
+  const first = new Set([1]);
+  assert.equal(paint(first), 1);
+  assert.equal(paint(first), 1, "intermediate display frames reuse the same authoritative supply result");
+  assert.equal(paint(new Set([1, 2])), 0, "a newly applied connected result clears the isolated warning");
+  assert.equal(paint(new Set()), 2, "an empty connected result marks both ground units but neither aircraft nor foreign units");
 });
 
 test("group order lines stay below armies while their name and strength cards stay above armies and explosions", t => {
@@ -558,6 +756,35 @@ test("ownership changes update only the dirty raster rectangle and restored land
   assert.ok(overlay.calls.some(call => call.method === "putImageData"),
     "an online ownership-array replacement refreshes even when game ID, time and revision are unchanged");
   assert.deepEqual([...image.data.slice(index * 4, index * 4 + 4)], [105, 142, 171, 255]);
+});
+
+test("worker territory deltas repaint current captures and safely rescan missed or replaced baselines", t => {
+  const env = environment(t), canvas = new Canvas(), game = campaign();
+  const renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 310, y: 100, zoom: 7 });
+  let changes: WorldRenderState["territoryChanges"];
+  const paint = () => renderer.paint(game, view, new Set(), null, null, [], [], { territoryChanges: changes });
+  paint(); const overlay = env.canvases[1];
+  const index = initialOwners.findIndex(owner => owner === countryIndexById.get("germany"));
+  const own = countryIndexById.get("turkey")!;
+  game.territory[index] = own; game.revision++;
+  changes = { previousRevision: game.revision - 1, revision: game.revision, indices: Uint32Array.of(index) };
+  overlay.calls = []; paint();
+  const update = overlay.calls.find(call => call.method === "putImageData")!;
+  assert.deepEqual(update.args.slice(3), [index % COLS, Math.floor(index / COLS), 1, 1]);
+  const image = update.args[0] as { data: Uint8ClampedArray };
+  assert.deepEqual([...image.data.slice(index * 4, index * 4 + 4)], [105, 142, 171, 255]);
+  // Two packets arrived before the next frame. The last empty hint is not a
+  // complete delta from the renderer's baseline, so it must not hide recapture.
+  game.territory[index] = initialOwners[index]; game.revision += 2;
+  changes = { previousRevision: game.revision - 1, revision: game.revision, indices: new Uint32Array() };
+  paint(); assert.equal(image.data[index * 4 + 3], 0);
+  game.territory = game.territory.slice(); game.territory[index] = own;
+  changes = { previousRevision: game.revision, revision: game.revision, indices: new Uint32Array() };
+  paint(); assert.equal(image.data[index * 4 + 3], 255, "replaced array cannot reuse a stale empty hint");
+  renderer.paint(game, view, new Set(), null, null, [], [], { layer: "military", territoryChanges: changes });
+  assert.deepEqual([...image.data.slice(index * 4, index * 4 + 3)], [82, 124, 171],
+    "palette changes recolor occupied land even without ownership changes");
 });
 
 test("war fronts and blue/red support symbols are live, aircraft paint last, and distant armies are culled", t => {

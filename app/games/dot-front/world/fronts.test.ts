@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CELL, COLS, ROWS, countryIndexById, worldCell } from "./geography";
-import { updateWorldFrontCells, worldFrontSections } from "./fronts";
+import { updateWorldFrontCells, updateWorldFrontCellsSince, worldFrontSections } from "./fronts";
 import type { WorldGame } from "./types";
 
 const own = countryIndexById.get("germany")!, foe = countryIndexById.get("poland")!, neutral = countryIndexById.get("france")!;
@@ -57,6 +57,32 @@ test("incremental discovery is independent of changed-cell iteration order and s
   updateWorldFrontCells(game, cells); updateWorldFrontCells(restored, [...cells].reverse());
   assert.deepEqual(worldFrontSections(game), worldFrontSections(restored));
   assert.deepEqual(worldFrontSections(game), worldFrontSections(structuredClone(restored)));
+});
+
+test("batched worker revisions retain exact fronts without rescanning the world", () => {
+  const game = fixture(), territory = game.territory;
+  let reads = 0;
+  game.territory = new Proxy(territory, { get(target, key) {
+    if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+    return Reflect.get(target, key, target);
+  } });
+  worldFrontSections(game); reads = 0;
+  const changed = [90 * COLS + 160, 105 * COLS + 159];
+  game.territory[changed[0]] = own;
+  game.territory[changed[1]] = foe;
+  game.revision += 4;
+  updateWorldFrontCellsSince(game, changed, 0);
+  const incremental = worldFrontSections(game);
+  assert.ok(reads < 80, `a complete four-revision delta only reads its changed neighborhoods: ${reads}`);
+  assert.deepEqual(incremental, worldFrontSections({ ...game, territory: territory.slice() }));
+  const previous = incremental; reads = 0;
+  game.revision += 2; updateWorldFrontCellsSince(game, [], 4);
+  assert.equal(worldFrontSections(game), previous, "a batch with no final political difference advances its cache revision");
+  assert.equal(reads, 0);
+  game.territory[100 * COLS + 160] = own; game.revision++;
+  updateWorldFrontCellsSince(game, [], 5);
+  assert.deepEqual(worldFrontSections(game), worldFrontSections({ ...game, territory: territory.slice() }));
+  assert.ok(reads >= COLS * ROWS, "a stale delta base cannot leave old front geometry cached");
 });
 
 test("war and ceasefire changes refilter political edges without reading the raster again", () => {

@@ -8,6 +8,8 @@ import type { OnlineEnvironment } from "./online-session";
 import { packWorld, unpackWorld, MAX_WORLD_RESPONSE_BYTES } from "./online-protocol";
 import type { WorldRoomAction, WorldRoomSession, WorldRoomView } from "./online-types";
 import { WORLD_ONLINE_SESSION_KEY } from "./online-types";
+import { getWorldSimulationAuthority, registerWorldSimulationAuthority } from "./authority-registry";
+import type { WorldSimulationAuthority } from "./authority-registry";
 
 function campaign(id: string): WorldGame {
   const game = createWorldGame("germany", id); game.humanCountries = ["germany", "france"]; return game;
@@ -48,6 +50,127 @@ function harness(handler: (body: WorldRoomAction, init: RequestInit) => Promise<
     async show() { visible = true; visibility.forEach(callback => callback()); await flush(); },
   };
 }
+
+test("worker authority registration is game-local and an old lifecycle cannot remove its successor", () => {
+  const game = campaign("worker-registry"), another = campaign("worker-registry-other");
+  const first: WorldSimulationAuthority = { async command() { return true; }, async flush() {}, replace() {} };
+  const second = { ...first };
+  const clearFirst = registerWorldSimulationAuthority(game, first);
+  assert.equal(getWorldSimulationAuthority(game), first); assert.equal(getWorldSimulationAuthority(another), undefined);
+  const clearSecond = registerWorldSimulationAuthority(game, second);
+  clearFirst(); assert.equal(getWorldSimulationAuthority(game), second);
+  clearSecond(); assert.equal(getWorldSimulationAuthority(game), undefined);
+});
+
+test("guest commands are acknowledged only after the worker applies them and its checkpoint is flushed", async () => {
+  const game = campaign("worker-guest-ack"), remote = view(game), id = game.units.find(unit => unit.country === "france")!.id;
+  remote.commands = [{ seq: 1, command: { kind: "stance", ids: [id], stance: "hold" } }]; remote.guestSeq = 1;
+  let finish: (() => void) | undefined, commands = 0, packed = 0, flushed = false;
+  const unregister = registerWorldSimulationAuthority(game, {
+    command(actor, command) { commands++; return new Promise(resolve => { finish = () => resolve(applyWorldCommand(game, actor, command)); }); },
+    async flush() { flushed = true; }, replace() {},
+    async pack() { assert.equal(flushed, true); packed++; return packWorld(game); },
+  });
+  const h = harness(body => {
+    if (body.action === "sync" && body.snapshot) { remote.snapshot = body.snapshot; remote.snapshotSeq = body.snapshotSeq!; remote.ack = body.ack!; }
+    return response(remote);
+  });
+  const controller = connectRoom(host, { view() {}, status() {} }, h.environment);
+  try {
+    controller.attach(game); await h.poll(); assert.equal(commands, 1);
+    await h.poll(); assert.equal(h.requests.length, 1, "no upload or early ack while application is pending");
+    assert.equal(remote.ack, 0); finish!(); await flush();
+    assert.equal(remote.ack, 1); assert.equal(packed, 1);
+    assert.equal(unpackWorld(remote.snapshot)!.units.find(unit => unit.id === id)!.stance, "manual");
+    await h.poll(); assert.equal(commands, 1, "duplicate guest delivery is never re-enqueued");
+  } finally { controller.dispose(); unregister(); }
+});
+
+test("host pause checkpoints wait for pending worker orders before freezing the relay", async () => {
+  const game = campaign("worker-own-pause"), remote = view(game), id = game.units.find(unit => unit.country === "germany")!.id;
+  let finish: (() => void) | undefined;
+  const unregister = registerWorldSimulationAuthority(game, {
+    command(actor, command) { return new Promise(resolve => { finish = () => resolve(applyWorldCommand(game, actor, command)); }); },
+    async flush() {}, replace() {}, async pack() { return packWorld(game); },
+  });
+  const h = harness(body => {
+    if (body.action === "sync" && body.snapshot) { remote.snapshot = body.snapshot; remote.snapshotSeq = body.snapshotSeq!; remote.ack = body.ack!; }
+    if (body.action === "pause") { remote.paused = true; remote.controlVersion++; }
+    return response(remote);
+  });
+  const controller = connectRoom(host, { view() {}, status() {} }, h.environment);
+  try {
+    controller.attach(game); await h.poll();
+    controller.command({ kind: "group-create", ids: [id], name: "İşçi emri", color: "#60a5fa" });
+    const pause = controller.action({ action: "pause" }); await h.poll();
+    assert.equal(h.requests.length, 1); assert.equal(remote.paused, false);
+    finish!(); await pause;
+    assert.deepEqual(h.requests.slice(-2).map(request => request.body.action), ["sync", "pause"]);
+    assert.equal(unpackWorld(remote.snapshot)!.groups?.[0].name, "İşçi emri"); assert.equal(remote.paused, true);
+  } finally { controller.dispose(); unregister(); }
+});
+
+test("a host hidden or disposed during an asynchronous worker checkpoint never uploads that frame", async () => {
+  for (const action of ["hide", "dispose"] as const) {
+    const game = campaign(`worker-lifecycle-${action}`), remote = view(game);
+    let finish: (() => void) | undefined;
+    const unregister = registerWorldSimulationAuthority(game, {
+      async command() { return true; }, flush() { return new Promise(resolve => { finish = resolve; }); }, replace() {},
+    });
+    const h = harness(() => response(remote)), controller = connectRoom(host, { view() {}, status() {} }, h.environment);
+    try {
+      controller.attach(game); await h.poll(); await h.poll();
+      assert.equal(h.requests.length, 1); assert.ok(finish);
+      if (action === "hide") await h.hide(); else controller.dispose();
+      finish!(); await flush();
+      assert.ok(h.requests.every(request => request.body.action !== "sync" || !request.body.snapshot), action);
+      if (action === "hide") { const body = h.requests.at(-1)!.body; assert.equal(body.action === "sync" && body.present, false); }
+      else assert.equal(h.requests.length, 1);
+    } finally { controller.dispose(); unregister(); }
+  }
+});
+
+test("a failed worker command uses a recovery heartbeat and never acknowledges an unapplied guest intent", async () => {
+  const game = campaign("worker-command-recovery"), remote = view(game), id = game.units.find(unit => unit.country === "france")!.id;
+  remote.commands = [{ seq: 1, command: { kind: "stance", ids: [id], stance: "hold" } }]; remote.guestSeq = 1;
+  let fail = true, replacements = 0;
+  const statuses: string[] = [];
+  const unregister = registerWorldSimulationAuthority(game, {
+    async command(actor, command) { if (fail) { fail = false; throw new Error("worker stopped"); } return applyWorldCommand(game, actor, command); },
+    async flush() {}, replace() { replacements++; assert.equal(game.elapsed, 0); },
+  });
+  const h = harness(body => {
+    if (body.action === "sync" && body.snapshot) { remote.snapshot = body.snapshot; remote.snapshotSeq = body.snapshotSeq!; remote.ack = body.ack!; }
+    return response(remote);
+  });
+  const controller = connectRoom(host, { view() {}, status(value) { statuses.push(value); } }, h.environment);
+  try {
+    controller.attach(game); await h.poll(); assert.equal(remote.ack, 0); assert.equal(statuses.at(-1), "reconnecting");
+    await h.poll(); assert.deepEqual(h.requests.at(-1)!.body, { action: "sync", present: true });
+    assert.equal(replacements, 2, "initial load and canonical recovery reset the worker");
+    await h.poll(); assert.equal(remote.ack, 1);
+    assert.equal(unpackWorld(remote.snapshot)!.units.find(unit => unit.id === id)!.stance, "manual");
+  } finally { controller.dispose(); unregister(); }
+});
+
+test("canonical rollback resets worker generation after mirror replacement and ignores superseded command failures", async () => {
+  const game = campaign("worker-rollback-race"), remote = view(game), id = game.units.find(unit => unit.country === "germany")!.id;
+  let releaseResponse: ((value: Response) => void) | undefined, rejectCommand: ((error: Error) => void) | undefined;
+  const statuses: string[] = [];
+  const unregister = registerWorldSimulationAuthority(game, {
+    command() { return new Promise((_resolve, reject) => { rejectCommand = reject; }); },
+    async flush() {}, replace() { assert.equal(game.elapsed, 0, "canonical mirror is installed first"); rejectCommand?.(new Error("superseded generation")); },
+  });
+  const h = harness(body => body.action === "sync" && body.snapshot ? new Promise(resolve => { releaseResponse = resolve; }) : response(remote));
+  const controller = connectRoom(host, { view() {}, status(value) { statuses.push(value); } }, h.environment);
+  try {
+    controller.attach(game); await h.poll(); game.elapsed = 1; await h.poll(); assert.ok(releaseResponse);
+    controller.command({ kind: "stance", ids: [id], stance: "hold" });
+    remote.paused = true; remote.controlVersion++; releaseResponse!(response(remote)); await flush();
+    assert.equal(game.elapsed, 0); assert.equal(statuses.at(-1), "connected");
+    assert.ok(!statuses.includes("reconnecting"), "old generation rejection cannot poison the restored connection");
+  } finally { controller.dispose(); unregister(); }
+});
 
 test("host applies queued guest commands once and publishes their ack with the authoritative snapshot", async () => {
   const match = campaign("host-ordering"), remote = view(match);
