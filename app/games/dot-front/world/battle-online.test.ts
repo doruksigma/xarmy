@@ -8,6 +8,7 @@ import type { Point } from "../config";
 import { startWorldBattle, startWorldPreview } from "./battle";
 import type { WorldBattleOptions, WorldHud } from "./battle";
 import type { WorldCommand } from "./commands";
+import { worldCopy as copy } from "./copy";
 import { cities, countries, countryIndexById, initialOwners, worldCell } from "./geography";
 import type { WorldGame, WorldUnit } from "./types";
 
@@ -147,6 +148,34 @@ test("world guest pointer selection and all order controls relay only the guest 
   f.controller.justify("germany"); f.controller.declare("germany");
   assert.deepEqual(f.commands.slice(-2), [{ kind: "justify", target: "germany" }, { kind: "declare", target: "germany" }]);
   assert.deepEqual(f.game, before); assert.equal(f.game.player, "germany");
+});
+
+test("stance buttons cancel an active touch arrow and report the relayed order without pretending it already moved armies", t => {
+  const f = battle(t); f.runFrame(100); f.controller.selectAll(); f.controller.draw(true);
+  const first = { x: turkeyCapital.x, y: turkeyCapital.y + 2 }, last = { x: first.x + 3, y: first.y + 1 };
+  f.pointer("pointerdown", first, { pointerType: "touch", pointerId: 8 });
+  f.pointer("pointermove", last, { pointerType: "touch", pointerId: 8 });
+  assert.equal(f.canvas.captures.has(8), true);
+  const before = structuredClone(f.game);
+  f.controller.stance("attack");
+  assert.equal(f.latest().drawMode, null); assert.equal(f.canvas.captures.size, 0);
+  assert.deepEqual(f.commands, [{ kind: "stance", ids: [1, 2], stance: "attack" }]);
+  assert.equal(f.messages.at(-1), `${copy.attack}: ${copy.orderSent}`);
+  f.pointer("pointerup", last, { pointerType: "touch", pointerId: 8 });
+  assert.equal(f.commands.length, 1, "finishing the cancelled gesture cannot replace the new stance with its old route");
+  assert.deepEqual(f.game, before, "the guest waits for authoritative application");
+});
+
+test("local stance feedback distinguishes wartime deployment, peace, defense and holding", t => {
+  const f = battle(t, { command: undefined }); f.controller.selectAll();
+  f.controller.stance("attack"); assert.equal(f.messages.at(-1), copy.peacefulAttackOrdered);
+  f.game.wars.push({ a: "turkey", b: "germany", at: 0 });
+  f.controller.stance("attack"); assert.equal(f.messages.at(-1), copy.attackOrdered);
+  f.controller.stance("defend"); assert.equal(f.messages.at(-1), copy.defendOrdered);
+  f.controller.stance("hold"); assert.equal(f.messages.at(-1), copy.holdOrdered);
+  f.controller.setPaused(true);
+  const messages = f.messages.length; f.controller.stance("attack");
+  assert.equal(f.messages.length, messages, "a disabled order must not claim to have been applied");
 });
 
 test("world pause polling preserves an in-progress guest offensive arrow and its pointer capture", t => {

@@ -2,6 +2,7 @@ import { units } from "../config";
 import type { Point } from "../config";
 import { CELL, WORLD_HEIGHT, WORLD_WIDTH, cellPoint, countries, countryIndexById, ownerAt, worldCell } from "./geography";
 import { worldUnitVisible } from "./visibility";
+import { automaticWorldFrontSlots } from "./army-groups";
 import type { WorldCity, WorldDifficulty, WorldGame, WorldUnit } from "./types";
 
 export type WorldAIContext = {
@@ -66,6 +67,7 @@ type Situation = {
   home: WorldCity[]; targets: WorldCity[]; duties: Map<number, Point>; goals: Map<number, Point>; groundPlanned: boolean;
   gathering: Map<number, { target: Point; guards: readonly WorldUnit[]; index: number }>;
   airClusters?: Map<number, number>; airOrder?: Map<number, number>;
+  frontSlots?: Map<number, { point: Point; facing: Point }>; hostileOwners: Set<number>;
 };
 
 function situation(game: WorldGame, country: string, foes: ReadonlySet<string>, context: WorldAIContext): Situation {
@@ -74,7 +76,8 @@ function situation(game: WorldGame, country: string, foes: ReadonlySet<string>, 
   const home = game.cities.filter(city => city.owner === country);
   const targets = game.cities.filter(city => foes.has(city.owner) || game.countries[city.owner]?.capitulated);
   return { army, troops: [], enemies, enemyGround: enemies.filter(unit => unit.kind !== "aircraft"), enemyTroops: enemies.filter(ground),
-    home, targets, duties: new Map(), goals: new Map(), gathering: new Map(), groundPlanned: false };
+    home, targets, duties: new Map(), goals: new Map(), gathering: new Map(), groundPlanned: false,
+    hostileOwners: new Set([...foes].map(id => countryIndexById.get(id)!)) };
 }
 
 /** Support can make several decisions before infantry needs a new order. Build
@@ -277,6 +280,33 @@ function objective(game: WorldGame, unit: WorldUnit, state: Situation, context: 
       const safe = retreat(game, unit, state, context); if (safe) return safe;
     }
   }
+  if (human(game, unit.country)) {
+    // A soldier already finishing a city keeps its capture instead of being
+    // pulled along the advancing front before the capture timer completes.
+    if (ground(unit)) {
+      const capturing = state.targets.find(city => city.capturing === unit.country && distance(unit, city) <= 1.45);
+      if (capturing) return localLand(game, capturing, context.allowed(unit.country));
+    }
+    state.frontSlots ??= automaticWorldFrontSlots(game, unit.country, context.allowed(unit.country));
+    const slot = state.frontSlots.get(unit.id);
+    if (slot) {
+      if (unit.kind === "aircraft") {
+        // Planes support their assigned front instead of every squadron
+        // flying to the globally nearest visible cluster.
+        const target = nearestWorldAIUnit(enemies.filter(enemy => distance(enemy, slot.point) <= 12), slot.point);
+        if (target) {
+          const phase = Math.floor(game.elapsed / 6) + unit.id;
+          return bounded({ x: target.x + Math.cos(phase) * 1.5, y: target.y + Math.sin(phase) * 1.5 });
+        }
+      }
+      const rear = unit.kind === "artillery" ? 3 : unit.kind === "aircraft" ? 1 : 0;
+      const advance = unit.stance === "attack" ? 2 : -1;
+      const owners = unit.stance === "attack" && !rear ? context.allowed(unit.country)
+        : new Set([...context.allowed(unit.country)].filter(owner => !state.hostileOwners.has(owner)));
+      const desired = { x: slot.point.x + slot.facing.x * (advance - rear), y: slot.point.y + slot.facing.y * (advance - rear) };
+      return localLand(game, desired, owners) ?? localLand(game, slot.point, owners);
+    }
+  }
   if (unit.kind === "aircraft") {
     state.airClusters ??= airClusters(enemies);
     state.airOrder ??= new Map(state.army.filter(other => other.kind === "aircraft").sort(stableUnits).map((plane, index) => [plane.id, index]));
@@ -330,29 +360,55 @@ export function runWorldAI(game: WorldGame, context: WorldAIContext): void {
   if (!foes.size && !fallen) return;
   const profile = profiles[game.options?.difficulty ?? "normal"];
   const phase = Math.floor((game.elapsed + 1e-6) / .1) % profile.slices;
-  const due = game.units.filter(unit => unit.hp > 0 && unit.stance !== "manual" && !unit.groupPaused &&
-    unit.nextOrder <= game.elapsed && unit.id % profile.slices === phase && !game.countries[unit.country]?.capitulated && !context.managed(unit))
+  const humanOrder = game.humanCountries ?? [game.player];
+  const turn = Math.floor((game.elapsed + 1e-6) / .1);
+  const rank = (country: string) => (humanOrder.indexOf(country) - turn % humanOrder.length + humanOrder.length) % humanOrder.length;
+  const due = game.units.filter(unit => unit.hp > 0 && unit.stance !== "manual" &&
+    (!unit.groupPaused || human(game, unit.country)) && unit.nextOrder <= game.elapsed + 1e-8 &&
+    (human(game, unit.country) || unit.id % profile.slices === phase) &&
+    !game.countries[unit.country]?.capitulated && !context.managed(unit));
+  // Explicit human stances are not modulo-sliced behind every computer army.
+  // Oldest saved deadlines drain the entire selection before serviced armies
+  // can retry. Equal host/guest deadlines rotate fairly without hidden state.
+  const humans = due.filter(unit => human(game, unit.country))
+    .sort((a, b) => a.nextOrder - b.nextOrder || rank(a.country) - rank(b.country) || stableUnits(a, b));
+  const computers = due.filter(unit => !human(game, unit.country))
     .sort((a, b) => a.nextOrder - b.nextOrder || stableUnits(a, b));
   const situations = new Map<string, Situation>();
   let paths = 0;
-  for (const unit of due) {
-    if (paths >= 4 || (context.remainingPlans?.() ?? 4) <= 0) break;
+  const plan = (unit: WorldUnit): boolean => {
     const enemies = foes.get(unit.country) ?? new Set<string>();
-    if (!enemies.size && !fallen) continue;
+    if (!enemies.size && !fallen) return false;
     let state = situations.get(unit.country);
     if (!state) { state = situation(game, unit.country, enemies, context); situations.set(unit.country, state); }
-    const goal = objective(game, unit, state, context); if (!goal) continue;
-    const period = unit.kind === "aircraft" ? profile.airPeriod : profile.period;
+    const period = human(game, unit.country) ? 3 : unit.kind === "aircraft" ? profile.airPeriod : profile.period;
+    const goal = objective(game, unit, state, context);
+    if (!goal) {
+      if (human(game, unit.country)) unit.nextOrder = game.elapsed + period;
+      return false;
+    }
     const walkingAway = unit.waypoint < unit.path.length && distance(unit.path[unit.path.length - 1], goal) >= .8;
     if (distance(unit, goal) < .45 && !walkingAway || (unit.order.mode === "move" && unit.waypoint < unit.path.length && distance(unit.order.point, goal) < .8)) {
-      unit.nextOrder = game.elapsed + period; continue;
+      unit.nextOrder = game.elapsed + period; return false;
     }
     paths++;
     const moved = context.move(unit, goal);
     // Failed searches consume the same global budget, then retry later. An A*
     // expansion limit is not evidence that a city is permanently unreachable.
     unit.nextOrder = game.elapsed + (moved ? period : Math.min(period, 3));
+    return true;
+  };
+  const available = Math.min(4, context.remainingPlans?.() ?? 4);
+  const humanBudget = computers.length ? Math.max(1, available - 1) : available;
+  let cursor = 0;
+  while (cursor < humans.length && paths < humanBudget && (context.remainingPlans?.() ?? 4) > 0) plan(humans[cursor++]);
+  // At least one available path remains for computer countries. Harmless
+  // no-objective decisions do not waste it or block a pending human command.
+  for (const unit of computers) {
+    if (paths >= 4 || (context.remainingPlans?.() ?? 4) <= 0) break;
+    plan(unit);
   }
+  while (cursor < humans.length && paths < 4 && (context.remainingPlans?.() ?? 4) > 0) plan(humans[cursor++]);
 }
 
 /** Diplomacy applies treaty/alive eligibility; this score only orders otherwise

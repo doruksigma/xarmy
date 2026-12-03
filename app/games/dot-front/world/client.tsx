@@ -257,6 +257,7 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
         <button disabled={!canCommand || !live.selectedGroundCount} aria-pressed={live.selectedEntrenching} onClick={() => { const ids = new Set(battle.current?.selectedIds() ?? []); command({ kind: "entrench", ids: game.units.filter(unit => ids.has(unit.id) && unit.kind !== "aircraft").map(unit => unit.id), enabled: !live.selectedEntrenching }); }}>{live.selectedEntrenching ? copy.stopEntrench : copy.entrench}</button>
         <button disabled={!canCommand} aria-pressed={multi} onClick={() => { setMulti(value => !value); if (!multi) showMap(); }}>{copy.multi}</button>
       </div>
+      {message && <p className={styles.message} role="status">{message}</p>}
       <GroupControls units={game.units} groups={ownGroups} selectedGroupId={live.selectedGroupId} selectedCount={live.selectedCount}
         canCommand={canCommand} creationBlocked={live.groupCreationBlocked} selectedIds={() => battle.current?.selectedIds() ?? []} command={command}
         onSelect={id => battle.current?.selectGroup(id)} onDraw={order => { battle.current?.drawGroupLine(order); showMap(); }} />
@@ -268,7 +269,6 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
       </div>
       <div className={styles.support} aria-label={copy.support}><strong>{copy.support}</strong><span>{copy.artillery}: <b>{live.artillery}</b> · {copy.next}: {countdown(live.artilleryIn)}</span><span>{copy.aircraft}: <b>{live.aircraft}</b> · {copy.next}: {countdown(live.aircraftIn)}</span></div>
       <ProductionStatus value={live.production} />
-      {message && <p className={styles.message} role="status">{message}</p>}
     </section>
     <div className={styles.bottomRow}><p className={styles.muted} role="status">{online ? copy.onlinePersistence : storageMessage || copy.autoSave}</p><p className={styles.muted}>{copy.history} <a href="/dot-front/WORLD-MAP-SOURCES.md" target="_blank" rel="noreferrer">{copy.sources}</a></p></div>
     <details className={styles.help}><summary>{copy.events}</summary>{visibleEvents.length ? <ol>{visibleEvents.slice(0, 10).map(event => <li key={event.id}>{event.text}</li>)}</ol> : <p>{copy.noEvents}</p>}</details>

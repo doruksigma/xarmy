@@ -132,8 +132,11 @@ test("manual commands, managed army groups and the defensive guest remain under 
   const manual = soldier(1, 286.25, 74.25), grouped = soldier(2, 287.25, 74.25), defended = soldier(3, 288.25, 74.25);
   manual.stance = "manual"; game.units = [manual, grouped, defended];
   const before = structuredClone(game.units), { api, attempts } = context(game, { managed: unit => unit.id === grouped.id });
-  cycle(game, api); assert.deepEqual(game.units, before); assert.equal(attempts.length, 0);
-  defended.stance = "attack"; cycle(game, api);
+  cycle(game, api);
+  assert.deepEqual(manual, before[0]); assert.deepEqual(grouped, before[1]);
+  assert.ok(attempts.some(item => item.id === defended.id && item.moved && ownerAt(game.territory, item.point) === germany),
+    "the guest defensive stance deploys to friendly front ground instead of remaining idle");
+  defended.stance = "attack"; defended.nextOrder = game.elapsed; cycle(game, api);
   assert.ok(attempts.some(item => item.id === defended.id && item.moved));
   assert.deepEqual(manual, before[0]); assert.deepEqual(grouped, before[1]);
 });
@@ -144,7 +147,10 @@ test("a defensive human soldier does not abandon its sector for a distant invade
   game.units = [defender, invader];
   assert.equal(ownerAt(game.territory, invader), germany);
   const { api, attempts } = context(game); cycle(game, api);
-  assert.ok(!attempts.some(item => item.id === defender.id)); assert.equal(defender.order.mode, "hold");
+  const orders = attempts.filter(item => item.id === defender.id);
+  assert.ok(orders.length > 0, "the explicit defender moves to the reachable border");
+  assert.ok(orders.every(item => ownerAt(game.territory, item.point) === germany && distance(item.point, invader) > 8),
+    "public front deployment does not chase a distant invader across the country");
 });
 
 test("an arrived city capturer keeps its objective instead of abandoning unfinished progress", () => {

@@ -11,7 +11,7 @@ import { resolveWorldPockets } from "./pockets";
 import { resolveWorldCapitulations } from "./capitulation";
 import { validWorldOptions } from "./options";
 import { runWorldAI, createWorldWarScorer } from "./ai";
-import { updateArmyGroups, groupForUnit, pauseArmyGroupUnits } from "./army-groups";
+import { updateArmyGroups, pauseArmyGroupUnits } from "./army-groups";
 import { allied, ceasefireEndedWar, passageAllowed, treatyBlocksWar, tickTreaties } from "./treaties";
 import { worldUnitVisible, invalidateWorldVisibility } from "./visibility";
 import { worldUnitStats, worldAttackDamage, recordWorldHit, updateWorldReadiness, worldTerrainMovementFactor } from "./combat";
@@ -324,8 +324,16 @@ function nextPlanSegment(game: WorldGame, unit: WorldUnit): boolean {
 }
 export function setWorldStance(game: WorldGame, ids: readonly number[], stance: "attack" | "defend" | "hold", actingCountry = game.player): boolean {
   const army = selected(game, ids, actingCountry); if (!army || !["attack", "defend", "hold"].includes(stance)) return false;
+  const grouped = new Set((game.groups ?? []).flatMap(group => group.ids));
+  const keep = new Set(army.filter(unit => stance !== "hold" && unit.stance === stance &&
+    (!grouped.has(unit.id) || unit.groupPaused) && !unit.entrenching &&
+    (unit.order.mode === "hold" || unit.order.mode === "move")).map(unit => unit.id));
   pauseArmyGroupUnits(game, ids);
   for (const unit of army) {
+    // Repeated button presses must not restart a 600-unit queue or throw away
+    // routes already issued to its first batches. A changed stance, manual
+    // order or active group still yields to this new explicit command.
+    if (keep.has(unit.id)) continue;
     unit.entrenching = false;
     unit.stance = stance === "hold" ? "manual" : stance;
     unit.order = { mode: "hold" }; unit.path = []; unit.waypoint = 0; unit.nextOrder = game.elapsed;
@@ -653,7 +661,15 @@ export function stepWorld(game: WorldGame, dt: number, flashes: WorldFlash[] = [
     allowed: (country: string) => allowed(game, country),
     visible: (country: string, unit: WorldUnit) => worldUnitVisible(game, country, unit),
     supplied: (unit: WorldUnit) => worldSupplied(game, unit) };
-  const ai = () => runWorldAI(game, { ...hooks, managed: (unit: WorldUnit) => Boolean(groupForUnit(game, unit.id)) });
+  // A direct stance command suspends the group but still needs the ordinary
+  // front planner. Membership alone must not strand that soldier forever.
+  // Manual moves/holds remain excluded by the planner's explicit stance check.
+  const ai = () => {
+    // Build membership once, not an array scan through every large group for
+    // each of the world's thousands of soldiers.
+    const managed = new Set((game.groups ?? []).flatMap(group => group.ids));
+    runWorldAI(game, { ...hooks, managed: (unit: WorldUnit) => !unit.groupPaused && managed.has(unit.id) });
+  };
   // Group retries and normal AI slices both repeat every three seconds.
   // Alternate whole blocks, not steps: even-length AI slices can otherwise
   // repeatedly lose the same phase. Elapsed time also preserves save parity.

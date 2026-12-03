@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createWorldGame, declareWar, isHumanCountry, issueWorldMove, issueWorldPlan, justifyWar, JUSTIFY_SECONDS,
   monthlyWars, setWorldStance, stepWorld, summaryWorld, worldHumanCountries, worldLogistics } from "./engine";
-import { countryIndexById, nearestLand } from "./geography";
+import { countryIndexById, nearestLand, ownerAt } from "./geography";
 import type { WorldGame } from "./types";
 
 const original = createWorldGame("germany", "human-world-fixture", ["germany", "france"]);
@@ -56,9 +56,21 @@ test("the guest's defense stance is not commandeered into an invasion but explic
   game.units = [guest, host]; game.wars = [{ a: "germany", b: "france", at: 0 }];
   const start = { x: guest.x, y: guest.y };
   advance(game, 3.1);
-  assert.deepEqual({ x: guest.x, y: guest.y }, start); assert.equal(guest.nextOrder, 0); assert.equal(guest.order.mode, "hold");
-  assert.ok(setWorldStance(game, [guest.id], "attack", "france")); advance(game, 3.1);
-  assert.equal(guest.order.mode, "move"); assert.ok(guest.nextOrder > 3.1);
+  assert.ok(Math.hypot(guest.x - start.x, guest.y - start.y) > 0, "guest Defend physically deploys toward its own side of the front");
+  assert.equal(guest.order.mode, "move");
+  if (guest.order.mode !== "move") throw new Error("Missing defensive deployment");
+  const defensiveGoal = { ...guest.order.point }, french = countryIndexById.get("france")!;
+  assert.equal(ownerAt(game.territory, guest), french);
+  assert.equal(ownerAt(game.territory, defensiveGoal), french, "defense destination stays on friendly ground");
+  assert.ok(guest.nextOrder > 3.1);
+  // Start the next order at the actual legal defensive slot so this regression
+  // tests crossing the front rather than waiting for the whole Paris march.
+  Object.assign(guest, defensiveGoal, { path: [], waypoint: 0, order: { mode: "hold" } });
+  const beforeAttack = game.territory.slice(), attackStart = { x: guest.x, y: guest.y };
+  assert.ok(setWorldStance(game, [guest.id], "attack", "france")); advance(game, 8.1);
+  assert.ok(Math.hypot(guest.x - attackStart.x, guest.y - attackStart.y) > 0, "guest Attack makes actual engine movement");
+  assert.equal(ownerAt(beforeAttack, guest), countryIndexById.get("germany"), "explicit guest Attack crosses the former hostile frontier");
+  assert.ok(guest.nextOrder > 3.1);
   assert.equal(host.stance, "manual"); assert.equal(game.player, "germany");
 });
 

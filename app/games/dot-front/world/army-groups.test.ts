@@ -6,7 +6,7 @@ import { COLS, ROWS, CELL, countryIndexById, ownerAt, worldCell } from "./geogra
 import { worldFrontSections, updateWorldFrontCells } from "./fronts";
 import { worldGroundConnections } from "./logistics";
 import { ARMY_GROUP_COLORS, GROUP_PATH_BUDGET, GROUP_UPDATE_INTERVAL, MAX_ARMY_GROUPS_PER_COUNTRY, MAX_WORLD_ARMY_GROUPS,
-  createArmyGroup, deleteArmyGroup, editArmyGroup, groupForUnit, orderArmyGroup, pauseArmyGroupUnits, updateArmyGroups } from "./army-groups";
+  automaticWorldFrontSlots, createArmyGroup, deleteArmyGroup, editArmyGroup, groupForUnit, orderArmyGroup, pauseArmyGroupUnits, updateArmyGroups } from "./army-groups";
 import type { ArmyGroupHooks } from "./army-groups";
 import type { WorldGame, WorldUnit } from "./types";
 
@@ -350,7 +350,7 @@ test("deep inland automatic groups reach the actual distant front and divide its
   const h = hooks(game);
   for (let frame = 0; frame < 3; frame++) { game.elapsed = frame / 10; updateArmyGroups(game, h.values); }
   assert.equal(h.calls.length, 12); assert.equal(new Set(h.calls.map(call => worldCell(call.point))).size, 12);
-  assert.ok(h.calls.every(call => call.point.x === 49.75), "all targets are on the distant actual friendly side, not near the inland army or city");
+  assert.ok(h.calls.every(call => call.point.x === 49.25), "all targets are on the distant actual friendly side, not near the inland army or city");
   assert.ok(Math.max(...h.calls.map(call => call.point.y)) - Math.min(...h.calls.map(call => call.point.y)) >= 16,
     "different groups cover separate sections instead of converging on one point");
   const before = h.calls.length;
@@ -364,7 +364,7 @@ test("automatic front assignment rejects nearer fronts across sea and neutral ba
   for (let y = 52 / CELL; y < 80 / CELL; y++) for (let x = 20 / CELL; x < 80 / CELL; x++) game.territory[y * COLS + x] = x < 30 / CELL ? own : foe;
   const unit = soldier(game, "germany", 25.25, 45.25); group(game, [unit]);
   const h = hooks(game); updateArmyGroups(game, h.values);
-  assert.equal(h.calls.length, 1); assert.equal(h.calls[0].point.x, 49.75); assert.ok(h.calls[0].point.y < 48);
+  assert.equal(h.calls.length, 1); assert.equal(h.calls[0].point.x, 49.25); assert.ok(h.calls[0].point.y < 48);
   const blocked = fixture();
   for (let y = 20 / CELL; y < 80 / CELL; y++) for (let x = 35 / CELL; x < 40 / CELL; x++) blocked.territory[y * COLS + x] = neutral;
   const stranded = soldier(blocked, "germany", 25.25, 40.25); group(blocked, [stranded]);
@@ -375,9 +375,9 @@ test("automatic front assignment rejects nearer fronts across sea and neutral ba
 test("automatic front slots keep support behind the line, preserve manual suspension and retreat on supply loss", () => {
   const game = fixture(), army = (["light", "heavy", "artillery", "aircraft"] as const).map(kind => soldier(game, "germany", 25.25, 40.25, kind));
   const id = group(game, army), h = hooks(game); updateArmyGroups(game, h.values);
-  assert.equal(h.calls.find(call => call.id === army[0].id)!.point.x, 49.75);
-  assert.equal(h.calls.find(call => call.id === army[2].id)!.point.x, 46.75);
-  assert.equal(h.calls.find(call => call.id === army[3].id)!.point.x, 48.75);
+  assert.equal(h.calls.find(call => call.id === army[0].id)!.point.x, 49.25);
+  assert.equal(h.calls.find(call => call.id === army[2].id)!.point.x, 46.25);
+  assert.equal(h.calls.find(call => call.id === army[3].id)!.point.x, 48.25);
   pauseArmyGroupUnits(game, [army[0].id]);
   army[0].order = { mode: "move", point: { x: 22.25, y: 30.25 } }; army[0].path = [{ x: 22.25, y: 30.25 }];
   const manual = structuredClone(army[0]); game.elapsed = GROUP_UPDATE_INTERVAL; updateArmyGroups(game, h.values);
@@ -399,7 +399,7 @@ test("front movement refreshes automatic goals after the deadline and resumes id
   game.elapsed = restored.elapsed = 1; updateArmyGroups(game, first.values); updateArmyGroups(restored, second.values);
   assert.equal(first.calls.length, 0);
   game.elapsed = restored.elapsed = GROUP_UPDATE_INTERVAL; updateArmyGroups(game, first.values); updateArmyGroups(restored, second.values);
-  assert.equal(first.calls.length, 2); assert.ok(first.calls.every(call => call.point.x === 53.75));
+  assert.equal(first.calls.length, 2); assert.ok(first.calls.every(call => call.point.x === 53.25));
   assert.deepEqual(first.calls, second.calls); assert.deepEqual(restored, game);
 });
 
@@ -457,4 +457,65 @@ test("group lines, roles, manual flags and deadlines reproduce the same decision
     updateArmyGroups(game, a.values); updateArmyGroups(restored, b.values);
   }
   assert.deepEqual(restored, game); assert.deepEqual(a.calls, b.calls);
+});
+
+
+test("all national stance units and automatic groups cover opposite fronts before adding nearby ranks", () => {
+  for (const sameEnemy of [true, false]) {
+    const game = fixture();
+    for (let y = 20 / CELL; y < 80 / CELL; y++) for (let x = 20 / CELL; x < 100 / CELL; x++) {
+      game.territory[y * COLS + x] = x < 30 / CELL ? sameEnemy ? foe : neutral : x < 60 / CELL ? own : foe;
+    }
+    if (!sameEnemy) game.wars.push({ a: "germany", b: "france", at: 0 });
+    const army = Array.from({ length: 10 }, (_, index) => soldier(game, "germany", 57.25, 40.25 + index * .1));
+    group(game, army.slice(0, 3));
+    group(game, army.slice(3, 6), "Second");
+    army[6].stance = "attack";
+    army[7].stance = "defend";
+    army[8].stance = "manual";
+    const held = group(game, [army[9]], "Held"); orderArmyGroup(game, "germany", held, "hold");
+    const allowed = new Set([own, foe, ...(sameEnemy ? [] : [neutral])]);
+    const slots = automaticWorldFrontSlots(game, "germany", allowed);
+    assert.equal(slots.size, 8, "ordinary stances share coverage with active groups; held/manual formations stay untouched");
+    const west = [...slots.values()].filter(slot => slot.point.x < 40), east = [...slots.values()].filter(slot => slot.point.x > 50);
+    assert.ok(west.length >= 3 && east.length >= 3, `both opposite borders receive a fair screen: ${west.length}/${east.length}`);
+    assert.ok(west.every(slot => slot.facing.x < 0) && east.every(slot => slot.facing.x > 0), "each front advances outward in its own direction");
+    assert.deepEqual(automaticWorldFrontSlots(structuredClone(game), "germany", allowed), slots);
+  }
+});
+
+test("two sparse units cover separate short and long reachable fronts even beside the longer front", () => {
+  const game = fixture();
+  // A small separate western enemy enclave and a much longer eastern border.
+  for (let y = 38 / CELL; y < 42 / CELL; y++) for (let x = 20 / CELL; x < 22 / CELL; x++) game.territory[y * COLS + x] = foe;
+  soldier(game, "germany", 48.25, 40.25); soldier(game, "germany", 48.25, 41.25);
+  const slots = [...automaticWorldFrontSlots(game, "germany", new Set([own, foe])).values()];
+  assert.equal(slots.length, 2);
+  assert.ok(slots.some(slot => slot.point.x < 24), "one army covers the tiny opposite front instead of filling the closest long border");
+  assert.ok(slots.some(slot => slot.point.x > 48));
+});
+
+test("sparse defense spans the full length of a border instead of the nearest sector", () => {
+  const game = fixture(); soldier(game, "germany", 45.25, 40.25); soldier(game, "germany", 45.25, 41.25);
+  soldier(game, "germany", 45.25, 42.25);
+  const slots = [...automaticWorldFrontSlots(game, "germany", new Set([own, foe])).values()];
+  assert.equal(slots.length, 3);
+  assert.ok(Math.max(...slots.map(slot => slot.point.y)) - Math.min(...slots.map(slot => slot.point.y)) > 40);
+});
+
+test("six hundred ordinary stance armies receive distinct border or rear-rank cells and retain issued assignments", () => {
+  const game = fixture();
+  const army = Array.from({ length: 600 }, () => soldier(game, "germany", 35.25, 40.25));
+  const allowed = new Set([own, foe]);
+  const slots = automaticWorldFrontSlots(game, "germany", allowed);
+  assert.equal(slots.size, 600);
+  assert.equal(new Set([...slots.values()].map(slot => worldCell(slot.point))).size, 600,
+    "excess ranks must not all stack at the same border target");
+  for (const unit of army.slice(0, 4)) {
+    const slot = slots.get(unit.id)!;
+    unit.order = { mode: "move", point: { x: slot.point.x - slot.facing.x * .75, y: slot.point.y - slot.facing.y * .75 } };
+  }
+  const next = automaticWorldFrontSlots(game, "germany", allowed);
+  for (const unit of army.slice(0, 4)) assert.deepEqual(next.get(unit.id), slots.get(unit.id),
+    "the next bounded planning batch must not steal an already-issued slot");
 });

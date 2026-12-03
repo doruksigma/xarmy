@@ -72,13 +72,14 @@ test("inland automatic groups use real A* paths to separate reachable German-Pol
   const army = Array.from({ length: 8 }, (_, index) => troop(game, { x: home.x + .5, y: home.y + .5 + index * .5 }));
   group(game, army.slice(0, 4), "Distant north"); group(game, army.slice(4), "Distant south");
   const origins = army.map(unit => ({ x: unit.x, y: unit.y }));
-  const legalFront = new Set(worldFrontSections(game).filter(section => section.a === "germany" || section.b === "germany")
-    .flatMap(section => section.a === "germany" ? section.pointsA : section.pointsB).map(point => point.cell));
+  const legalFront = worldFrontSections(game).filter(section => section.a === "germany" || section.b === "germany")
+    .flatMap(section => section.a === "germany" ? section.pointsA : section.pointsB);
   for (let tick = 0; tick < 4; tick++) stepWorld(game, WORLD_STEP);
   assert.ok(army.every(unit => unit.order.mode === "move" && unit.path.length > 0));
   const goals = army.map(unit => unit.order.mode === "move" ? unit.order.point : { x: -1, y: -1 });
   assert.equal(new Set(goals.map(worldCell)).size, army.length);
-  assert.ok(goals.every(point => legalFront.has(worldCell(point))), "destinations are real friendly-side hostile edges");
+  assert.ok(goals.every(point => ownerAt(game.territory, point) === german && legalFront.some(edge =>
+    Math.hypot(point.x - edge.x, point.y - edge.y) <= 1.5)), "defenders hold friendly land just behind real hostile edges");
   assert.ok(goals.every((point, index) => Math.hypot(point.x - origins[index].x, point.y - origins[index].y) > 8),
     "the tested objectives lie beyond the old local search radius");
   assert.ok(army.every(unit => unit.path.every(point => [german, polish].includes(ownerAt(game.territory, point)))),
@@ -104,6 +105,66 @@ test("real individual move, plan and stance commands suspend group control until
   assert.ok(army.every(unit => groupForUnit(game, unit.id)?.id === current.id));
   applyWorldCommand(game, "germany", { kind: "group-order", groupId: current.id, order: "hold" });
   assert.ok(army.every(unit => !unit.groupPaused && unit.order.mode === "hold" && unit.path.length === 0));
+});
+
+test("individual Attack and Defend resume actual planning after group suspension, while Hold stays manual", () => {
+  for (const stance of ["attack", "defend"] as const) {
+    const game = fixture(); game.wars = [{ a: "germany", b: "poland", at: 0 }];
+    const unit = troop(game, { x: home.x + 1, y: home.y + 2 });
+    const current = group(game, [unit]);
+    assert.ok(applyWorldCommand(game, "germany", { kind: "group-order", groupId: current.id, order: "hold" }));
+    assert.ok(applyWorldCommand(game, "germany", { kind: "stance", ids: [unit.id], stance }));
+    assert.equal(unit.groupPaused, true, "the individual command suspends the old group task");
+    const origin = { x: unit.x, y: unit.y };
+    advance(game, 2);
+    assert.equal(unit.stance, stance);
+    assert.equal(unit.order.mode, "move", `${stance} must reach the real path planner despite retained membership`);
+    assert.ok(unit.path.length > 0);
+    assert.ok(Math.hypot(unit.x - origin.x, unit.y - origin.y) > 0, `${stance} must physically walk`);
+    assert.equal(groupForUnit(game, unit.id)?.id, current.id);
+    assert.ok(applyWorldCommand(game, "germany", { kind: "stance", ids: [unit.id], stance: "hold" }));
+    const held = { x: unit.x, y: unit.y };
+    advance(game, 2);
+    assert.deepEqual({ x: unit.x, y: unit.y }, held);
+    assert.equal(unit.stance, "manual");
+  }
+});
+
+test("saved and online-restored suspended group stances keep the same moving orders", () => {
+  const game = fixture(); game.wars = [{ a: "germany", b: "poland", at: 0 }];
+  const unit = troop(game, { x: home.x + 1, y: home.y + 2 });
+  group(game, [unit]);
+  applyWorldCommand(game, "germany", { kind: "stance", ids: [unit.id], stance: "attack" });
+  const restored = unpackWorld(JSON.parse(JSON.stringify(packWorld(game))));
+  assert.ok(restored && validWorld(restored));
+  advance(game, 2); advance(restored, 2);
+  assert.equal(unit.order.mode, "move");
+  assert.deepEqual(restored.units, game.units);
+  assert.deepEqual(restored.groups, game.groups);
+  assert.deepEqual(restored.territory, game.territory);
+});
+
+test("repeated Attack or Defend keeps existing routes and pending queue priority", () => {
+  for (const stance of ["attack", "defend"] as const) {
+    const game = fixture(); game.wars = [{ a: "germany", b: "poland", at: 0 }];
+    const army = Array.from({ length: 12 }, (_, index) => troop(game, { x: home.x + 1, y: home.y + 1 + index * .1 }));
+    group(game, army);
+    const command = { kind: "stance", ids: army.map(unit => unit.id), stance } as const;
+    applyWorldCommand(game, "germany", command);
+    stepWorld(game, WORLD_STEP);
+    const first = structuredClone(army), paths = army.map(unit => unit.path);
+    assert.ok(first.some(unit => unit.path.length));
+    assert.ok(first.some(unit => unit.nextOrder <= game.elapsed));
+    applyWorldCommand(game, "germany", command);
+    assert.deepEqual(army, first, "a repeated stance preserves both moving and still-queued members");
+    assert.ok(army.every((unit, index) => unit.path === paths[index]));
+    for (let tick = 0; tick < 20; tick++) {
+      applyWorldCommand(game, "germany", command);
+      stepWorld(game, WORLD_STEP);
+    }
+    assert.ok(army.every(unit => unit.nextOrder > game.elapsed), "even repeated clicks let the last queued soldiers receive their turn");
+    assert.ok(army.every(unit => unit.path.length > 0));
+  }
 });
 
 test("unreachable individual moves and plans preserve the existing group task and entrenchment intent", () => {

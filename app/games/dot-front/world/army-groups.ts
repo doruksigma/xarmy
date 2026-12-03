@@ -1,7 +1,7 @@
 import type { Point } from "../config";
 import { CELL, COLS, ROWS, WORLD_HEIGHT, WORLD_WIDTH, cellPoint, countryIndexById, ownerAt, worldCell } from "./geography";
 import { worldGroundConnections } from "./logistics";
-import { worldFrontSections, WORLD_FRONT_SECTOR_SIZE } from "./fronts";
+import { worldFrontSections } from "./fronts";
 import type { WorldFrontPoint } from "./fronts";
 import type { WorldArmyGroup, WorldGame, WorldGroupOrder, WorldUnit } from "./types";
 
@@ -209,24 +209,21 @@ function countryGeometry(game: WorldGame, country: string, hooks: ArmyGroupHooks
   return { targets, visible, ownCities: game.cities.filter(city => city.owner === country), friends, foes: foeOwners, access, danger: new Map() };
 }
 
-type FrontSlot = { point: Point; facing: Point };
-type Sector = { id: string; component: number; points: WorldFrontPoint[]; anchor: Point; normal: Point; members: WorldUnit[]; groups: number };
+export type FrontSlot = { point: Point; facing: Point };
+type Sector = { id: string; component: number; enemy: number; points: WorldFrontPoint[]; anchor: Point; normal: Point; count: number };
 
-/** Allocate all automatic groups together, including groups whose saved
- * deadline is not due yet. Stable group/member order and current public border
- * geometry make a restored campaign choose the same sectors without save-only
- * cache state. Explicit lines, reserves and manually suspended soldiers do not
- * enter this allocation. */
-function automaticFrontSlots(game: WorldGame, countryId: string, country: CountryGeometry): Map<number, FrontSlot> {
-  if (country.automatic) return country.automatic;
-  const slots = country.automatic = new Map<number, FrontSlot>();
+/** Both ordinary Attack/Defend and automatic army groups share one national
+ * layout. Cover each physically separate front before giving the longer fronts
+ * extra ranks; filling the nearest sector first abandoned opposite borders. */
+export function automaticWorldFrontSlots(game: WorldGame, countryId: string, allowedOwners: ReadonlySet<number>): Map<number, FrontSlot> {
+  const slots = new Map<number, FrontSlot>(), foes = new Set([...enemies(game, countryId)].map(id => countryIndexById.get(id)!));
+  const friends = new Set([...allowedOwners].filter(owner => !foes.has(owner)));
   const fronts = worldFrontSections(game);
   if (!fronts.length) return slots;
-  const connections = worldGroundConnections(game, country.access), sectors: Sector[] = [];
+  const connections = worldGroundConnections(game, allowedOwners), sectors: Sector[] = [];
   for (const front of fronts) {
     const a = countryIndexById.get(front.a)!, b = countryIndexById.get(front.b)!;
-    const side = country.friends.has(a) && country.foes.has(b) ? front.pointsA
-      : country.friends.has(b) && country.foes.has(a) ? front.pointsB : undefined;
+    const side = friends.has(a) && foes.has(b) ? front.pointsA : friends.has(b) && foes.has(a) ? front.pointsB : undefined;
     if (!side) continue;
     const partitions = new Map<number, WorldFrontPoint[]>();
     for (const point of side) {
@@ -237,52 +234,137 @@ function automaticFrontSlots(game: WorldGame, countryId: string, country: Countr
     for (const [component, points] of partitions) {
       const sign = side === front.pointsA ? 1 : -1, normal = { x: front.normalA.x * sign, y: front.normalA.y * sign };
       points.sort((a, b) => (-a.x * normal.y + a.y * normal.x) - (-b.x * normal.y + b.y * normal.x) || a.cell - b.cell);
-      sectors.push({ id: `${front.id}:${component}`, component, points, anchor: average(points), normal, members: [], groups: 0 });
+      sectors.push({ id: `${front.id}:${component}`, component, enemy: side === front.pointsA ? b : a,
+        points, anchor: average(points), normal, count: 0 });
     }
   }
-  const units = new Map(game.units.filter(unit => unit.hp > 0 && unit.country === countryId && !unit.groupPaused).map(unit => [unit.id, unit]));
-  const groups = (game.groups ?? []).filter(group => group.country === countryId && !group.line.length &&
-    (group.order === "defend" || group.order === "advance")).sort((a, b) => a.id - b.id);
-  for (const group of groups) {
-    const members = group.ids.map(id => units.get(id)).filter((unit): unit is WorldUnit => Boolean(unit)).sort((a, b) => a.id - b.id);
-    const cohorts = new Map<number, WorldUnit[]>();
-    for (const unit of members) {
-      let component = connections.componentAt(unit);
-      // Air groups may currently be over water. They can fly to the nearest
-      // eligible friendly front; ground formations never cross sea or neutral
-      // barriers merely because another front is geographically closer.
-      if (!component && unit.kind === "aircraft") {
-        let nearest: Sector | undefined, best = Infinity;
-        for (const sector of sectors) { const d = distance(unit, sector.anchor); if (d < best) { nearest = sector; best = d; } }
-        component = nearest?.component ?? 0;
-      }
-      if (!component) continue;
-      let cohort = cohorts.get(component); if (!cohort) cohorts.set(component, cohort = []);
-      cohort.push(unit);
+  if (!sectors.length) return slots;
+  const memberships = new Map<number, WorldArmyGroup>();
+  for (const group of game.groups ?? []) if (group.country === countryId) for (const id of group.ids) memberships.set(id, group);
+  const human = (game.humanCountries ?? [game.player]).includes(countryId);
+  const cohorts = new Map<number, WorldUnit[]>();
+  for (const unit of game.units) {
+    if (unit.hp <= 0 || unit.country !== countryId) continue;
+    const group = memberships.get(unit.id), managed = group && !unit.groupPaused;
+    if (managed ? group.line.length || !["defend", "advance"].includes(group.order)
+      : !human || unit.stance === "manual") continue;
+    let component = connections.componentAt(unit);
+    if (!component && unit.kind === "aircraft") {
+      let nearest: Sector | undefined, best = Infinity;
+      for (const sector of sectors) { const d = distance(unit, sector.anchor); if (d < best) { nearest = sector; best = d; } }
+      component = nearest?.component ?? 0;
     }
-    for (const [component, cohort] of cohorts) {
-      const center = average(cohort), selected: Sector[] = [];
-      const available = sectors.filter(sector => sector.component === component).map(sector => ({ sector,
-        score: distance(center, sector.anchor) + sector.members.length * 1.5 + sector.groups * WORLD_FRONT_SECTOR_SIZE,
-      })).sort((a, b) => a.score - b.score || a.sector.id.localeCompare(b.sector.id)).map(entry => entry.sector);
-      let cursor = 0, section = 0;
-      while (cursor < cohort.length && section < available.length) {
-        const sector = available[section++], count = Math.min(cohort.length - cursor, Math.max(1, Math.floor(sector.points.length / 2)));
-        sector.members.push(...cohort.slice(cursor, cursor + count)); sector.groups++; selected.push(sector); cursor += count;
-      }
-      // Very short fronts may have more soldiers than distinct border cells.
-      // The existing bounded reservation search distributes the extra ranks
-      // on nearby allowed land instead of stacking their final destinations.
-      while (cursor < cohort.length && selected.length) {
-        for (const sector of selected) { if (cursor >= cohort.length) break; sector.members.push(cohort[cursor++]); }
-      }
-    }
+    if (!component) continue;
+    let cohort = cohorts.get(component); if (!cohort) cohorts.set(component, cohort = []);
+    cohort.push(unit);
   }
-  for (const sector of sectors) sector.members.forEach((unit, index) => {
-    const point = sector.points[Math.min(sector.points.length - 1, Math.floor((index + .5) * sector.points.length / sector.members.length))];
-    slots.set(unit.id, { point: { x: point.x, y: point.y }, facing: point.nx || point.ny ? { x: point.nx, y: point.ny } : sector.normal });
+  // Connect neighboring friendly border cells, preserving separate enemies and
+  // reachable land components. This distinguishes east/west fronts even when
+  // one enemy owns both, without consulting any hidden unit positions.
+  const parent = sectors.map((_, index) => index);
+  const root = (index: number): number => { while (parent[index] !== index) { parent[index] = parent[parent[index]]; index = parent[index]; } return index; };
+  const cells = new Map<string, number>();
+  sectors.forEach((sector, index) => {
+    for (const point of sector.points) {
+      const col = point.cell % COLS, row = Math.floor(point.cell / COLS), prefix = `${sector.component}:${sector.enemy}:`;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (col + dx < 0 || col + dx >= COLS || row + dy < 0 || row + dy >= ROWS) continue;
+        const other = cells.get(prefix + (point.cell + dy * COLS + dx));
+        if (other !== undefined) parent[root(index)] = root(other);
+      }
+      cells.set(prefix + point.cell, index);
+    }
   });
+  for (const [component, cohort] of cohorts) {
+    cohort.sort((a, b) => a.id - b.id);
+    const center = average(cohort), families = new Map<number, { sectors: Sector[]; size: number; count: number; anchor: Point }>();
+    sectors.forEach((sector, index) => {
+      if (sector.component !== component) return;
+      const key = root(index);
+      let family = families.get(key); if (!family) families.set(key, family = { sectors: [], size: 0, count: 0, anchor: sector.anchor });
+      family.sectors.push(sector); family.size += sector.points.length;
+    });
+    const ranked = [...families.values()].map(family => ({ ...family, anchor: average(family.sectors.map(sector => sector.anchor)) }))
+      .sort((a, b) => distance(center, a.anchor) - distance(center, b.anchor) || a.sectors[0].id.localeCompare(b.sectors[0].id));
+    if (!ranked.length) continue;
+    let remaining = cohort.length;
+    for (const family of ranked) { if (!remaining) break; family.count++; remaining--; }
+    while (remaining-- > 0) {
+      let best = ranked[0];
+      for (const family of ranked) if (family.size / (family.count + 1) > best.size / (best.count + 1)) best = family;
+      best.count++;
+    }
+    const destinations: FrontSlot[] = [], occupied = new Set<number>();
+    for (const family of ranked) {
+      // Sparse formations still cover a long front from end to end. Choose the
+      // next uncovered sector farthest from existing assignments, then allocate
+      // extra ranks by section length once every section has representation.
+      const chosen: Sector[] = [];
+      for (let count = 0; count < family.count; count++) {
+        let best: Sector | undefined, score = -Infinity;
+        for (const sector of family.sectors) {
+          const value = !chosen.length ? -distance(center, sector.anchor) : !sector.count
+            ? 1e6 + Math.min(...chosen.map(other => distance(other.anchor, sector.anchor)))
+            : sector.points.length / (sector.count + 1);
+          if (value > score || value === score && sector.id < best!.id) { best = sector; score = value; }
+        }
+        best!.count++; if (!chosen.includes(best!)) chosen.push(best!);
+      }
+      for (const sector of family.sectors) for (let index = 0; index < sector.count; index++) {
+        const point = sector.points[Math.min(sector.points.length - 1, Math.floor((index + .5) * sector.points.length / sector.count))];
+        let facing = point.nx || point.ny ? { x: point.nx, y: point.ny } : sector.normal;
+        if (!facing.x && !facing.y) {
+          const neighbor = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }]
+            .find(at => foes.has(ownerAt(game.territory, { x: point.x + at.x * CELL, y: point.y + at.y * CELL })));
+          facing = neighbor ?? { x: 1, y: 0 };
+        }
+        let position: Point = { x: point.x, y: point.y };
+        if (occupied.has(worldCell(position))) {
+          search: for (let rank = 1; rank <= 12; rank++) for (const lateral of [0, -.75, .75, -1.5, 1.5]) {
+            const candidate = { x: point.x - facing.x * rank * .75 - facing.y * lateral,
+              y: point.y - facing.y * rank * .75 + facing.x * lateral };
+            const cell = worldCell(candidate);
+            if (cell >= 0 && friends.has(game.territory[cell]) && !occupied.has(cell)) { position = cellPoint(cell); break search; }
+          }
+        }
+        occupied.add(worldCell(position)); destinations.push({ point: position, facing });
+      }
+    }
+    // Use an existing march destination as the assignment anchor: moving along
+    // that route must not reshuffle the army every planning tick. The nearest
+    // compatible slot keeps small front changes local and deterministic.
+    const available = new Set(cohort), remainingSlots = new Set(destinations);
+    const squared = (a: Point, b: Point) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+    // Reserve already-issued destinations first. Otherwise the next four-path
+    // batch can steal a previous batch's slots and send its units back again.
+    const retained: { unit: WorldUnit; destination: FrontSlot; distance: number }[] = [];
+    for (const unit of cohort) {
+      if (unit.order.mode !== "move") continue;
+      const group = memberships.get(unit.id), advance = group && !unit.groupPaused ? group.order === "advance" : unit.stance === "attack";
+      const offset = (advance ? 2 : -.75) - (unit.kind === "artillery" ? 3 : unit.kind === "aircraft" ? 1 : 0);
+      let destination: FrontSlot | undefined, shortest = Infinity;
+      for (const slot of destinations) {
+        const d = squared(unit.order.point, { x: slot.point.x + slot.facing.x * offset, y: slot.point.y + slot.facing.y * offset });
+        if (d < shortest) { shortest = d; destination = slot; }
+      }
+      if (destination && shortest < 1) retained.push({ unit, destination, distance: shortest });
+    }
+    retained.sort((a, b) => a.distance - b.distance || a.unit.id - b.unit.id);
+    for (const entry of retained) if (remainingSlots.delete(entry.destination)) { slots.set(entry.unit.id, entry.destination); available.delete(entry.unit); }
+    for (const destination of remainingSlots) {
+      let nearest: WorldUnit | undefined, shortest = Infinity;
+      for (const unit of available) {
+        const at = unit.order.mode === "move" ? unit.order.point : unit, d = squared(at, destination.point);
+        if (d < shortest || d === shortest && unit.id < nearest!.id) { nearest = unit; shortest = d; }
+      }
+      if (nearest) { slots.set(nearest.id, destination); available.delete(nearest); }
+    }
+  }
   return slots;
+}
+
+function automaticFrontSlots(game: WorldGame, countryId: string, country: CountryGeometry): Map<number, FrontSlot> {
+  return country.automatic ??= automaticWorldFrontSlots(game, countryId, country.access);
 }
 
 type Geometry = { slots: Point[]; facing: Point; directions?: Point[]; readonly rear: Point; friends: Set<number>; access: Set<number> };
@@ -402,6 +484,7 @@ export function updateArmyGroups(game: WorldGame, hooks: ArmyGroupHooks): void {
       const supplied = hooks.supplied(unit);
       if (!supplied && group.order === "advance") { desired = layout.rear; owners = layout.friends; }
       else if (group.order === "advance") desired = { x: base.x + facing.x * 2, y: base.y + facing.y * 2 };
+      else if (group.order === "defend" && !group.line.length) desired = { x: base.x - facing.x * .75, y: base.y - facing.y * .75 };
       const supportRear = unit.kind === "artillery" ? 3 : unit.kind === "aircraft" ? 1 : 0;
       if (supportRear && group.order !== "retreat" && group.order !== "reserve") desired = { x: desired.x - facing.x * supportRear, y: desired.y - facing.y * supportRear };
       reserved.release(unit.id);

@@ -368,7 +368,16 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
     },
     selectAll() { if (active()) { select(game.units.filter(unit => unit.country === player).map(unit => unit.id), false); focus(); } },
     deselect() { if (active()) { select([], false); focus(); } },
-    stance(value: "attack" | "defend" | "hold") { if (active() && picked.size) { send({ kind: "stance", ids: [...picked], stance: value }); drawMode = null; update(); focus(); } },
+    stance(value: "attack" | "defend" | "hold") {
+      if (!active() || !picked.size) return;
+      input.reset(); drawMode = null; preview = [];
+      const applied = send({ kind: "stance", ids: [...picked], stance: value });
+      if (!applied) onMessage(copy.refused);
+      else if (options.command) onMessage(`${copy[value]}: ${copy.orderSent}`);
+      else onMessage(value === "hold" ? copy.holdOrdered : value === "defend" ? copy.defendOrdered :
+        game.wars.some(war => war.a === player || war.b === player) ? copy.attackOrdered : copy.peacefulAttackOrdered);
+      update(); focus();
+    },
     pan(point: Point) { camera.x = Math.max(0, Math.min(WORLD_WIDTH, point.x * WORLD_WIDTH)); camera.y = Math.max(0, Math.min(WORLD_HEIGHT, point.y * WORLD_HEIGHT)); clampCamera(camera, view()); dirty = true; focus(); },
     focusCountry(id: string) { const capital = capitalOf(id); if (capital) { camera.x = capital.x; camera.y = capital.y; camera.zoom = 12; clampCamera(camera, view()); } selectedCountry = id; update(); focus(); },
     chooseCountry(id: string) { if (countryById.has(id)) { selectedCountry = id; selectedCity = null; update(); } },
