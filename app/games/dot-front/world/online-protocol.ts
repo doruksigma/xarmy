@@ -3,12 +3,18 @@ import { validWorld } from "./storage";
 import type { WorldGame, WorldUnit } from "./types";
 import { MAX_ROUTE_POINTS, units } from "../config";
 import type { Kind, Point } from "../config";
+import { deflateSync, Inflate, strFromU8, strToU8 } from "fflate";
+import { MAX_COUNTRY_UNITS, MAX_WORLD_UNITS } from "./limits";
 
-export const MAX_WORLD_BODY_BYTES = 1024 * 1024;
+export const MAX_WORLD_BODY_BYTES = 3.5 * 1024 * 1024;
+export const MAX_WORLD_RESPONSE_BYTES = 4 * 1024 * 1024;
 /** Leave room for sequence/control fields and a bounded command envelope. */
-export const MAX_WORLD_SNAPSHOT_BYTES = 960 * 1024;
+export const MAX_WORLD_SNAPSHOT_BYTES = 3 * 1024 * 1024;
+/** Independent of compressed/wire size. Never allocate unbounded output. */
+export const MAX_WORLD_DECODED_UNIT_BYTES = 32 * 1024 * 1024;
 const MAX_RUNS = Math.floor(MAX_WORLD_SNAPSHOT_BYTES / 10);
 const ENCODING = "dot-front-world-delta-1";
+const COMPACT_ENCODING = "dot-front-world-delta-2";
 
 // The source hash alone does not cover later minimum-island/city anchors.
 // Bind both delta ownership and rehydrated city metadata to this exact atlas.
@@ -26,9 +32,17 @@ type IndexedPlan = Omit<NonNullable<RouteOrder["plan"]>, "axis"> & { axisIndex: 
 type PackedUnit = Omit<WorldUnit, "order"> & {
   order: WorldUnit["order"] | (Omit<RouteOrder, "plan"> & { plan: IndexedPlan });
 };
+type PackedUnitRow = [id: number, country: number, kind: number, x: number, y: number, hp: number,
+  cooldown: number, stance: number, order: PackedUnit["order"], path: Point[], waypoint: number,
+  replan: number, nextOrder: number, pocketed: boolean, optionalMask: number, ...optional: (number | boolean)[]];
+type CompressedUnits = { codec: "deflate-utf8-1"; data: string; bytes: number; count: number };
 export type PackedWorld = Omit<WorldGame, "territory" | "cities" | "units"> & {
-  encoding: typeof ENCODING;
+  encoding: typeof ENCODING | typeof COMPACT_ENCODING;
   units: PackedUnit[];
+  /** Large worlds use one of these lossless alternatives, with units empty.
+   * Version 2 prevents old clients interpreting an empty army as real state. */
+  unitRows?: PackedUnitRow[];
+  compressedUnits?: CompressedUnits;
   /** Optional lossless dictionary. Legacy packets keep axes inline. */
   planAxes?: Point[][];
   /** Static fields come from the fingerprinted atlas; tuple order is preserved. */
@@ -49,8 +63,8 @@ export function replaceWorldSnapshot(target: WorldGame, source: WorldGame): void
 /** Count exact JSON UTF-8 bytes without first allocating an unbounded string.
  * Only ordinary JSON trees are accepted. Shared plan axes are fine; cycles,
  * accessors, sparse arrays and non-JSON values are rejected before cloning. */
-function withinBudget(value: unknown): boolean {
-  let remaining = MAX_WORLD_SNAPSHOT_BYTES;
+function withinBudget(value: unknown, budget = MAX_WORLD_SNAPSHOT_BYTES): boolean {
+  let remaining = budget;
   const ancestors = new WeakSet<object>();
   const consume = (bytes: number) => (remaining -= bytes) >= 0;
   function string(value: string): boolean {
@@ -102,10 +116,83 @@ function withinBudget(value: unknown): boolean {
   try { return visit(value, 0); } catch { return false; }
 }
 
+const unitKinds: readonly Kind[] = ["light", "heavy", "artillery", "aircraft"];
+const unitStances: readonly WorldUnit["stance"][] = ["manual", "attack", "defend"];
+const optionalUnitFields = ["experience", "morale", "entrenchment", "lastCombat", "entrenching", "groupPaused"] as const;
+const unitFields = new Set(["id", "country", "kind", "x", "y", "hp", "cooldown", "stance", "order", "path", "waypoint", "replan", "nextOrder", "pocketed", ...optionalUnitFields]);
+function compactUnits(source: readonly PackedUnit[]): PackedUnitRow[] {
+  return source.map(unit => {
+    // Future dynamic fields require an explicit protocol update, never a
+    // silent loss while compacting an otherwise valid stored campaign.
+    if (Object.keys(unit).some(key => !unitFields.has(key))) throw new Error("Online world snapshot limit or unsupported unit state");
+    let mask = 0; const optional: (number | boolean)[] = [];
+    optionalUnitFields.forEach((key, bit) => {
+      if (Object.hasOwn(unit, key)) { mask |= 1 << bit; optional.push(unit[key]!); }
+    });
+    return [unit.id, countryIndexById.get(unit.country)!, unitKinds.indexOf(unit.kind), unit.x, unit.y, unit.hp,
+      unit.cooldown, unitStances.indexOf(unit.stance), unit.order, unit.path, unit.waypoint, unit.replan, unit.nextOrder, unit.pocketed, mask, ...optional];
+  });
+}
+function restoreUnits(value: unknown): PackedUnit[] | null {
+  if (!Array.isArray(value) || value.length > MAX_WORLD_UNITS) return null;
+  const result: PackedUnit[] = [], countryCounts = new Uint16Array(countries.length + 1);
+  for (const row of value) {
+    if (!Array.isArray(row) || row.length < 15 || row.length > 15 + optionalUnitFields.length) return null;
+    const [id, country, kind, x, y, hp, cooldown, stance, order, path, waypoint, replan, nextOrder, pocketed, mask] = row;
+    if (!Number.isSafeInteger(country) || country < 1 || country > countries.length || ++countryCounts[country] > MAX_COUNTRY_UNITS ||
+      !Number.isSafeInteger(kind) || kind < 0 || kind >= unitKinds.length || !Number.isSafeInteger(stance) || stance < 0 || stance >= unitStances.length ||
+      !Number.isSafeInteger(mask) || mask < 0 || mask >= 1 << optionalUnitFields.length) return null;
+    const unit: PackedUnit = { id, country: countries[country - 1].id, kind: unitKinds[kind], x, y, hp, cooldown,
+      stance: unitStances[stance], order, path, waypoint, replan, nextOrder, pocketed };
+    let index = 15;
+    optionalUnitFields.forEach((key, bit) => {
+      if (mask & 1 << bit) Object.assign(unit, { [key]: row[index++] });
+    });
+    if (index !== row.length) return null;
+    result.push(unit);
+  }
+  return result;
+}
+function base64(bytes: Uint8Array): string {
+  const native = bytes as Uint8Array & { toBase64?: () => string };
+  if (typeof native.toBase64 === "function") return native.toBase64();
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 16384) binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
+  return btoa(binary);
+}
+function compressedRows(value: unknown): unknown[] | null {
+  if (!value || typeof value !== "object" || Object.keys(value).length !== 4) return null;
+  const packed = value as CompressedUnits;
+  if (packed.codec !== "deflate-utf8-1" || !Number.isSafeInteger(packed.count) || packed.count < 1 || packed.count > MAX_WORLD_UNITS ||
+    !Number.isSafeInteger(packed.bytes) || packed.bytes < packed.count * 2 || packed.bytes > MAX_WORLD_DECODED_UNIT_BYTES ||
+    typeof packed.data !== "string" || packed.data.length > MAX_WORLD_SNAPSHOT_BYTES || packed.data.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]*={0,2}$/.test(packed.data)) return null;
+  const native = Uint8Array as typeof Uint8Array & { fromBase64?: (value: string) => Uint8Array };
+  let compressed: Uint8Array;
+  if (typeof native.fromBase64 === "function") compressed = native.fromBase64(packed.data);
+  else {
+    const binary = atob(packed.data);
+    compressed = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) compressed[index] = binary.charCodeAt(index);
+  }
+  const decoded = new Uint8Array(packed.bytes); let offset = 0, finished = false;
+  const inflater = new Inflate((chunk, final) => {
+    if (offset + chunk.length > decoded.length) throw new Error("Online world decoded units exceed limit");
+    decoded.set(chunk, offset); offset += chunk.length; finished = final;
+  });
+  // Fixed 4 KiB input chunks bound temporary expansion too: even a forged
+  // high-ratio stream aborts before inflating its entire claimed contents.
+  // Tiny byte-sized pushes would repeatedly copy the 32 KiB history window.
+  for (let start = 0; start < compressed.length; start += 4096) inflater.push(compressed.subarray(start, start + 4096), start + 4096 >= compressed.length);
+  if (!finished || offset !== packed.bytes) return null;
+  const rows: unknown = JSON.parse(strFromU8(decoded));
+  return Array.isArray(rows) && rows.length === packed.count ? rows : null;
+}
+
 /** Stable, lossless retry snapshot. No paths, orders, timers or units are dropped. */
 export function packWorld(game: WorldGame): PackedWorld {
   if (!validWorld(game)) throw new Error("Invalid online world");
-  if (Object.hasOwn(game, "planAxes")) throw new Error("Invalid online world wire state");
+  if (["planAxes", "unitRows", "compressedUnits"].some(key => Object.hasOwn(game, key))) throw new Error("Invalid online world wire state");
   const { territory, cities: liveCities, ...liveState } = game;
   const packedCities: PackedWorld["cities"] = liveCities.map(city => {
     // A future dynamic city field needs an explicit protocol change, never a
@@ -148,6 +235,17 @@ export function packWorld(game: WorldGame): PackedWorld {
   });
   const packed: PackedWorld = { ...liveState, units: packedUnits, ...(planAxes.length ? { planAxes } : {}),
     cities: packedCities, encoding: ENCODING, territory: { base: WORLD_ATLAS_BASE, runs } };
+  if (packedUnits.length > 600) {
+    const rows = compactUnits(packedUnits);
+    if (!withinBudget(rows, MAX_WORLD_DECODED_UNIT_BYTES)) throw new Error("Online world decoded units exceed snapshot limit");
+    const bytes = strToU8(JSON.stringify(rows));
+    packed.encoding = COMPACT_ENCODING; packed.units = [];
+    if (bytes.length >= 128 * 1024) {
+      const compressed = deflateSync(bytes, { level: 1 });
+      if (compressed.length * 4 / 3 < bytes.length * .9) packed.compressedUnits = { codec: "deflate-utf8-1", data: base64(compressed), bytes: bytes.length, count: rows.length };
+      else packed.unitRows = rows;
+    } else packed.unitRows = rows;
+  }
   if (!withinBudget(packed)) throw new Error("Online world exceeds the snapshot limit or contains non-JSON state");
   return structuredClone(packed);
 }
@@ -159,12 +257,19 @@ export function unpackWorld(value: unknown): WorldGame | null {
   try {
     if (!value || typeof value !== "object" || !withinBudget(value)) return null;
     const packed = value as PackedWorld;
-    if (packed.version !== 1 || packed.encoding !== ENCODING || !packed.territory ||
+    if (packed.version !== 1 || packed.encoding !== ENCODING && packed.encoding !== COMPACT_ENCODING || !packed.territory ||
       packed.territory.base !== WORLD_ATLAS_BASE || !Array.isArray(packed.territory.runs) ||
       packed.territory.runs.length > MAX_RUNS || Object.keys(packed.territory).some(key => key !== "base" && key !== "runs")) return null;
-    if (!Array.isArray(packed.units) || packed.units.length > 600) return null;
+    if (!Array.isArray(packed.units) || packed.units.length > MAX_WORLD_UNITS) return null;
+    let decodedUnits: PackedUnit[] = packed.units;
+    if (packed.encoding === COMPACT_ENCODING) {
+      if (packed.units.length || Object.hasOwn(packed, "unitRows") === Object.hasOwn(packed, "compressedUnits")) return null;
+      const restored = restoreUnits(Object.hasOwn(packed, "compressedUnits") ? compressedRows(packed.compressedUnits) : packed.unitRows);
+      if (!restored) return null;
+      decodedUnits = restored;
+    } else if (Object.hasOwn(packed, "unitRows") || Object.hasOwn(packed, "compressedUnits")) return null;
     if (Object.hasOwn(packed, "planAxes")) {
-      if (!Array.isArray(packed.planAxes) || !packed.planAxes.length || packed.planAxes.length > 600) return null;
+      if (!Array.isArray(packed.planAxes) || !packed.planAxes.length || packed.planAxes.length > MAX_WORLD_UNITS) return null;
       const unique = new Set<string>();
       for (const axis of packed.planAxes) {
         if (!Array.isArray(axis) || !axis.length || axis.length > MAX_ROUTE_POINTS || !axis.every(point =>
@@ -175,7 +280,7 @@ export function unpackWorld(value: unknown): WorldGame | null {
       }
     }
     const usedAxes = new Set<number>();
-    for (const unit of packed.units) {
+    for (const unit of decodedUnits) {
       if (!unit || typeof unit !== "object" || !unit.order || typeof unit.order !== "object") return null;
       if (unit.order.mode !== "route" || !unit.order.plan) continue;
       const plan = unit.order.plan;
@@ -210,8 +315,8 @@ export function unpackWorld(value: unknown): WorldGame | null {
       for (let cell = start; cell < start + count; cell++) if (!initialOwners[cell] || initialOwners[cell] === owner) return null;
       end = start + count; previousOwner = owner;
     }
-    const { encoding, territory, cities: cityTuples, planAxes, ...state } = packed;
-    void encoding;
+    const { encoding, territory, cities: cityTuples, planAxes, unitRows, compressedUnits, ...state } = packed;
+    void encoding; void unitRows; void compressedUnits;
     const owners = initialOwners.slice();
     for (const [start, count, owner] of territory.runs) owners.fill(owner, start, start + count);
     const restoredCities: WorldGame["cities"] = cityTuples.map(([index, owner, capturing, progress, production, recruit]) => {
@@ -220,7 +325,13 @@ export function unpackWorld(value: unknown): WorldGame | null {
         owner: countries[owner - 1].id, terrain: city.terrain, port: Boolean(city.port),
         capturing: capturing ? countries[capturing - 1].id : null, progress, production, ...(recruit === undefined ? {} : { recruit }) };
     });
-    const restored = structuredClone(state);
+    // Compressed rows came from this call's JSON.parse: their entire tree is
+    // already private. Clone the wire-owned metadata, but do not copy those
+    // thousands of fresh orders/paths again. Raw tuples and legacy packets
+    // still need a full clone because their nested objects belong to callers.
+    const restored = packed.encoding === COMPACT_ENCODING && Object.hasOwn(packed, "compressedUnits")
+      ? { ...structuredClone({ ...state, units: [] }), units: decodedUnits }
+      : structuredClone({ ...state, units: decodedUnits });
     for (const unit of restored.units) if (unit.order.mode === "route" && unit.order.plan && "axisIndex" in unit.order.plan) {
       const { axisIndex, width, offset, depth } = unit.order.plan;
       // Each army owns its restored axis; neither another army nor the wire

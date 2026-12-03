@@ -1,5 +1,7 @@
 # 1936 Dünya Seferi — şehir takviyesi ve 600 ordu sınırı
 
+> Bu 2 Aralık raporu tarihseldir. Kullanıcı 3 Aralık'ta sınırı **ülke başına 600** olarak netleştirdi. Güncel kurallar için [ülke sınırı ve bütün şehirlerin üretimi](dot-front-world-country-cap.md) belgesine bakın.
+
 İstenen kural: Her şehrin bağımsız 60 oyun saniyelik üretimi vardır. Dünya toplamı 600 orduya ulaşınca yeni ordu çıkmaz. Toplam azaldığında, hazır ve çıkış koşulları uygun şehirler otomatik devam eder. Sınır bütün ülkelerin hafif, zırhlı, topçu ve uçaklarını birlikte sayar; oyuncu başına 600 değildir.
 
 ## Düzeltilen hata

@@ -6,7 +6,8 @@ import type { Kind } from "../config";
 import type { WorldCommand } from "./commands";
 import type { WorldArmyGroup, WorldCity, WorldGame, WorldOptions, WorldOfferKind, WorldOffer, WorldUnit } from "./types";
 import { countries } from "./geography";
-import { countryAlive, MAX_WORLD_UNITS, warBetween, worldRecruitmentPoint } from "./engine";
+import { countryAlive, warBetween, worldRecruitmentPoint } from "./engine";
+import { MAX_COUNTRY_UNITS } from "./limits";
 import { allied, passageAllowed, treatyBlocksWar, treatyDecision } from "./treaties";
 import { worldPointVisible } from "./visibility";
 import { worldPositionSupplied } from "./logistics";
@@ -131,6 +132,7 @@ export function DiplomacyPanel({ game, viewer, targetId, selectedCity, canComman
   const visibleCity = selectedCity && (selectedCity.owner === viewer || worldPointVisible(game, viewer, selectedCity));
   const recruitPoint = selectedCity?.owner === viewer ? worldRecruitmentPoint(game, viewer, selectedCity) : null;
   const citySupplied = recruitPoint ? worldPositionSupplied(game, viewer, recruitPoint) : false;
+  const countryFull = selectedCity?.owner === viewer && game.units.reduce((count, unit) => count + Number(unit.country === viewer && unit.hp > 0), 0) >= MAX_COUNTRY_UNITS;
   const options: WorldOfferKind[] = atWar ? ["ceasefire", "peace"] : ["alliance", "nonaggression", "access"];
   const wars = game.wars.filter(item => item.a === viewer || item.b === viewer).map(item => item.a === viewer ? item.b : item.a);
   return <aside id="world-diplomacy" className={styles.diplomacy} aria-label={copy.diplomacy}>
@@ -169,7 +171,8 @@ export function DiplomacyPanel({ game, viewer, targetId, selectedCity, canComman
         <label>{copy.recruitmentChoice}<select value={selectedCity.recruit ?? "auto"} disabled={!canCommand} onChange={event => command({ kind: "production", cityId: selectedCity.id, recruit: event.target.value as Kind | "auto" })}>
           <option value="auto">{copy.automaticRecruit}</option>{(["light", "heavy", "artillery", "aircraft"] as const).map(kind => <option key={kind} value={kind}>{copy[kind]}</option>)}
         </select></label><p>{copy.recruitmentHelp}</p>
-        {!recruitPoint ? <p>{copy.cityGroundLost}</p> : !citySupplied ? <p role="status">{copy.citySupplyLost}</p> : game.units.length >= MAX_WORLD_UNITS ? <p role="status">{copy.productionReasons["world-limit"]}</p> : null}
+        {!recruitPoint ? <p>{copy.cityGroundLost}</p> : countryFull ? <p role="status">{copy.productionReasons["country-limit"]}</p> : null}
+        {recruitPoint && !citySupplied && <p>{copy.citySupplyLost}</p>}
       </>}
       <button disabled={!canCommand || !hasSelected} onClick={onSend}>{copy.sendHere}</button>
     </> : <p>{copy.hiddenIntel}</p>}</div>}

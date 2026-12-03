@@ -51,7 +51,7 @@ export type WorldGame = {
   countries: Record<string, WorldCountry>; cities: WorldCity[]; units: WorldUnit[];
   wars: WorldWar[]; justifications: WorldJustification[]; events: WorldEvent[]; nextEvent: number;
   result: "won" | "lost" | "draw" | null;
-  /** Next country to receive a free world army slot. */
+  /** Next country checked by the scheduler; army limits are per country. */
   productionCursor?: number;
   options?: WorldOptions;
   groups?: WorldArmyGroup[]; nextGroupId?: number;

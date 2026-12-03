@@ -7,6 +7,7 @@ import { countryAlive, createWorldGame, issueWorldMove, monthlyWars, stepWorld, 
 import { CELL, cellPoint, COLS, countryIndexById, initialOwners, ownerAt } from "./geography";
 import { packWorld, unpackWorld } from "./online-protocol";
 import { validWorld } from "./storage";
+import { worldPositionSupplied, worldSupplied } from "./logistics";
 import type { WorldGame, WorldUnit } from "./types";
 
 const original = createWorldGame("france", "capitulation-tests");
@@ -365,7 +366,7 @@ test("losing the last army while at war is terminal even when an earlier fallen 
   assert.equal(restored.countries.germany.losses, 1); assert.deepEqual(restored.wars, []);
 });
 
-test("a coastal surrendered city follows its local occupier and actually recruits from the surviving coastline", () => {
+test("a coastal surrendered city recruits an isolated local garrison without creating a supply anchor", () => {
   const game = fixture(); game.player = "germany"; game.humanCountries = ["germany", "spain"];
   game.wars = [{ a: "france", b: "germany", at: 0 }, { a: "france", b: "spain", at: 0 }];
   const city = game.cities.find(item => item.id === "france-6")!, frenchHome = homeland("france");
@@ -385,12 +386,16 @@ test("a coastal surrendered city follows its local occupier and actually recruit
   const point = worldRecruitmentPoint(game, city.owner, city); assert.ok(point);
   assert.equal(ownerAt(game.territory, point), index("spain"));
   assert.ok(Math.hypot(point.x - city.x, point.y - city.y) <= 1);
+  assert.equal(worldPositionSupplied(game, "spain", point), false, "the annexed coastal enclave has no friendly land connection");
   city.production = 60; const firstId = game.nextId;
-  stepWorld(game, WORLD_STEP);
-  assert.ok(!game.units.some(unit => unit.id >= firstId && unit.country === "spain"), "a coastal enclave still needs a friendly land supply route");
-  game.treaties = [{ kind: "access", a: "germany", b: "spain", at: game.elapsed }];
   stepWorld(game, WORLD_STEP);
   const recruit = game.units.find(unit => unit.id >= firstId && unit.country === "spain"); assert.ok(recruit);
   assert.ok(Math.hypot(recruit.x - city.x, recruit.y - city.y) <= 1);
+  assert.equal(ownerAt(game.territory, recruit), index("spain"));
+  assert.equal(worldSupplied(game, recruit), false, "local city production does not supply the resulting field army");
+  game.treaties = [{ kind: "access", a: "germany", b: "spain", at: game.elapsed }];
+  assert.equal(worldSupplied(game, recruit), true, "a real friendly route still reconnects the garrison");
+  game.treaties = [];
+  assert.equal(worldSupplied(game, recruit), false, "recruitment and temporary access never create a permanent new anchor");
   assert.equal(city.production, 0); assert.ok(validWorld(game));
 });

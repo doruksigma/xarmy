@@ -5,7 +5,7 @@ import { applyWorldCommand } from "./commands";
 import type { WorldGame } from "./types";
 import { connectRoom, createRoom, joinRoom, restoreRoomSession, clearRoomSession } from "./online-session";
 import type { OnlineEnvironment } from "./online-session";
-import { packWorld, unpackWorld } from "./online-protocol";
+import { packWorld, unpackWorld, MAX_WORLD_RESPONSE_BYTES } from "./online-protocol";
 import type { WorldRoomAction, WorldRoomSession, WorldRoomView } from "./online-types";
 import { WORLD_ONLINE_SESSION_KEY } from "./online-types";
 
@@ -491,7 +491,7 @@ test("invalid canonical identity and bounded streamed errors never replace a val
   let mode: "valid" | "wrong-country" | "too-large" = "valid", cancelled = false;
   const h = harness(() => {
     if (mode === "too-large") return new Response(new ReadableStream<Uint8Array>({
-      start(stream) { stream.enqueue(new Uint8Array(1024 * 1024)); stream.enqueue(new Uint8Array(1024 * 1024 + 1)); },
+      start(stream) { stream.enqueue(new Uint8Array(MAX_WORLD_RESPONSE_BYTES / 2)); stream.enqueue(new Uint8Array(MAX_WORLD_RESPONSE_BYTES / 2 + 1)); },
       cancel() { cancelled = true; },
     }));
     if (mode === "wrong-country") {

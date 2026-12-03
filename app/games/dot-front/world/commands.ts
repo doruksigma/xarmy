@@ -1,7 +1,8 @@
 import type { Kind, Point } from "../config";
 import { MAX_ROUTE_POINTS, units } from "../config";
 import { countryIndexById, WORLD_HEIGHT, WORLD_WIDTH } from "./geography";
-import { declareWar, isHumanCountry, issueWorldMove, issueWorldPlan, justifyWar, MAX_WORLD_UNITS, setWorldStance, setWorldProduction } from "./engine";
+import { declareWar, isHumanCountry, issueWorldMove, issueWorldPlan, justifyWar, setWorldStance, setWorldProduction } from "./engine";
+import { MAX_COUNTRY_UNITS } from "./limits";
 import { createArmyGroup, editArmyGroup, deleteArmyGroup, orderArmyGroup } from "./army-groups";
 import { offerTreaty, respondTreaty, leaveAlliance } from "./treaties";
 import { setWorldEntrenchment } from "./combat";
@@ -34,7 +35,7 @@ const keys = (value: Record<string, unknown>, names: readonly string[]) => {
 const point = (value: unknown): value is Point => record(value) && keys(value, ["x", "y"]) &&
   typeof value.x === "number" && Number.isFinite(value.x) && value.x >= 0 && value.x < WORLD_WIDTH &&
   typeof value.y === "number" && Number.isFinite(value.y) && value.y >= 0 && value.y < WORLD_HEIGHT;
-const ids = (value: unknown): value is number[] => Array.isArray(value) && value.length > 0 && value.length <= MAX_WORLD_UNITS &&
+const ids = (value: unknown): value is number[] => Array.isArray(value) && value.length > 0 && value.length <= MAX_COUNTRY_UNITS &&
   Array.from(value).every(id => Number.isSafeInteger(id) && id > 0) && new Set(value).size === value.length;
 const positive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 const name = (value: unknown) => typeof value === "string" && value.trim().length > 0 && value.length <= 32 && !/[\u0000-\u001f\u007f]/.test(value);

@@ -1,7 +1,8 @@
 import { CAPTURE, CITY_PRODUCTION, MAX_ROUTE_POINTS, SUPPORT_INTERVALS, units } from "../config";
 import type { Point } from "../config";
 import type { Order } from "../engine";
-import { JUSTIFY_SECONDS, MAX_WORLD_UNITS, MONTH_SECONDS } from "./engine";
+import { JUSTIFY_SECONDS, MONTH_SECONDS } from "./engine";
+import { MAX_COUNTRY_UNITS, MAX_WORLD_UNITS } from "./limits";
 import { cities, countries, initialOwners, WORLD_HEIGHT, WORLD_WIDTH, worldCell, registerWorldCoastline } from "./geography";
 import type { WorldGame } from "./types";
 import { validTacticalState } from "./tactical-state";
@@ -28,7 +29,7 @@ function routePlan(value: unknown): boolean {
   return object(value) && Array.isArray(value.axis) && value.axis.length > 0 && value.axis.length <= MAX_ROUTE_POINTS &&
     dense(value.axis, point) && number(value.width) && value.width <= 36 &&
     typeof value.offset === "number" && Number.isFinite(value.offset) && Math.abs(value.offset) <= value.width / 2 &&
-    number(value.depth) && value.depth <= MAX_WORLD_UNITS * 1.4;
+    number(value.depth) && value.depth <= MAX_COUNTRY_UNITS * 1.4;
 }
 
 function order(value: Order | null | undefined, nextId: number, flying: boolean): boolean {
@@ -102,7 +103,7 @@ export function validWorld(value: unknown): value is WorldGame {
       seenCities.add(city.id);
     }
     if (!Array.isArray(game.units) || game.units.length > MAX_WORLD_UNITS) return false;
-    const unitIds = new Set<number>();
+    const unitIds = new Set<number>(), countryUnits = new Map<string, number>();
     for (const unit of game.units) {
       if (!object(unit) || !integer(unit.id) || unit.id < 1 || unit.id >= game.nextId || unitIds.has(unit.id) ||
         !country(unit.country) || game.countries[unit.country].capitulated || !Object.hasOwn(units, unit.kind) || !number(unit.hp) || unit.hp <= 0 || unit.hp > units[unit.kind].hp ||
@@ -111,6 +112,9 @@ export function validWorld(value: unknown): value is WorldGame {
       const flying = unit.kind === "aircraft", position = flying ? point : landPoint;
       if (!position(unit) || flying && unit.pocketed || !Array.isArray(unit.path) || unit.path.length > MAX_PATH_POINTS ||
         !dense(unit.path, position) || !integer(unit.waypoint) || unit.waypoint > unit.path.length || !order(unit.order, game.nextId, flying)) return false;
+      const count = (countryUnits.get(unit.country) ?? 0) + 1;
+      if (count > MAX_COUNTRY_UNITS) return false;
+      countryUnits.set(unit.country, count);
       unitIds.add(unit.id);
     }
     if (!integer(game.nextEvent) || game.nextEvent < 1 || !Array.isArray(game.events) || game.events.length > 80) return false;

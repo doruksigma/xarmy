@@ -3,14 +3,13 @@ import type { WorldCommand } from "./commands";
 import { validWorldOptions } from "./options";
 import type { WorldOptions } from "./types";
 import type { WorldGame } from "./types";
-import { MAX_WORLD_BODY_BYTES, packWorld, replaceWorldSnapshot, unpackWorld } from "./online-protocol";
+import { MAX_WORLD_BODY_BYTES, MAX_WORLD_RESPONSE_BYTES, packWorld, replaceWorldSnapshot, unpackWorld } from "./online-protocol";
 import type { WorldRoomAccess, WorldRoomAction, WorldRoomSession, WorldRoomView, WorldQueuedCommand } from "./online-types";
 import { WORLD_ONLINE_SESSION_KEY } from "./online-types";
 import { countryIndexById } from "./geography";
 
 const BASE = "/api/dot-front/world/rooms";
 const REQUEST_TIMEOUT = 4000;
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 export type ControlAction = Exclude<WorldRoomAction, { action: "sync" }>;
 export type OnlineCallbacks = {
   view(room: WorldRoomView): void;
@@ -76,7 +75,7 @@ function remember(session: WorldRoomSession) {
   try { sessionStorage.setItem(WORLD_ONLINE_SESSION_KEY, JSON.stringify(session)); } catch { /* No bot-save fallback. */ }
 }
 async function jsonResponse(response: Response): Promise<unknown> {
-  if (Number(response.headers.get("content-length")) > MAX_RESPONSE_BYTES) {
+  if (Number(response.headers.get("content-length")) > MAX_WORLD_RESPONSE_BYTES) {
     await response.body?.cancel(); throw new RelayError("Oda yanıtı çok büyük.", 502);
   }
   // Do not first allocate an unbounded response.text(): a faulty relay must not
@@ -88,7 +87,7 @@ async function jsonResponse(response: Response): Promise<unknown> {
       for (;;) {
         const chunk = await reader.read(); if (chunk.done) break;
         bytes += chunk.value.byteLength;
-        if (bytes > MAX_RESPONSE_BYTES) { await reader.cancel(); throw new RelayError("Oda yanıtı çok büyük.", 502); }
+        if (bytes > MAX_WORLD_RESPONSE_BYTES) { await reader.cancel(); throw new RelayError("Oda yanıtı çok büyük.", 502); }
         text += decoder.decode(chunk.value, { stream: true });
       }
       text += decoder.decode();

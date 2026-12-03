@@ -6,11 +6,24 @@ import { createWorldGame, stepWorld } from "./engine";
 import { cities, countries, countryIndexById, initialOwners, cellPoint, nearestLand, WORLD_HEIGHT, WORLD_WIDTH } from "./geography";
 import { loadWorld, saveWorld, validWorld } from "./storage";
 import type { WorldGame } from "./types";
+import { MAX_COUNTRY_UNITS, MAX_WORLD_UNITS } from "./limits";
 
 const DATABASE = "xarmy:dot-front:world-1936";
 const baseline = createWorldGame("germany", "world-storage-fixture");
 const fixture = () => structuredClone(baseline);
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test("the 600-army cap is per country and larger valid worlds remain saveable without changing legacy state", () => {
+  const game = fixture(), own = game.units.find(unit => unit.country === "germany")!, other = game.units.find(unit => unit.country === "france")!;
+  game.units = [own, other].flatMap((source, country) => Array.from({ length: MAX_COUNTRY_UNITS }, (_, index) =>
+    ({ ...structuredClone(source), id: country * MAX_COUNTRY_UNITS + index + 1 })));
+  game.nextId = game.units.length + 1;
+  assert.equal(MAX_WORLD_UNITS, countries.length * MAX_COUNTRY_UNITS);
+  assert.ok(validWorld(game), "two countries can each retain600 armies, despite a world total above600");
+  game.units.push({ ...structuredClone(own), id: game.nextId++ });
+  assert.equal(validWorld(game), false, "a601st army in one country is invalid even when total world capacity remains");
+  assert.ok(validWorld(fixture()), "legacy campaigns preserve their existing save format");
+});
 function replaceGlobal(context: TestContext, name: string, value: unknown) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, name);
   Object.defineProperty(globalThis, name, { configurable: true, value });
@@ -195,7 +208,8 @@ test("ground coordinates stay on atlas land while aircraft and bounded route gui
     { order: { mode: "move", point: { x: WORLD_WIDTH, y: 0 } } }]) {
     assert.equal(validWorld({ ...game, units: game.units.map((u, i) => i ? u : { ...u, ...change }) }), false);
   }
-  const many = fixture(); while (many.units.length <= 600) many.units.push({ ...structuredClone(many.units[0]), id: many.nextId++ });
+  const many = fixture(); while (many.units.filter(unit => unit.country === many.units[0].country).length <= MAX_COUNTRY_UNITS)
+    many.units.push({ ...structuredClone(many.units[0]), id: many.nextId++ });
   assert.equal(validWorld(many), false); many.units.pop(); assert.ok(validWorld(many));
   many.units[1].id = many.units[0].id; assert.equal(validWorld(many), false);
 });

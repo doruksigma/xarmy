@@ -3,9 +3,11 @@ import test from "node:test";
 import { units } from "../config";
 import { createWorldGame, issueWorldPlan, stepWorld, WORLD_STEP } from "./engine";
 import { cities, countries, countryIndexById, initialOwners, nearestLand } from "./geography";
-import { MAX_WORLD_BODY_BYTES, MAX_WORLD_SNAPSHOT_BYTES, packWorld, replaceWorldSnapshot, unpackWorld, WORLD_ATLAS_BASE } from "./online-protocol";
+import { MAX_WORLD_BODY_BYTES, MAX_WORLD_SNAPSHOT_BYTES, MAX_WORLD_DECODED_UNIT_BYTES, packWorld, replaceWorldSnapshot, unpackWorld, WORLD_ATLAS_BASE } from "./online-protocol";
 import { validWorld } from "./storage";
 import type { WorldGame, WorldUnit } from "./types";
+import { MAX_COUNTRY_UNITS, MAX_WORLD_UNITS } from "./limits";
+import { deflateSync, strToU8 } from "fflate";
 
 const original = createWorldGame("germany", "world-wire-fixture");
 const fixture = () => structuredClone(original);
@@ -13,6 +15,119 @@ const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)
 const wire = (game: WorldGame) => JSON.parse(JSON.stringify(packWorld(game)));
 const land = initialOwners.findIndex(owner => owner > 0);
 const otherOwner = (cell: number) => initialOwners[cell] === 1 ? 2 : 1;
+
+function largeWorld(count: number): WorldGame {
+  const game = fixture(), templates = new Map(game.units.map(unit => [unit.country, unit]));
+  game.units = Array.from({ length: count }, (_, index) => {
+    const source = templates.get(countries[Math.floor(index / MAX_COUNTRY_UNITS)].id)!;
+    const unit = { ...structuredClone(source), id: index + 1 };
+    if (index % 3 === 0) Object.assign(unit, { experience: 0, morale: 100, entrenchment: 0, lastCombat: 0, entrenching: false, groupPaused: false });
+    if (index % 11 === 0) {
+      unit.order = { mode: "move", point: { x: unit.x, y: unit.y } };
+      unit.path = [{ x: unit.x, y: unit.y }, { x: unit.x, y: unit.y }];
+    }
+    return unit;
+  });
+  game.nextId = count + 1; assert.ok(validWorld(game)); return game;
+}
+
+test("large per-country armies use a lossless compact version while preserving absent readiness fields and paths", () => {
+  const game = largeWorld(1400), before = structuredClone(game), packet = packWorld(game);
+  assert.equal(packet.encoding, "dot-front-world-delta-2"); assert.deepEqual(packet.units, []);
+  assert.ok(packet.unitRows || packet.compressedUnits);
+  const decoded = unpackWorld(JSON.parse(JSON.stringify(packet))); assert.deepEqual(decoded, game); assert.deepEqual(game, before);
+  assert.equal(Object.hasOwn(decoded!.units[0], "entrenching"), true); assert.equal(decoded!.units[0].entrenching, false);
+  assert.equal(Object.hasOwn(decoded!.units[1], "entrenching"), false);
+  assert.equal(Object.hasOwn(decoded!, "compressedUnits"), false); assert.equal(Object.hasOwn(decoded!, "unitRows"), false);
+  decoded!.units[0].path[0].x += .01;
+  assert.deepEqual(unpackWorld(packet), game, "decoding cannot share mutable paths with another restore");
+});
+
+test("compressed large worlds preserve all armies, exact floating state, and reject malformed or oversized streams", () => {
+  const game = largeWorld(4545);
+  for (const unit of game.units) { unit.cooldown = .123456789012345; unit.hp /= 2; }
+  const packet = packWorld(game); assert.ok(packet.compressedUnits, "large repeated tuple metadata is actually compressed");
+  assert.ok(bytes(packet) < MAX_WORLD_SNAPSHOT_BYTES);
+  assert.deepEqual(unpackWorld(JSON.parse(JSON.stringify(packet))), game);
+  for (const change of [
+    { bytes: MAX_WORLD_DECODED_UNIT_BYTES + 1 }, { bytes: 3 }, { count: MAX_WORLD_UNITS + 1 }, { count: 4544 },
+    { data: "!" }, { data: packet.compressedUnits.data.slice(0, -4) }, { codec: "unknown" },
+  ]) assert.equal(unpackWorld({ ...packet, compressedUnits: { ...packet.compressedUnits, ...change } }), null);
+  assert.equal(unpackWorld({ ...packet, unitRows: [] }), null, "mixed compact representations are ambiguous");
+  assert.equal(unpackWorld({ ...packet, units: [game.units[0]] }), null);
+  assert.equal(unpackWorld({ ...packet, encoding: "dot-front-world-delta-1" }), null, "legacy framing cannot smuggle compressed armies");
+  const bomb = deflateSync(strToU8("x".repeat(2 * 1024 * 1024)), { level: 9 });
+  assert.equal(unpackWorld({ ...packet, compressedUnits: { codec: "deflate-utf8-1", data: Buffer.from(bomb).toString("base64"), bytes: 20_000, count: 1000 } }), null,
+    "forged output size aborts the streaming decoder before expanding its whole input");
+});
+
+test("compact tuples enforce country600, known fields, exact lengths and structural army bounds", () => {
+  const game = largeWorld(601), packet = packWorld(game); assert.ok(packet.unitRows && !packet.compressedUnits);
+  for (const change of [
+    (rows: NonNullable<typeof packet.unitRows>) => { rows[0][1] = 0; },
+    (rows: NonNullable<typeof packet.unitRows>) => { rows[0][2] = 4; },
+    (rows: NonNullable<typeof packet.unitRows>) => { rows[0][7] = 3; },
+    (rows: NonNullable<typeof packet.unitRows>) => { rows[0][14] = 64; },
+    (rows: NonNullable<typeof packet.unitRows>) => { rows[0].push(1); },
+    (rows: NonNullable<typeof packet.unitRows>) => { rows[600][1] = rows[0][1]; },
+  ]) {
+    const altered = structuredClone(packet); change(altered.unitRows!); assert.equal(unpackWorld(altered), null);
+  }
+  assert.equal(unpackWorld({ ...packet, unitRows: new Array(MAX_WORLD_UNITS + 1).fill(packet.unitRows[0]) }), null);
+  Object.assign(game.units[0], { futureField: "must not disappear" });
+  assert.throws(() => packWorld(game), /unsupported unit state/);
+  assert.ok(unpackWorld(wire(fixture())), "old object-unit packets remain supported");
+});
+
+test("15000 armies preserve pooled plans, tactical metadata and independent route geometry within the transport budget", () => {
+  const game = largeWorld(15_000);
+  game.options = { difficulty: "hard", fog: true };
+  game.humanCountries = ["germany", "france"];
+  game.groups = []; game.nextGroupId = 1; game.treaties = []; game.offers = []; game.nextOfferId = 1;
+  for (const unit of game.units) {
+    const axis = [{ x: unit.x, y: unit.y }, { x: unit.x + .05, y: unit.y + .05 }];
+    unit.order = { mode: "route", points: structuredClone(axis), next: 0,
+      plan: { axis, width: 3, offset: (unit.id % 3) - 1, depth: unit.id % 5 } };
+  }
+  const before = structuredClone(game), packet = packWorld(game);
+  assert.ok(packet.compressedUnits); assert.ok(packet.planAxes?.length);
+  assert.ok(bytes(packet) < MAX_WORLD_SNAPSHOT_BYTES);
+  assert.ok(bytes({ action: "sync", snapshot: packet, snapshotSeq: 1, ack: 0, controlVersion: 1, present: true }) < MAX_WORLD_BODY_BYTES);
+  const restored = unpackWorld(JSON.parse(JSON.stringify(packet)))!;
+  assert.deepEqual(restored, game); assert.deepEqual(game, before);
+  restored.countries.germany.losses++;
+  restored.options!.fog = false;
+  assert.equal(packet.countries.germany.losses, game.countries.germany.losses);
+  assert.equal(packet.options!.fog, true, "the fresh unit-tree optimization still clones all wire-owned metadata");
+  const first = restored.units[0].order, second = restored.units[1].order;
+  assert.ok(first.mode === "route" && first.plan && second.mode === "route" && second.plan);
+  const secondX = second.plan.axis[0].x; first.plan.axis[0].x += .1;
+  assert.equal(second.plan.axis[0].x, secondX);
+  assert.deepEqual(unpackWorld(packet), game, "dictionary hydration cannot mutate the retry snapshot");
+});
+
+test("native and fallback base64 paths decode the same bounded lossless packet", () => {
+  const game = largeWorld(3000);
+  for (const unit of game.units) Object.assign(unit, { morale: 100, experience: 0, entrenchment: 0, lastCombat: 0 });
+  const packet = packWorld(game); assert.ok(packet.compressedUnits);
+  const prototypeDescriptor = Object.getOwnPropertyDescriptor(Uint8Array.prototype, "toBase64");
+  const staticDescriptor = Object.getOwnPropertyDescriptor(Uint8Array, "fromBase64");
+  let encoded = 0, decoded = 0;
+  try {
+    Object.defineProperty(Uint8Array.prototype, "toBase64", { configurable: true, value(this: Uint8Array) { encoded++; return Buffer.from(this).toString("base64"); } });
+    Object.defineProperty(Uint8Array, "fromBase64", { configurable: true, value(data: string) { decoded++; return Uint8Array.from(Buffer.from(data, "base64")); } });
+    assert.deepEqual(packWorld(game), packet);
+    assert.deepEqual(unpackWorld(packet), game);
+    assert.equal(encoded, 1); assert.equal(decoded, 1);
+    assert.equal(unpackWorld({ ...packet, compressedUnits: { ...packet.compressedUnits, data: "!" } }), null);
+    assert.equal(decoded, 1, "malformed input fails before either base64 decoder");
+  } finally {
+    if (prototypeDescriptor) Object.defineProperty(Uint8Array.prototype, "toBase64", prototypeDescriptor);
+    else Reflect.deleteProperty(Uint8Array.prototype, "toBase64");
+    if (staticDescriptor) Object.defineProperty(Uint8Array, "fromBase64", staticDescriptor);
+    else Reflect.deleteProperty(Uint8Array, "fromBase64");
+  }
+});
 
 test("stable snapshot replacement removes absent optional fields but preserves incoming state and legacy shape", () => {
   const target = fixture(), identity = target, legacy = fixture(), sourceBefore = structuredClone(legacy);
@@ -302,13 +417,16 @@ test("valid but excessive paths fail explicitly rather than truncating live or r
   assert.equal(unpackWorld({ ...packed, units: game.units }), null);
 });
 
-test("an excessively fragmented but valid territorial state fails within the bounded run budget", () => {
+test("fragmented territory remains lossless within the expanded byte budget and oversized state still fails explicitly", () => {
   const game = fixture();
   for (let cell = 0; cell < initialOwners.length; cell++) if (initialOwners[cell]) {
     const changed = cell % 2 + 1; game.territory[cell] = initialOwners[cell] === changed ? 3 : changed;
   }
   assert.equal(validWorld(game), true);
   const expected = game.territory.slice();
+  const packet = packWorld(game);
+  assert.ok(bytes(packet) < MAX_WORLD_SNAPSHOT_BYTES); assert.deepEqual(unpackWorld(packet), game);
+  Object.assign(game, { futureMetadata: "x".repeat(MAX_WORLD_SNAPSHOT_BYTES) });
   assert.throws(() => packWorld(game), /snapshot limit/);
   assert.deepEqual(game.territory, expected);
 });

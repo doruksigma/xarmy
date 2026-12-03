@@ -1,5 +1,6 @@
 import { WORLD_UNIT_ROLES, WORLD_ENTRENCH_SECONDS, WORLD_ENTRENCH_REDUCTION, WORLD_EXPERIENCE_BONUS } from "./combat";
 import { AIRCRAFT_TARGET_LIMIT, CAPITULATION_LOSS_PERCENT, CITY_PRODUCTION, SUPPORT_INTERVALS } from "../config";
+import { MAX_COUNTRY_UNITS } from "./limits";
 
 export const worldCopy = {
   soloMode: "Bota karşı · Ülkeni seç", onlineMode: "Online Dünya Seferi", onlineRoom: "Oda kodu",
@@ -40,7 +41,7 @@ export const worldCopy = {
   offerTreaty: "Teklif et", treatyActive: "Etkin", treatyPending: "Yanıt bekleniyor", treatyAlreadyActive: "Bu hak veya antlaşma zaten etkin.", acceptOffer: "Kabul et", rejectOffer: "Reddet", offerExpires: "Teklif süresi", treatyUntil: "Kalan süre", permanentTreaty: "Süresiz",
   leaveAlliance: "İttifaktan ayrıl", warTreatyBlocked: "Etkin ittifak, saldırmazlık veya ateşkes varken savaş ilan edilemez.",
   grantsAccess: "Geçiş izni veren", receivesAccess: "Geçiş hakkı alan", treatyAssessment: "İlk değerlendirme", diplomacyHelp: "Diplomasi panelinden ittifak, saldırmazlık, askerî geçiş, ateşkes veya barış teklif edebilirsin. Yapay zekâ teklifini duruma göre değerlendirir; diğer insan oyuncu kendi yanıtını verir. Antlaşmaların sürelerini panelden takip et.",
-  recruitmentChoice: "Şehrin üreteceği ordu", automaticRecruit: "Otomatik", recruitmentHelp: `Her şehrin bağımsız ${CITY_PRODUCTION} oyun saniyelik sayacı vardır. Hazır ordu, dünya sınırı ve ikmal uygunsa çıkar; değilse sırada kalır. Tür değiştirmek ilerlemeyi sıfırlamaz.`,
+  recruitmentChoice: "Şehrin üreteceği ordu", automaticRecruit: "Otomatik", recruitmentHelp: `Sahip olduğun her şehir, ülken ${MAX_COUNTRY_UNITS} ordunun altındayken ${CITY_PRODUCTION} oyun saniyesinde bir ordu çıkarır. Ele geçirilen şehir yeni bir sayaçla başlar. Yerel çıkış arazisi bulunamazsa hazır ordu bekler; tür değiştirmek ilerlemeyi sıfırlamaz.`,
   hiddenIntel: "Bu şehrin güncel bilgileri görüş alanının dışında.", capturedCities: "Ele geçirilen şehir", lostCities: "Kaybedilen şehir", successfulPockets: "Başarılı kuşatma", duration: "Sefer süresi", resultHistory: "Son olaylar",
   onlineFinished: "Sefer tamamlandı",
   title: "Dünya Cephesi · 1936", eyebrow: "DOT FRONT / DÜNYA MODU",
@@ -62,7 +63,7 @@ export const worldCopy = {
   selectAll: "Tüm ordularımı seç", clear: "Seçimi kaldır", multi: "Çoklu seçim", hold: "Konumu koru", attack: "Saldırı", defend: "Savunma",
   draw: "Harekât çiz", drawing: "Haritada orduların ilerleyeceği oku çiz. Okun ucundaki çizgi hedef cepheyi gösterir; ordular bu cepheye yan yana yayılır.",
   drawHelp: "Ordu seç → Harekât çiz → haritada oku çiz. Birlikler ortak saldırı yönünde ayrı şeritlere yayılır. Tarafsız ülkelere saldırmak için önce savaş ilan et.",
-  selected: "Seçili ordu", selectedStrength: "Seçili asker", total: "Toplam asker", dead: "Ölen", cities: "Şehir", armies: "Ordu", supply: "İkmal",
+  selected: "Seçili ordu", selectedStrength: "Seçili asker", total: "Toplam asker", dead: "Ölen", cities: "Şehir", armies: "Ordu", connectedArmies: "Bağlı ordular",
   manpowerRules: "Savaş sisi açıkken yabancı asker sayıları yalnız görülen orduları kapsar. Barıştayken haritadaki beyaz asker sayıları gizlidir. Savaşa girince yalnızca kendi ülkenin ve savaşta olduğun ülkelerin toplam asker gücü görünür; kamera dışında kalan birlikler de sayılır. Tarafsız ülkelerin sayıları gösterilmez. Sağ üstte kendi ülkenin toplamı ve kayıpları her zaman görünür. Yakınlaştırarak küçük ülkelerin sayılarını görebilirsin.",
   forces: "Şehirler ve ordular",
   battleControls: "Sefer kontrolleri", speedHostOnly: "Oyun hızını oda sahibi değiştirir.",
@@ -74,19 +75,18 @@ export const worldCopy = {
   refused: "Bu emir uygulanamadı. Kara birlikleri kendi topraklarında, geçiş izni olan dost ülkelerde ve savaşta olduğun ülkelerde ilerleyebilir.",
   justificationStarted: "Savaş gerekçesi hazırlanıyor.", warDeclared: "Savaş ilan edildi. Artık düşman topraklarına ilerleyebilirsin.",
   support: "Otomatik destek", artillery: "Topçu", aircraft: "Uçak", light: "Hafif", heavy: "Zırhlı", next: "Sonraki", readySupport: "Hazır / bekliyor",
-  production: "Takviye üretimi", productionCountdown: "Hazırlığın bitmesine", productionReady: "Hazır · çıkış bekleniyor", readyCities: "Hazır şehir", worldArmies: "Dünyadaki ordu", worldArmyLimit: "Dünya ordu sınırı", nextRecruit: "Sıradaki", requiredSupply: "Gereken boş ikmal",
+  production: "Takviye üretimi", productionCountdown: "Hazırlığın bitmesine", productionReady: "Hazır · çıkış bekleniyor", readyCities: "Hazır şehir", countryArmyLimit: "Ülkenin ordu sınırı",
   productionReasons: {
     recruiting: "Şehirlerin bağımsız hazırlık sayaçları ilerliyor.", ready: "Hazır takviyeler çıkış sırasını bekliyor.",
-    "world-limit": "600 ordu dünya sınırı dolu; tüm ülkeler ve birlik türleri bu sınıra dahildir. Hazır üretim korunur. Toplam 600'ün altına inince uygun kuyruklar otomatik devam eder.",
-    supply: "Sıradaki takviye için boş ikmal bekleniyor. Şehir ele geçirildiğinde veya ikmal açıldığında devam eder.",
+    "country-limit": `Ülkenin ${MAX_COUNTRY_UNITS} ordu sınırı dolu. Hazır üretim korunur; kendi yaşayan ordularının sayısı ${MAX_COUNTRY_UNITS}'ün altına inince uygun kuyruklar otomatik devam eder. Diğer ülkelerin orduları bu sınırı kullanmaz.`,
     occupied: "Hazır üretim var, ancak çıkış şehrinin çevresinde sana ait kara yok. Yerel toprak geri alınınca devam eder.",
-    "supply-link": "Şehrin kara ikmal bağlantısı kesik. Sayaç dolar; hazır ordunun çıkması için dost topraklardan ikmal koridoru açılmalıdır.",
-    reserved: "Şehir ve topçu takviyeleri için uygun kapasite ayrılıyor; diğer hazır birlikler sırada bekler. Hazır şehirler otomatik destekten önce değerlendirilir.",
+    "supply-link": "Otomatik destek, ikmal bağlantısı olan bir arka şehir bekliyor. Şehirlerin kendi 60 saniyelik üretimi devam eder.",
+    reserved: "Şehirlerin sıradaki takviyeleri için ordu yerleri korunuyor. Hazır otomatik destek uygun boşlukta devam eder.",
     "no-cities": "Üretim için bir şehir ele geçir.", capitulated: "Ülke teslim oldu; üretim sona erdi.",
   },
-  citySupplyLost: "Şehrin kara ikmal bağlantısı kesik. Hazır ordunun çıkması için ikmal koridorunu yeniden aç; hazırlık ilerlemesi korunur.",
+  citySupplyLost: "Şehir üretmeye devam eder, ancak taktik ikmal bağlantısı kesik. Burada doğan ordular bağlantı kurulana kadar ikmalsizdir.",
   fallenCountry: "Teslim oldu", cityGroundLost: "Şehrin çevresindeki kara ele geçirilmiş; üretim çıkışı bekliyor.",
-  supportRules: `Her şehrin bağımsız ${CITY_PRODUCTION} oyun saniyelik sayacı vardır; barışta da işler. Süre dolunca şehir bir orduyu hazır tutar. Dünya genelinde tüm ülkeler ve bütün birlik türleri toplam en fazla 600 ordu paylaşır. Sınır doluyken yeni ordu çıkmaz; hazır üretim korunur. Toplam 600'ün altına inince, ikmali ve çıkış arazisi uygun hazır şehirler ülkelerin sırasına göre otomatik takviye verir. Ülke başına ${SUPPORT_INTERVALS.artillery} saniyelik topçu ve ${SUPPORT_INTERVALS.aircraft} saniyelik uçak destek sayaçları ayrıca işler; bunlar da aynı dünya sınırına ve ikmale tabidir. Hazır şehirler otomatik destekten önce değerlendirilir. Topçu 12 saniyede bir en fazla 5 düşman kara ordusuna 18 temel hasar verir; tam güçlü bir orduyu tek atışta yok etmez. Moral, deneyim, arazi ve mevzi nihai hasarı etkiler. Uçaklar otomatik bombalar ve uçuş sırasında güç kaybeder. Bir uçak her bombardımanda en fazla ${AIRCRAFT_TARGET_LIMIT} düşman kara ordusunu vurabilir.`,
+  supportRules: `Sahip olunan her şehir, ele geçirilenler dahil, ${CITY_PRODUCTION} oyun saniyesinde bir ordu üretir; barışta da işler. Ele geçirilen şehir yeni bir ${CITY_PRODUCTION} saniyelik hazırlığa başlar. Her ülkenin ayrı ${MAX_COUNTRY_UNITS} yaşayan ordu sınırı vardır; o ülkenin hafif, zırhlı, topçu ve uçakları birlikte sayılır. Diğer ülkeler senin sınırını kullanmaz. Ülkenin sınırı doluyken hazır üretim korunur; kendi ordu sayın ${MAX_COUNTRY_UNITS}'ün altına inince yerel çıkış arazisi uygun şehirler otomatik takviye verir. Bağlantısı kesik şehir de üretir; orada doğan ordular taktik ikmal olmadan moral ve savaş gücü kaybedebilir. Ülke başına ${SUPPORT_INTERVALS.artillery} saniyelik topçu ve ${SUPPORT_INTERVALS.aircraft} saniyelik uçak destek sayaçları ayrıca işler; destek için bağlı bir arka üs ve şehir takviyelerinden sonra yeterli ordu yeri gerekir. Topçu 12 saniyede bir en fazla 5 düşman kara ordusuna 18 temel hasar verir; tam güçlü bir orduyu tek atışta yok etmez. Moral, deneyim, arazi ve mevzi nihai hasarı etkiler. Uçaklar otomatik bombalar ve uçuş sırasında güç kaybeder. Bir uçak her bombardımanda en fazla ${AIRCRAFT_TARGET_LIMIT} düşman kara ordusunu vurabilir.`,
   capitulationRules: `Başkent şehri düşman tarafından ele geçirilen ülke tamamen teslim olur; %${CAPITULATION_LOSS_PERCENT} toprak kaybını beklemez. Yalnız başkentin çevresini boyamak veya ele geçirme sayacını başlatmak yetmez; şehrin sahipliği değişmelidir. Kalan toprak ve şehirler başkenti alan tarafa geçer; diğer savaş tarafları daha önce aldıkları yerleri korur. Yenilen ülkenin orduları yok olur, taraf değiştirmez; biten savaşları listeden kaldırılır. Başlangıç toprağının %${CAPITULATION_LOSS_PERCENT}'ini kaybetmek de ülkeyi teslim eder; sonradan kazanılan topraklar bu kaybı telafi etmez.`,
   events: "Dünyadan haberler", noEvents: "Dünya barışla başlıyor.", help: "Kontroller ve kurallar", flag: "Bayrak", city: "Seçili şehir", ownedBy: "Kontrol eden", sendHere: "Buraya gönder",
   won: "Sefer kazanıldı", lost: "Sefer sona erdi", drawResult: "Sefer berabere bitti", result: "Sefer sonucu", menu: "Ülke seçimine dön", returnGame: "Oyuna dön",

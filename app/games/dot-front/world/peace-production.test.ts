@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CITY_PRODUCTION, SUPPORT_INTERVALS, units } from "../config";
-import { createWorldGame, MAX_WORLD_UNITS, stepWorld, worldRecruitmentPoint, WORLD_STEP } from "./engine";
-import { cities as atlasCities, countries, countryIndexById, ownerAt } from "./geography";
+import { createWorldGame, MAX_COUNTRY_UNITS, MAX_WORLD_UNITS, stepWorld, worldRecruitmentPoint, WORLD_STEP } from "./engine";
+import { countries, countryIndexById, ownerAt } from "./geography";
 import { packWorld, unpackWorld } from "./online-protocol";
 import { validWorld } from "./storage";
 import type { WorldGame } from "./types";
 
-const atlasSlots = new Map(atlasCities.map((city, index) => [city.id, index]));
 const isGround = (kind: string) => kind === "light" || kind === "heavy";
 
 function counts(game: WorldGame) {
@@ -21,11 +20,10 @@ function counts(game: WorldGame) {
 }
 
 function assertLimits(game: WorldGame) {
-  assert.ok(game.units.length <= MAX_WORLD_UNITS, "peaceful recruitment keeps the shared 600-formation limit");
-  const capacity = new Map<string, number>(), used = new Map<string, number>();
-  for (const city of game.cities) capacity.set(city.owner, (capacity.get(city.owner) ?? 0) + 5);
-  for (const unit of game.units) used.set(unit.country, (used.get(unit.country) ?? 0) + units[unit.kind].supply);
-  for (const [country, supply] of used) assert.ok(supply <= (capacity.get(country) ?? 0), `${country}: local supply must not be exceeded`);
+  assert.ok(game.units.length <= MAX_WORLD_UNITS);
+  const count = new Map<string, number>();
+  for (const unit of game.units) count.set(unit.country, (count.get(unit.country) ?? 0) + 1);
+  for (const [country, size] of count) assert.ok(size <= MAX_COUNTRY_UNITS, `${country}: independent600-army cap`);
 }
 
 function advance(game: WorldGame, seconds: number) {
@@ -39,81 +37,42 @@ for (const scenario of [
   { name: "human USSR", player: "ussr", humans: undefined },
   { name: "human Germany and AI USSR", player: "germany", humans: undefined },
   { name: "online Germany host and USSR guest", player: "germany", humans: ["germany", "ussr"] },
-]) test(`all feasible countries receive first city recruits before support fills the minute wave: ${scenario.name}`, () => {
+]) test(`all owned cities complete independent minute waves: ${scenario.name}`, () => {
   const game = createWorldGame(scenario.player, `peace-production-${scenario.name}`, scenario.humans);
   const before = counts(game), firstRecruit = game.nextId;
-  const feasible = countries.map(country => {
-    const owned = game.cities.filter(city => city.owner === country.id);
-    const local = owned.filter(city => worldRecruitmentPoint(game, country.id, city));
-    const costs = local.map(city => units[atlasSlots.get(city.id)! % 5 === 0 ? "heavy" : "light"].supply);
-    const available = owned.length * 5 - before.get(country.id)!.used;
-    return { id: country.id, ground: costs.length > 0 && available >= Math.min(...costs) };
-  });
-  assert.equal(feasible.filter(country => country.ground).length, countries.length,
-    "every starting country in these scenarios can afford at least one local ground recruit");
+  const ownedCities = new Map(countries.map(country => [country.id, game.cities.filter(city => city.owner === country.id)]));
+  assert.ok(game.cities.every(city => worldRecruitmentPoint(game, city.owner, city)), "all909 atlas cities have local owned land");
   advance(game, SUPPORT_INTERVALS.aircraft);
-  const tenSeconds = counts(game);
-  assert.ok(countries.some(country => tenSeconds.get(country.id)!.aircraft > before.get(country.id)!.aircraft),
-    "first-recruit reservations still allow aircraft at their ten-second interval");
-  assert.ok(countries.every(country => tenSeconds.get(country.id)!.ground === before.get(country.id)!.ground &&
-    tenSeconds.get(country.id)!.artillery === before.get(country.id)!.artillery), "ground and artillery keep their minute-long timers");
+  const early = counts(game);
+  assert.ok(countries.every(country => early.get(country.id)!.aircraft === before.get(country.id)!.aircraft + 1),
+    "all countries use the same10-second automatic aircraft rule");
+  assert.ok(countries.every(country => early.get(country.id)!.ground === before.get(country.id)!.ground), "city clocks remain independent60-second timers");
   advance(game, CITY_PRODUCTION - SUPPORT_INTERVALS.aircraft - WORLD_STEP);
-  const beforeMinute = counts(game), vacancies = MAX_WORLD_UNITS - game.units.length;
-  assert.ok(vacancies >= countries.length, "earlier aircraft preserve enough real slots for every country's first city recruit");
-  assert.ok(countries.every(country => beforeMinute.get(country.id)!.ground === before.get(country.id)!.ground),
-    "city clocks cannot complete before60 seconds");
+  assert.ok(game.cities.every(city => city.production < CITY_PRODUCTION));
   advance(game, WORLD_STEP);
   const after = counts(game);
-  for (const country of feasible) {
-    const initial = before.get(country.id)!, current = after.get(country.id)!;
-    if (country.ground) assert.ok(current.ground > initial.ground, `${country.id}: peaceful AI and humans must receive a first ground formation`);
-    assert.equal(current.artillery, beforeMinute.get(country.id)!.artillery, `${country.id}: ready cities take precedence over national artillery`);
-    assert.equal(current.aircraft, beforeMinute.get(country.id)!.aircraft, `${country.id}: repeated aircraft cannot take a ready city's vacant slot`);
-    assert.equal(game.countries[country.id].artillery, SUPPORT_INTERVALS.artillery, `${country.id}: blocked artillery keeps its ready clock`);
-    assert.equal(game.countries[country.id].aircraft, SUPPORT_INTERVALS.aircraft, `${country.id}: blocked aircraft keeps its ready clock`);
+  assert.ok(game.units.length > MAX_COUNTRY_UNITS, "600 armies elsewhere cannot stop this country's wave");
+  assert.equal(game.cities.filter(city => city.production === 0).length, 909);
+  for (const country of countries) {
+    const expected = ownedCities.get(country.id)!.length;
+    assert.equal(after.get(country.id)!.ground - before.get(country.id)!.ground, expected,
+      `${country.id}: every owned city creates exactly one army at60seconds`);
+    assert.equal(after.get(country.id)!.artillery, before.get(country.id)!.artillery + 1,
+      `${country.id}: national artillery still uses its60-second cadence when country slots permit`);
   }
-  assert.equal(game.units.length, MAX_WORLD_UNITS);
-  const cityBirths = countries.reduce((sum, country) => sum + after.get(country.id)!.ground - beforeMinute.get(country.id)!.ground, 0);
-  assert.equal(cityBirths, vacancies, "every slot available at the minute boundary serves a ready city");
-  assert.equal(game.cities.filter(city => city.production === 0).length, cityBirths);
-  assert.equal(game.cities.filter(city => city.production === CITY_PRODUCTION).length, game.cities.length - cityBirths,
-    "the600 limit retains every unserved city's completed timer");
-  const ownedCities = new Map(countries.map(country => [country.id, game.cities.filter(city => city.owner === country.id)]));
+  assert.equal(after.get("germany")!.ground - before.get("germany")!.ground, 35);
+  assert.equal(after.get("ussr")!.ground - before.get("ussr")!.ground, 76);
   for (const unit of game.units.filter(unit => unit.id >= firstRecruit)) {
-    assert.equal(ownerAt(game.territory, unit), countryIndexById.get(unit.country), "recruits appear on their own country's local land");
-    assert.ok(ownedCities.get(unit.country)!.some(city => Math.hypot(unit.x - city.x, unit.y - city.y) <= 2.21),
-      `${unit.country}: a recruit must come from a local owned city, not a distant border or colony`);
+    assert.equal(ownerAt(game.territory, unit), countryIndexById.get(unit.country));
+    assert.ok(ownedCities.get(unit.country)!.some(city => Math.hypot(unit.x - city.x, unit.y - city.y) <= 2.21));
   }
   assert.deepEqual(game.wars, []); assert.deepEqual(game.justifications, []);
-  assert.equal(game.month, 0); assert.equal(game.result, null);
-  assert.ok(validWorld(game));
-});
-
-test("ready national support retains its clock while full and resumes when no city backlog competes for a vacancy", () => {
-  const game = createWorldGame("germany", "peace-support-resume");
-  advance(game, CITY_PRODUCTION);
-  assert.equal(game.units.length, MAX_WORLD_UNITS);
-  assert.equal(game.countries.germany.artillery, SUPPORT_INTERVALS.artillery);
-  const nextId = game.nextId;
+  assert.equal(game.month, 0); assert.equal(game.result, null); assert.ok(validWorld(game));
+  advance(game, CITY_PRODUCTION - WORLD_STEP);
+  assert.ok(game.cities.every(city => city.production < CITY_PRODUCTION));
   advance(game, WORLD_STEP);
-  assert.equal(game.nextId, nextId); assert.equal(game.countries.germany.artillery, SUPPORT_INTERVALS.artillery);
-  // Model a later valid post-wave snapshot: cities are preparing their next
-  // minute, while the previously blocked national support is still ready.
-  for (const city of game.cities) city.production = 0;
-  game.productionCursor = countries.findIndex(country => country.id === "germany");
-  game.units.splice(game.units.findIndex(unit => unit.country === "germany" && isGround(unit.kind)), 1);
-  assert.ok(validWorld(game));
-  const restored = unpackWorld(JSON.parse(JSON.stringify(packWorld(game)))); assert.ok(restored);
-  for (const state of [game, restored]) {
-    advance(state, WORLD_STEP);
-    assert.equal(state.units.length, MAX_WORLD_UNITS); assert.equal(state.nextId, nextId + 1);
-    const recruit = state.units.find(unit => unit.id === nextId)!;
-    assert.equal(recruit.country, "germany"); assert.equal(recruit.kind, "artillery");
-    assert.equal(state.countries.germany.artillery, 0);
-    assert.equal(state.countries.germany.aircraft, SUPPORT_INTERVALS.aircraft, "the second support request still waits for its own vacancy");
-    assert.ok(state.cities.every(city => city.production === WORLD_STEP), "support cannot consume city progress");
-  }
-  assert.deepEqual(restored, game);
+  assert.equal(game.cities.filter(city => city.production === 0).length, 909, "all909 second city waves complete at120seconds too");
+  assertLimits(game);
 });
 
 test("all 92 metadata capitals provide a valid local recruitment point without a war", () => {

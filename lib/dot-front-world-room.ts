@@ -6,7 +6,7 @@ import type { WorldOptions } from "../app/games/dot-front/world/types";
 import type { WorldGame } from "../app/games/dot-front/world/types";
 import { isWorldCommand, canApplyWorldCommand } from "../app/games/dot-front/world/commands";
 import type { WorldCommand } from "../app/games/dot-front/world/commands";
-import { packWorld, unpackWorld, MAX_WORLD_BODY_BYTES } from "../app/games/dot-front/world/online-protocol";
+import { packWorld, unpackWorld, MAX_WORLD_BODY_BYTES, MAX_WORLD_RESPONSE_BYTES } from "../app/games/dot-front/world/online-protocol";
 import type { PackedWorld } from "../app/games/dot-front/world/online-protocol";
 import type { WorldOnlineRole, WorldOnlineSpeed, WorldQueuedCommand, WorldRoomAccess, WorldRoomView } from "../app/games/dot-front/world/online-types";
 import { transactRoom, RoomError } from "./dot-front-room-store";
@@ -16,7 +16,9 @@ const LIFETIME = 2 * 60 * 60 * 1000;
 const HEARTBEAT = 8000;
 const MAX_QUEUE = 128;
 const MAX_BATCH = 32;
-export const MAX_WORLD_ROOM_WIRE_BYTES = 1024 * 1024;
+// Upstash's standard request limit is 10 MB. Keep headroom while permitting
+// the larger, lossless per-country worlds; classic room limits are unchanged.
+export const MAX_WORLD_ROOM_WIRE_BYTES = 8 * 1024 * 1024;
 // Redis REST escapes both the previous and next complete room inside one EVAL
 // request. Reserve more than the Lua script, key, expiry and JSON envelope use.
 const ROOM_WIRE_OVERHEAD = 4096;
@@ -34,7 +36,7 @@ type RoomRecord = {
 };
 type RoomChange<R> = { record?: RoomRecord; result: R };
 
-function escapedRecordFootprint(room: RoomRecord): number {
+function reservedRecordFootprint(room: RoomRecord): { json: number; escaped: number } {
   // Account for future counter growth and terminal controls before accepting a
   // large payload. Pause, reconnect and leave must still fit after that commit.
   const largestCounter = Number.MAX_SAFE_INTEGER;
@@ -46,7 +48,8 @@ function escapedRecordFootprint(room: RoomRecord): number {
     host: { present: false, seen: largestCounter }, guest: { present: false, seen: largestCounter },
     snapshot: room.snapshot && { ...room.snapshot, result: "lost" },
   };
-  return Buffer.byteLength(JSON.stringify(JSON.stringify(reserved)), "utf8");
+  const json = JSON.stringify(reserved);
+  return { json: Buffer.byteLength(json, "utf8"), escaped: Buffer.byteLength(JSON.stringify(json), "utf8") };
 }
 
 function transactWorldRoom<R>(code: string, change: (current: RoomRecord | null) => RoomChange<R>): Promise<R> {
@@ -58,7 +61,12 @@ function transactWorldRoom<R>(code: string, change: (current: RoomRecord | null)
     if (outcome.record) {
       const newJson = JSON.stringify(outcome.record);
       const pairBytes = Buffer.byteLength(JSON.stringify([oldJson, newJson]), "utf8") + ROOM_WIRE_OVERHEAD;
-      if (escapedRecordFootprint(outcome.record) > MAX_ESCAPED_RECORD_BYTES || pairBytes > MAX_WORLD_ROOM_WIRE_BYTES) {
+      const reserved = reservedRecordFootprint(outcome.record);
+      // The host receives queued commands along with the snapshot. A packet
+      // that fits storage must also leave room for the HTTP response envelope
+      // and future pause/resign counters, including during reconnect.
+      if (reserved.escaped > MAX_ESCAPED_RECORD_BYTES || pairBytes > MAX_WORLD_ROOM_WIRE_BYTES ||
+          reserved.json + ROOM_WIRE_OVERHEAD > MAX_WORLD_RESPONSE_BYTES) {
         throw new RoomError(413, "Oda güncellemesi veri sınırını aşıyor; son durum korundu. Daha küçük birlik gruplarıyla emir verin.");
       }
     }

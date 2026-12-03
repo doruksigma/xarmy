@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { actInWorldRoom, createWorldRoom, getWorldRoom, joinWorldRoom, worldRoomJson, RoomError, MAX_WORLD_ROOM_WIRE_BYTES } from "./dot-front-world-room";
 import { actInRoom, createRoom, getRoom, joinRoom, roomResponse } from "./dot-front-room";
 import { cities, countries, countryIndexById, nearestLand } from "../app/games/dot-front/world/geography";
-import { packWorld, unpackWorld, MAX_WORLD_BODY_BYTES, MAX_WORLD_SNAPSHOT_BYTES } from "../app/games/dot-front/world/online-protocol";
+import { packWorld, unpackWorld, MAX_WORLD_BODY_BYTES, MAX_WORLD_SNAPSHOT_BYTES, MAX_WORLD_RESPONSE_BYTES } from "../app/games/dot-front/world/online-protocol";
 import { issueWorldPlan, stepWorld } from "../app/games/dot-front/world/engine";
 import { units } from "../app/games/dot-front/config";
 import { applyWorldCommand } from "../app/games/dot-front/world/commands";
@@ -334,7 +334,7 @@ test("canonical draw upload finishes both peers and clears outstanding guest com
   assert.equal(gameOf(await getWorldRoom(code, guest.token)).result, "draw");
 });
 
-test("world JSON reader enforces its one-MiB boundary and private HTTP responses preserve status", async () => {
+test("world JSON reader enforces its bounded body limit and private HTTP responses preserve status", async () => {
   const request = (body: string) => new Request("https://game.test/api/dot-front/world/rooms", { method: "POST", body });
   assert.deepEqual(await worldRoomJson(request('{"country":"germany"}')), { country: "germany" });
   for (const body of ["null", "[]", "not-json"]) await assert.rejects(worldRoomJson(request(body)), status(400));
@@ -370,23 +370,38 @@ test("600 actual planned armies leave enough room for both escaped snapshots and
   const ended = await actInWorldRoom(code, guest.token, { action: "leave" }); assert.equal(gameOf(ended).result, "won");
 });
 
-test("a codec-valid oversized host snapshot is rejected before persistence and the original room remains usable", async () => {
+test("a lossless host snapshot above the former Redis budget persists and leaves room for controls", async () => {
   const { host, guest, room, code } = await pair(), game = gameOf(room), point = sixHundred(game);
   for (const unit of game.units) unit.path = Array.from({ length: 36 }, () => ({ ...point }));
   const packet = packWorld(game); assert.ok(jsonBytes(packet) < MAX_WORLD_SNAPSHOT_BYTES);
-  assert.ok(unpackWorld(packet), "the wire codec permits this packet, so the storage guard must catch its future rewrite cost");
-  const original = await rawRoom(code);
-  await assert.rejects(actInWorldRoom(code, host.token, upload(room, packet)), status(413));
-  assert.equal(await rawRoom(code), original);
-  assert.deepEqual((await getWorldRoom(code, guest.token)).snapshot, room.snapshot);
+  assert.ok(unpackWorld(packet));
+  const accepted = await actInWorldRoom(code, host.token, upload(room, packet));
+  const raw = await rawRoom(code), rewriteBytes = jsonBytes([raw, raw]) + 4096;
+  assert.ok(rewriteBytes > 1024 * 1024, "the formerly rejected record exercises the expanded world-only budget");
+  assert.ok(rewriteBytes < MAX_WORLD_ROOM_WIRE_BYTES);
+  assert.ok(jsonBytes({ room: accepted }) < MAX_WORLD_RESPONSE_BYTES);
+  assert.deepEqual(gameOf(await getWorldRoom(code, guest.token)), game);
   assert.equal((await actInWorldRoom(code, guest.token, { action: "pause" })).paused, true);
   assert.equal((await actInWorldRoom(code, host.token, { action: "resume" })).paused, false);
   assert.equal(gameOf(await actInWorldRoom(code, host.token, { action: "leave" })).result, "lost");
 });
 
-test("oversized queued plans roll back only the rejected batch and never prevent pause or departure", async () => {
-  const { host, guest, room, code } = await pair(), own = gameOf(room).units.find(unit => unit.country === "france")!;
-  const command: WorldCommand = { kind: "plan", ids: [own.id], axis: Array.from({ length: 128 }, (_, index) => ({
+test("near-budget real paths and oversized queued plans roll back only the rejected batch and preserve pause and departure", async context => {
+  const { host, guest, room, code } = await pair(), game = gameOf(room);
+  const point = nearestLand(cities.find(city => city.id === "france-0")!, new Set([countryIndexById.get("france")!]), game.territory)!;
+  sixHundred(game);
+  let seed = 1936;
+  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  game.units.forEach((unit, index) => Object.assign(unit, { ...point, country: "france", id: 1_000_000_000_000 + index,
+    order: { mode: "hold" }, waypoint: 0, path: Array.from({ length: 96 }, () => ({
+      x: point.x + (random() - .5) * .2, y: point.y + (random() - .5) * .2,
+    })) }));
+  game.nextId = 1_000_000_000_600;
+  const packet = packWorld(game);
+  assert.ok(jsonBytes(packet) > MAX_WORLD_SNAPSHOT_BYTES * .85 && jsonBytes(packet) < MAX_WORLD_SNAPSHOT_BYTES,
+    "real independent high-precision waypoints exercise the large snapshot boundary");
+  await actInWorldRoom(code, host.token, upload(room, packet));
+  const command: WorldCommand = { kind: "plan", ids: game.units.map(unit => unit.id), axis: Array.from({ length: 128 }, (_, index) => ({
     x: 123.12345678901234 + index / 1000, y: 90.98765432109876 + index / 1000,
   })) };
   let accepted = 0, rejected = false;
@@ -401,8 +416,13 @@ test("oversized queued plans roll back only the rejected batch and never prevent
   }
   assert.equal(rejected, true); assert.ok(accepted > 0);
   const readable = await getWorldRoom(code, host.token); assert.equal(readable.guestSeq, accepted); assert.equal(readable.commands.length, accepted);
+  assert.ok(jsonBytes({ room: readable }) + 4096 < MAX_WORLD_RESPONSE_BYTES);
+  const raw = await rawRoom(code); assert.ok(jsonBytes([raw, raw]) + 4096 < MAX_WORLD_ROOM_WIRE_BYTES);
+  assert.deepEqual(gameOf(readable), game);
   assert.equal((await actInWorldRoom(code, guest.token, { action: "pause" })).paused, true);
-  assert.equal(gameOf(await actInWorldRoom(code, guest.token, { action: "leave" })).result, "won");
+  const finished = await actInWorldRoom(code, guest.token, { action: "leave" });
+  assert.equal(gameOf(finished).result, "won"); assert.ok(jsonBytes({ room: finished }) < MAX_WORLD_RESPONSE_BYTES);
+  context.diagnostic(`Near-boundary snapshot ${jsonBytes(packet)} bytes; accepted ${accepted} full 600-army/128-point plans; last usable host response ${jsonBytes({ room: readable })} bytes`);
 });
 
 test("world room creation validates tactical options and both lobby roles receive the same copied settings", async () => {
@@ -599,4 +619,59 @@ test("600 planned armies with full tactical state fit snapshot and room rewrite 
   assert.equal((await actInWorldRoom(code, guest.token, { action: "pause" })).paused, true);
   assert.equal((await actInWorldRoom(code, host.token, { action: "resume" })).paused, false);
   assert.deepEqual(gameOf(await getWorldRoom(code, guest.token)), game);
+});
+
+function populatedWorld(game: ReturnType<typeof gameOf>, countryCount = 25) {
+  const template = structuredClone(game.units[0]);
+  const participants = ["germany", "france", ...countries.map(country => country.id).filter(id => !["germany", "france"].includes(id))].slice(0, countryCount);
+  game.units = []; game.groups = []; game.nextGroupId = 1;
+  let id = 1_000_000_000_000;
+  for (const country of participants) {
+    const capital = cities.find(city => city.id === countries.find(item => item.id === country)!.capital)!;
+    const center = nearestLand(capital, new Set([countryIndexById.get(country)!]), game.territory)!;
+    for (let index = 0; index < 600; index++) {
+      const kind = (["light", "heavy", "artillery", "aircraft"] as const)[index % 4];
+      const from = { x: center.x + (index % 13 - 6) / 100, y: center.y + (index % 17 - 8) / 100 };
+      const point = { x: from.x + .03125, y: from.y + .015625 };
+      game.units.push({ ...structuredClone(template), ...from, id: id++, country, kind,
+        hp: units[kind].hp - (index % 23) / 10, cooldown: (index % 31) / 10, stance: "defend",
+        path: [point], waypoint: 0, nextOrder: index % 19, replan: index % 7, pocketed: false,
+        order: index % 3 ? { mode: "move", point } : { mode: "route", points: [point], next: 0,
+          plan: { axis: [from, point], width: 1.5, offset: index % 2 * .2, depth: .1 } },
+        experience: index % 101, morale: 60 + index % 41, entrenchment: kind === "aircraft" ? 0 : index % 4 / 4,
+        entrenching: false, groupPaused: false, lastCombat: 0 });
+    }
+  }
+  game.nextId = id;
+  return game;
+}
+
+test("15000 armies across 25 countries retain every order and timer through host upload, guest reload, commands and departure", async context => {
+  const { host, guest, room, code } = await pair(), game = populatedWorld(gameOf(room));
+  game.cities.forEach((city, index) => { city.production = index % 60 + .125; });
+  const packet = packWorld(game), uploaded = await actInWorldRoom(code, host.token, upload(room, packet));
+  assert.equal(game.units.length, 15_000); assert.ok(jsonBytes(packet) < MAX_WORLD_SNAPSHOT_BYTES);
+  assert.ok(jsonBytes(upload(room, packet)) < MAX_WORLD_BODY_BYTES);
+  assert.ok(jsonBytes({ room: uploaded }) + 4096 < MAX_WORLD_RESPONSE_BYTES);
+  assert.deepEqual(gameOf(await getWorldRoom(code, guest.token)), game);
+  const raw = await rawRoom(code), rewriteBytes = jsonBytes([raw, raw]) + 4096;
+  assert.ok(rewriteBytes < MAX_WORLD_ROOM_WIRE_BYTES);
+  const guestArmy = game.units.filter(unit => unit.country === "france"), originalPosition = { x: guestArmy[0].x, y: guestArmy[0].y };
+  const command: WorldCommand = { kind: "stance", ids: guestArmy.map(unit => unit.id), stance: "defend" };
+  const queued = await actInWorldRoom(code, guest.token, { action: "sync", present: true, commands: [{ seq: 1, command }] });
+  assert.equal(queued.guestSeq, 1);
+  const hostView = await getWorldRoom(code, host.token); assert.deepEqual(hostView.commands, [{ seq: 1, command }]);
+  assert.ok(applyWorldCommand(game, "france", command));
+  const committed = await actInWorldRoom(code, host.token, upload(hostView, packWorld(game), { ack: 1 }));
+  assert.equal(committed.ack, 1); assert.deepEqual(committed.commands, []);
+  assert.deepEqual(gameOf(await getWorldRoom(code, guest.token)), game);
+  await assert.rejects(actInWorldRoom(code, guest.token, { action: "sync", present: true,
+    commands: [{ seq: 2, command: { kind: "move", ids: [game.units[0].id], point: originalPosition } }] }), status(403));
+  const paused = await actInWorldRoom(code, guest.token, { action: "pause" }); assert.equal(paused.paused, true);
+  assert.deepEqual(gameOf(paused), game);
+  assert.equal((await actInWorldRoom(code, host.token, { action: "resume" })).paused, false);
+  const finished = await actInWorldRoom(code, guest.token, { action: "leave" });
+  assert.deepEqual(gameOf(finished), { ...game, result: "won" });
+  assert.ok(jsonBytes({ room: finished }) < MAX_WORLD_RESPONSE_BYTES);
+  context.diagnostic(`15000-army snapshot ${jsonBytes(packet)} bytes; escaped CAS with reserve ${rewriteBytes} bytes; result response ${jsonBytes({ room: finished })} bytes`);
 });

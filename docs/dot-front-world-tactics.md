@@ -24,9 +24,9 @@ Botlar başkent ve tehdit altındaki şehirler için savunma ayırır; kalan kuv
 
 Şehir panelinden otomatik, hafif, zırhlı, topçu veya uçak seçilebilir. Şehirler her 60 simülasyon saniyesinde seçilen türü hazırlar; tür değişimi mevcut süreyi korur. Ülke başına otomatik topçu 60, uçak 10 saniye aralıklarını korur. Sayaç dolduğunda yetersiz kapasite nedeniyle hazır üretim kaybolmaz; sırada bekler. Ele geçirilen şehir eski sahibinin üretim ilerlemesini ve tür seçimini devretmez.
 
-Dünya genelinde 600 yaşayan ordu sınırı vardır. Şehir başına 5 destek kapasitesi; hafif için 1, zırhlı için 2, topçu/uçak için 3 kapasite kullanılır. İlk kara ve topçu takviyelerine uygun kapasite ayrılması korunur.
+Her ülke ayrı 600 yaşayan ordu hakkına sahiptir; diğer ülkelerin üretimi bu hakkı tüketmez. Bütün sahip olunan ve ele geçirilen şehirler 60 saniyede bir ordu çıkarır. Eski şehir başına 5 puanlık üretim bütçesi kaldırılmıştır. Ülke sınırında hazır şehirler bekler ve kendi orduları azalınca sırayla devam eder. Otomatik destek şehirlerin sıradaki dalgası için gereken yerleri tüketmez.
 
-Bağlantı ikmali, başlangıçtaki ulusal/sömürge dayanaklarına dost kara üzerinden ulaşmaktır. İttifak veya askerî geçiş izni bu bağlantıda kullanılabilir. Deniz tek başına kara bağlantısı oluşturmaz; ada ve sömürgelerin kendi başlangıç dayanakları korunur. Kopmuş bir cepteki şehir, yerel doğum alanı olsa bile bağlantı bekler. Uçakların ikmali bağlı ve sahip olunan bir şehir üssünden gelir. Stok veya taşınabilir kaynak yoktur. **İkmal** harita katmanı bağlantıları gösterir.
+Bağlantı ikmali, başlangıçtaki ulusal/sömürge dayanaklarına dost kara üzerinden ulaşmaktır. İttifak veya askerî geçiş izni bu bağlantıda kullanılabilir. Deniz tek başına kara bağlantısı oluşturmaz; ada ve sömürgelerin kendi başlangıç dayanakları korunur. Bağlantısı kesik şehir kendi kontrolündeki yerel kara üzerinde ordu üretmeye devam eder; yeni garnizon ikmal kaynağı oluşturmaz ve ikmalsizlik/kuşatma kurallarına uyar. Otomatik ülke desteği için bağlı bir arka üs gerekir. Stok veya taşınabilir kaynak yoktur. **İkmal** harita katmanı bağlantıları gösterir.
 
 ## Dört birlik rolü
 

@@ -9,7 +9,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { CITY_PRODUCTION, units } from "../config";
 import { soldiersInUnit } from "../manpower";
-import { createWorldGame, MAX_WORLD_UNITS, worldRecruitmentPoint } from "./engine";
+import { createWorldGame, worldRecruitmentPoint } from "./engine";
+import { MAX_COUNTRY_UNITS } from "./limits";
+import { countryIndexById, worldCell } from "./geography";
 import { worldPositionSupplied } from "./logistics";
 import { worldCopy as copy } from "./copy";
 import type { WorldArmyGroup, WorldUnit } from "./types";
@@ -86,7 +88,7 @@ test("campaign header retains the country identity and speed/pause controls insi
   assert.ok(source.text.indexOf(header) < canvasAt);
 });
 
-test("city preparation shows a ready queue instead of zero seconds and distinguishes the shared world limit", () => {
+test("city preparation waits only for its country's living army limit, not a foreign full army", () => {
   const game = createWorldGame("turkey");
   const city = game.cities.find(city => {
     if (city.owner !== "turkey") return false;
@@ -94,18 +96,47 @@ test("city preparation shows a ready queue instead of zero seconds and distingui
     return point && worldPositionSupplied(game, "turkey", point);
   })!;
   assert.ok(city);
-  while (game.units.length < MAX_WORLD_UNITS) game.units.push(army(1000 + game.units.length, units.light.hp, "germany"));
+  for (let count = game.units.filter(unit => unit.country === "germany" && unit.hp > 0).length; count < MAX_COUNTRY_UNITS; count++) {
+    game.units.push(army(game.nextId++, units.light.hp, "germany"));
+  }
   const base = { game, viewer: "turkey", targetId: "turkey", selectedCity: city, canCommand: true, hasSelected: false,
     command: noop, onChoose: noop, onFocus: noop, onSend: noop };
   city.production = CITY_PRODUCTION;
+  const foreignFull = render("DiplomacyPanel", base);
+  assert.ok(game.units.length > MAX_COUNTRY_UNITS);
+  assert.ok(foreignFull.includes(copy.productionReady)); assert.doesNotMatch(foreignFull, /Ülkenin 600 ordu sınırı dolu/);
+  for (let count = game.units.filter(unit => unit.country === "turkey" && unit.hp > 0).length; count < MAX_COUNTRY_UNITS; count++) {
+    game.units.push(army(game.nextId++, units.light.hp));
+  }
   const ready = render("DiplomacyPanel", base);
-  assert.ok(ready.includes(copy.productionReady)); assert.match(ready, /600 ordu dünya sınırı dolu/);
+  assert.ok(ready.includes(copy.productionReady)); assert.match(ready, /Ülkenin 600 ordu sınırı dolu/);
   assert.doesNotMatch(ready, /Hazırlığın bitmesine: 0 sn/);
   city.production = CITY_PRODUCTION - 18;
   const preparing = render("DiplomacyPanel", base);
   assert.ok(preparing.includes(`${copy.productionCountdown}: 18 sn`));
-  assert.ok(!preparing.includes(copy.productionReady)); assert.match(preparing, /600 ordu dünya sınırı dolu/);
-  game.units.pop(); city.production = CITY_PRODUCTION;
+  assert.ok(!preparing.includes(copy.productionReady)); assert.match(preparing, /Ülkenin 600 ordu sınırı dolu/);
+  game.units.at(-1)!.hp = 0; city.production = CITY_PRODUCTION;
   const vacancy = render("DiplomacyPanel", base);
-  assert.ok(vacancy.includes(copy.productionReady)); assert.doesNotMatch(vacancy, /600 ordu dünya sınırı dolu/);
+  assert.ok(vacancy.includes(copy.productionReady)); assert.doesNotMatch(vacancy, /Ülkenin 600 ordu sınırı dolu/);
+});
+
+test("an isolated captured city keeps its preparation and explains tactical disconnection without blocking production", () => {
+  const game = createWorldGame("turkey"), city = game.cities.find(city => city.owner === "germany")!;
+  city.owner = "turkey"; city.production = 12;
+  game.territory[worldCell(city)] = countryIndexById.get("turkey")!; game.revision++;
+  const point = worldRecruitmentPoint(game, "turkey", city);
+  assert.ok(point); assert.equal(worldPositionSupplied(game, "turkey", point), false);
+  const html = render("DiplomacyPanel", { game, viewer: "turkey", targetId: "turkey", selectedCity: city, canCommand: true, hasSelected: false,
+    command: noop, onChoose: noop, onFocus: noop, onSend: noop });
+  assert.ok(html.includes(`${copy.productionCountdown}: 48 sn`)); assert.ok(html.includes(copy.citySupplyLost));
+  assert.match(html, /Şehir üretmeye devam eder/); assert.doesNotMatch(html, /ordu sınırı dolu|Üretim sayacı bekler/);
+});
+
+test("production HUD uses only its own country count and replaces the legacy numeric supply budget with connection status", () => {
+  const source = readFileSync(path.join(process.cwd(), "app/games/dot-front/world/client.tsx"), "utf8");
+  const start = source.indexOf("function ProductionStatus"), end = source.indexOf("function CountryPreview", start);
+  const status = source.slice(start, end);
+  assert.ok(status.includes("value.countryUsed") && status.includes("value.countryLimit"));
+  assert.ok(status.includes("copy.countryArmyLimit")); assert.doesNotMatch(status, /worldUsed|worldLimit|hideWorldCount|neededSupply/);
+  assert.ok(source.includes("live.connectedArmies")); assert.doesNotMatch(source, /live\.used|live\.capacity/);
 });

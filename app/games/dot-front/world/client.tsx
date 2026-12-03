@@ -28,10 +28,10 @@ const nameOf = (id: string) => countryById.get(id)?.name ?? id;
 const flagOf = (id: string) => countryById.get(id)?.flag ?? "";
 const countdown = (seconds: number) => seconds > 0 ? `${Math.ceil(seconds)} ${copy.seconds}` : copy.readySupport;
 
-function ProductionStatus({ value, hideWorldCount = false }: { value: ReturnType<typeof worldProductionSummary>; hideWorldCount?: boolean }) {
+function ProductionStatus({ value }: { value: ReturnType<typeof worldProductionSummary> }) {
   return <div className={styles.productionStatus} aria-label={copy.production}>
-    <p><strong>{copy.production}</strong> · {copy.readyCities}: {value.readyCities} · {hideWorldCount ? <>{copy.worldArmyLimit}: {value.worldLimit}</> : <>{copy.worldArmies}: {value.worldUsed}/{value.worldLimit}</>}</p>
-    <p role="status">{copy.productionReasons[value.reason as keyof typeof copy.productionReasons]}{value.reason === "supply" && <> {copy.nextRecruit}: {value.nextKind && copy[value.nextKind]} · {copy.requiredSupply}: {value.neededSupply} ({Math.max(0, value.capacity - value.used)}).</>}</p>
+    <p><strong>{copy.production}</strong> · {copy.readyCities}: {value.readyCities} · {copy.countryArmyLimit}: {value.countryUsed}/{value.countryLimit}</p>
+    <p role="status">{copy.productionReasons[value.reason as keyof typeof copy.productionReasons]}</p>
   </div>;
 }
 
@@ -194,7 +194,7 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
       <header className={styles.hud}>
         <div className={styles.forces} role="group" aria-label={copy.forces}>
           <strong className={styles.hudCountry}><span aria-hidden="true">{flagOf(viewer)}</span> {nameOf(viewer)}</strong>
-          <span>{copy.cities}: <b>{live.cityCount}</b></span><span>{copy.armies}: <b>{live.armyCount}</b></span><span>{copy.supply}: <b>{live.used}/{live.capacity}</b></span>
+          <span>{copy.cities}: <b>{live.cityCount}</b></span><span>{copy.armies}: <b>{live.armyCount}/{live.production.countryLimit}</b></span><span>{copy.connectedArmies}: <b>{live.connectedArmies}/{live.armyCount}</b></span>
         </div>
         <div className={styles.date}><strong aria-label={copy.date}>{String(live.date)}</strong><span>{copy.nextMonth}: {countdown(live.monthIn)}</span></div>
         <table className={styles.scoreboard} aria-label={`${copy.total} / ${copy.dead}`}><thead><tr><th>{copy.total}</th><th>{copy.dead}</th></tr></thead><tbody><tr><td>{number.format(live.soldiers)}</td><td>{number.format(live.fallen)}</td></tr></tbody></table>
@@ -267,7 +267,7 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
         <button onClick={() => void fullscreen()}>{wide ? copy.exitFull : copy.full}</button>
       </div>
       <div className={styles.support} aria-label={copy.support}><strong>{copy.support}</strong><span>{copy.artillery}: <b>{live.artillery}</b> · {copy.next}: {countdown(live.artilleryIn)}</span><span>{copy.aircraft}: <b>{live.aircraft}</b> · {copy.next}: {countdown(live.aircraftIn)}</span></div>
-      <ProductionStatus value={live.production} hideWorldCount={game.options?.fog} />
+      <ProductionStatus value={live.production} />
       {message && <p className={styles.message} role="status">{message}</p>}
     </section>
     <div className={styles.bottomRow}><p className={styles.muted} role="status">{online ? copy.onlinePersistence : storageMessage || copy.autoSave}</p><p className={styles.muted}>{copy.history} <a href="/dot-front/WORLD-MAP-SOURCES.md" target="_blank" rel="noreferrer">{copy.sources}</a></p></div>
