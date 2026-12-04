@@ -3,7 +3,7 @@ import test from "node:test";
 import { units } from "../config";
 import type { Kind } from "../config";
 import { COLS, ROWS, cellPoint, cities, countries, countryIndexById, initialOwners, nearestLand, worldCell } from "./geography";
-import { worldFriendlyConnected, worldGroundConnections, worldPositionSupplied, worldSupplied, worldSupplyMap } from "./logistics";
+import { createWorldSupplyReader, worldFriendlyConnected, worldGroundConnections, worldPositionSupplied, worldSupplied, worldSupplyMap } from "./logistics";
 import { worldInitialSupplyAnchors } from "./pockets";
 import type { WorldGame, WorldUnit } from "./types";
 
@@ -33,6 +33,30 @@ function isolated() {
   game.revision++;
   return { game, city, center, col, row, ring };
 }
+
+test("embarked armies draw supply only from their still-owned connected launch city", () => {
+  const game = fixture(), launch = game.cities.find(city => city.id === "germany-0")!, unit = army(game, "germany", 0);
+  const sea = cellPoint(0);
+  unit.transport = { phase: "sea", cityId: launch.id, coast: { ...launch }, berth: sea, target: sea };
+  assert.equal(worldPositionSupplied(game, "germany", unit), false, "sea itself never bridges ground supply");
+  assert.equal(worldSupplied(game, unit), true); assert.equal(createWorldSupplyReader(game)(unit), true);
+  launch.owner = "france";
+  assert.equal(worldSupplied(game, unit), false, "other friendly cities cannot replace the recorded launch base");
+  assert.equal(createWorldSupplyReader(game)(unit), false);
+  launch.owner = "germany";
+  assert.equal(worldSupplied(game, unit), true); assert.equal(createWorldSupplyReader(game)(unit), true);
+});
+
+test("an encircled launch city cannot supply boats and preboarding armies still need local ground supply", () => {
+  const { game, city, center, col, row } = isolated(), sea = cellPoint(0);
+  const boat = army(game, "germany", 0), approach = army(game, "germany", center);
+  boat.transport = { phase: "afloat", cityId: city.id, coast: { ...city }, berth: sea, target: sea };
+  approach.transport = { ...boat.transport, phase: "city", cityId: "germany-0" };
+  assert.equal(worldSupplied(game, boat), false); assert.equal(createWorldSupplyReader(game)(boat), false);
+  assert.equal(worldSupplied(game, approach), false, "a future launch order cannot supply an isolated ground army");
+  game.territory[row * COLS + col + 3] = german; game.revision++;
+  assert.equal(worldSupplied(game, boat), true); assert.equal(createWorldSupplyReader(game)(boat), true);
+});
 
 test("every original disconnected national and colonial anchor starts supplied", () => {
   const game = fixture(), anchors = worldInitialSupplyAnchors(), checked = new Set<string>();

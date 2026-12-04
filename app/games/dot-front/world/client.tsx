@@ -20,6 +20,7 @@ import type { WorldRoomAction } from "./online-types";
 import { worldCopy as copy } from "./copy";
 import { worldVisibleEvents } from "./visible-events";
 import { CountryPicker } from "./country-picker";
+import { isWorldEmbarked } from "./transport-state";
 import styles from "./world.module.css";
 
 const number = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
@@ -185,7 +186,7 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
         <div className={styles.setupMap}><CountryPreview country={country} onSelect={setCountry} /><p className={styles.muted}>{copy.peaceIntro}</p><p className={styles.muted}>{copy.aiIntro}</p></div>
       </div>
       <p className={styles.muted}>{copy.history} <a href="/dot-front/WORLD-MAP-SOURCES.md" target="_blank" rel="noreferrer">{copy.sources}</a></p>
-      <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.manpowerRules}</p><p>{copy.drawHelp}</p><p>{copy.groupHelp}</p><p>{copy.orderHelp}</p><p>{copy.diplomacyHelp}</p><p>{copy.roleHelp}</p>{Object.entries(copy.unitRoles).map(([kind, text]) => <p key={kind}>{text}</p>)}<p>{copy.supportRules}</p><p>{copy.capitulationRules}</p></details>
+      <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.navalHelp}</p><p>{copy.manpowerRules}</p><p>{copy.drawHelp}</p><p>{copy.groupHelp}</p><p>{copy.orderHelp}</p><p>{copy.diplomacyHelp}</p><p>{copy.roleHelp}</p>{Object.entries(copy.unitRoles).map(([kind, text]) => <p key={kind}>{text}</p>)}<p>{copy.supportRules}</p><p>{copy.capitulationRules}</p></details>
     </section>;
   }
 
@@ -266,9 +267,10 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
         <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.stance("attack")}>{copy.attack}</button>
         <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.stance("defend")}>{copy.defend}</button>
         <button disabled={!canCommand || !hasSelected} onClick={() => battle.current?.stance("hold")}>{copy.hold}</button>
-        <button disabled={!canCommand || !live.selectedGroundCount} aria-pressed={live.selectedEntrenching} onClick={() => { const ids = new Set(battle.current?.selectedIds() ?? []); command({ kind: "entrench", ids: game.units.filter(unit => ids.has(unit.id) && unit.kind !== "aircraft").map(unit => unit.id), enabled: !live.selectedEntrenching }); }}>{live.selectedEntrenching ? copy.stopEntrench : copy.entrench}</button>
+        <button disabled={!canCommand || !live.selectedGroundCount} aria-pressed={live.selectedEntrenching} onClick={() => { const ids = new Set(battle.current?.selectedIds() ?? []); command({ kind: "entrench", ids: game.units.filter(unit => ids.has(unit.id) && unit.kind !== "aircraft" && !isWorldEmbarked(unit)).map(unit => unit.id), enabled: !live.selectedEntrenching }); }}>{live.selectedEntrenching ? copy.stopEntrench : copy.entrench}</button>
         <button disabled={!canCommand} aria-pressed={multi} onClick={() => { setMulti(value => !value); if (!multi) showMap(); }}>{copy.multi}</button>
       </div>
+      <p className={styles.muted}>{copy.navalHint}</p>
       {message && <p className={styles.message} role="status">{message}</p>}
       <GroupControls units={game.units} groups={ownGroups} selectedGroupId={live.selectedGroupId} selectedCount={live.selectedCount}
         canCommand={canCommand} creationBlocked={live.groupCreationBlocked} selectedIds={() => battle.current?.selectedIds() ?? []} command={command}
@@ -284,6 +286,6 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
     </section>
     <div className={styles.bottomRow}><p className={styles.muted} role="status">{online ? copy.onlinePersistence : storageMessage || copy.autoSave}</p><p className={styles.muted}>{copy.history} <a href="/dot-front/WORLD-MAP-SOURCES.md" target="_blank" rel="noreferrer">{copy.sources}</a></p></div>
     <details className={styles.help}><summary>{copy.events}</summary>{visibleEvents.length ? <ol>{visibleEvents.slice(0, 10).map(event => <li key={event.id}>{event.text}</li>)}</ol> : <p>{copy.noEvents}</p>}</details>
-    <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.manpowerRules}</p><p>{copy.drawHelp}</p><p>{copy.groupHelp}</p><p>{copy.orderHelp}</p><p>{copy.conditionHelp}</p><p>{copy.roleHelp}</p>{Object.entries(copy.unitRoles).map(([kind, text]) => <p key={kind}>{text}</p>)}<p>{copy.diplomacyHelp}</p><p>{copy.peaceIntro}</p><p>{copy.supportRules}</p><p>{copy.capitulationRules}</p><p>{copy.aiIntro}</p></details>
+    <details className={styles.help}><summary>{copy.help}</summary><p>{copy.controls}</p><p>{copy.navalHelp}</p><p>{copy.manpowerRules}</p><p>{copy.drawHelp}</p><p>{copy.groupHelp}</p><p>{copy.orderHelp}</p><p>{copy.conditionHelp}</p><p>{copy.roleHelp}</p>{Object.entries(copy.unitRoles).map(([kind, text]) => <p key={kind}>{text}</p>)}<p>{copy.diplomacyHelp}</p><p>{copy.peaceIntro}</p><p>{copy.supportRules}</p><p>{copy.capitulationRules}</p><p>{copy.aiIntro}</p></details>
   </section>;
 }

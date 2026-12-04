@@ -1,12 +1,21 @@
 import type { Kind, Point } from "../config";
 import type { Order } from "../engine";
 
+/** Ground formations embark through an owned coastal city. At sea they are
+ * unarmed transports; the original unit kind is retained for disembarkation. */
+export type WorldTransport = {
+  phase: "city" | "coast" | "sea" | "land" | "afloat";
+  cityId: string; coast: Point; berth: Point; target: Point;
+  landing?: Point; landingBerth?: Point;
+};
+
 export type WorldUnit = Point & {
   id: number; country: string; kind: Kind; hp: number; cooldown: number;
   stance: "manual" | "attack" | "defend"; order: Order; path: Point[];
   waypoint: number; replan: number; nextOrder: number; pocketed: boolean;
   experience?: number; morale?: number; entrenchment?: number; lastCombat?: number;
   entrenching?: boolean; groupPaused?: boolean;
+  transport?: WorldTransport;
 };
 export type WorldCity = Point & {
   id: string; name: string; home: string; owner: string; terrain: string; port: boolean;
@@ -54,6 +63,8 @@ export type WorldGame = {
   /** Next country checked by the scheduler; army limits are per country. */
   productionCursor?: number;
   options?: WorldOptions;
+  /** Aircraft HP was rescaled once from the legacy 100-HP balance. */
+  aircraftBalance?: 1;
   groups?: WorldArmyGroup[]; nextGroupId?: number;
   treaties?: WorldTreaty[]; offers?: WorldOffer[]; nextOfferId?: number;
 };

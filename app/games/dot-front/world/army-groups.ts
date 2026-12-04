@@ -1,6 +1,7 @@
 import type { Point } from "../config";
 import { CELL, COLS, ROWS, WORLD_HEIGHT, WORLD_WIDTH, cellPoint, countryIndexById, ownerAt, worldCell } from "./geography";
 import { worldGroundConnections } from "./logistics";
+import { isWorldTransporting } from "./transport-state";
 import { worldFrontSections } from "./fronts";
 import type { WorldFrontPoint } from "./fronts";
 import type { WorldArmyGroup, WorldGame, WorldGroupOrder, WorldUnit } from "./types";
@@ -54,6 +55,8 @@ function removeMembership(game: WorldGame, ids: readonly number[], keep?: number
 }
 
 function stop(unit: WorldUnit, order: WorldGroupOrder, now: number) {
+  // A group remains assigned, but cannot replace a voyage with a land path.
+  if (isWorldTransporting(unit)) { unit.groupPaused = true; return; }
   unit.order = { mode: "hold" }; unit.path = []; unit.waypoint = 0; unit.replan = 0;
   unit.stance = order === "advance" ? "attack" : order === "hold" ? "manual" : "defend";
   if (order !== "hold") unit.entrenching = false;
@@ -244,7 +247,7 @@ export function automaticWorldFrontSlots(game: WorldGame, countryId: string, all
   const human = (game.humanCountries ?? [game.player]).includes(countryId);
   const cohorts = new Map<number, WorldUnit[]>();
   for (const unit of game.units) {
-    if (unit.hp <= 0 || unit.country !== countryId) continue;
+    if (unit.hp <= 0 || unit.country !== countryId || isWorldTransporting(unit)) continue;
     const group = memberships.get(unit.id), managed = group && !unit.groupPaused;
     if (managed ? group.line.length || !["defend", "advance"].includes(group.order)
       : !human || unit.stance === "manual") continue;
@@ -463,7 +466,7 @@ export function updateArmyGroups(game: WorldGame, hooks: ArmyGroupHooks): void {
   const reservations = new Map<string, Reservations>();
   const countries = new Map<string, CountryGeometry>();
   for (const group of due) {
-    const members = group.ids.map(id => units!.get(id)).filter((unit): unit is WorldUnit => Boolean(unit) && !unit!.groupPaused)
+    const members = group.ids.map(id => units!.get(id)).filter((unit): unit is WorldUnit => Boolean(unit) && !unit!.groupPaused && !isWorldTransporting(unit!))
       .sort((a, b) => a.id - b.id);
     if (!members.length) { group.nextUpdate = game.elapsed + GROUP_UPDATE_INTERVAL; continue; }
     if (group.order === "hold") {

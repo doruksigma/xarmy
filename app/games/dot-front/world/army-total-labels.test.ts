@@ -30,6 +30,18 @@ test("world white totals sum all living national formations, including offscreen
   assert.equal(worldArmyTotalLabels(match, view, "germany", "france")[0].text, "12.500", "cached placement reads current HP every frame");
 });
 
+test("national map totals use full and damaged world aircraft strength on the new thirty-HP scale", () => {
+  const match = game();
+  const own = { ...army(1, "germany", 289, 72, 30), kind: "aircraft" as const };
+  const enemy = { ...army(2, "france", 274, 80, 15), kind: "aircraft" as const };
+  match.units = [own, enemy]; match.wars = [{ a: "germany", b: "france", at: 0 }];
+  const view = viewOf(960, 600, { x: 283, y: 77, zoom: 14 });
+  assert.deepEqual([...worldArmyTotals(match)], [["germany", 10_000], ["france", 5_000]]);
+  assert.deepEqual(worldArmyTotalLabels(match, view, "germany", "france").map(label => label.text), ["10.000", "5.000"]);
+  own.hp = 15;
+  assert.equal(worldArmyTotalLabels(match, view, "germany", "france")[0].text, "5.000", "cached placement reads current world aircraft health");
+});
+
 test("extra display frames reuse neutral projections while current damage, camera and visibility remain live", () => {
   const match = game(); match.wars = [{ a: "germany", b: "france", at: 0 }];
   const own = army(1, "germany", 289, 72), hostile = army(2, "france", 274, 80);

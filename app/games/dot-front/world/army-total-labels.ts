@@ -1,4 +1,5 @@
-import { formatSoldiers, soldiersInUnit } from "../manpower";
+import { formatSoldiers } from "../manpower";
+import { worldSoldiersInUnit as soldiersInUnit } from "./manpower";
 import type { Point } from "../config";
 import { countries, cities, countryIndexById, ownerAt, worldCell } from "./geography";
 import type { WorldGame, WorldUnit } from "./types";

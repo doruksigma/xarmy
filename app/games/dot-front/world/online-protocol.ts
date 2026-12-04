@@ -1,6 +1,6 @@
 import { cities, countries, countryIndexById, data, initialOwners, WORLD_HEIGHT, WORLD_WIDTH } from "./geography";
 import { validWorld } from "./storage";
-import type { WorldGame, WorldUnit } from "./types";
+import type { WorldGame, WorldUnit, WorldTransport } from "./types";
 import { MAX_ROUTE_POINTS, units } from "../config";
 import type { Kind, Point } from "../config";
 import { deflateSync, Inflate, strFromU8, strToU8 } from "fflate";
@@ -34,7 +34,7 @@ type PackedUnit = Omit<WorldUnit, "order"> & {
 };
 type PackedUnitRow = [id: number, country: number, kind: number, x: number, y: number, hp: number,
   cooldown: number, stance: number, order: PackedUnit["order"], path: Point[], waypoint: number,
-  replan: number, nextOrder: number, pocketed: boolean, optionalMask: number, ...optional: (number | boolean)[]];
+  replan: number, nextOrder: number, pocketed: boolean, optionalMask: number, ...optional: (number | boolean | WorldTransport)[]];
 type CompressedUnits = { codec: "deflate-utf8-1"; data: string; bytes: number; count: number };
 export type PackedWorld = Omit<WorldGame, "territory" | "cities" | "units"> & {
   encoding: typeof ENCODING | typeof COMPACT_ENCODING;
@@ -54,7 +54,7 @@ export type PackedWorld = Omit<WorldGame, "territory" | "cities" | "units"> & {
  * absent fields must not retain optimistic groups, treaties or settings. Keep
  * the root object stable for the renderer and online controller. */
 export function replaceWorldSnapshot(target: WorldGame, source: WorldGame): void {
-  for (const key of ["options", "groups", "nextGroupId", "treaties", "offers", "nextOfferId", "productionCursor", "humanCountries"] as const) {
+  for (const key of ["options", "groups", "nextGroupId", "treaties", "offers", "nextOfferId", "productionCursor", "humanCountries", "aircraftBalance"] as const) {
     if (!Object.hasOwn(source, key)) delete target[key];
   }
   Object.assign(target, source);
@@ -118,14 +118,14 @@ function withinBudget(value: unknown, budget = MAX_WORLD_SNAPSHOT_BYTES): boolea
 
 const unitKinds: readonly Kind[] = ["light", "heavy", "artillery", "aircraft"];
 const unitStances: readonly WorldUnit["stance"][] = ["manual", "attack", "defend"];
-const optionalUnitFields = ["experience", "morale", "entrenchment", "lastCombat", "entrenching", "groupPaused"] as const;
+const optionalUnitFields = ["experience", "morale", "entrenchment", "lastCombat", "entrenching", "groupPaused", "transport"] as const;
 const unitFields = new Set(["id", "country", "kind", "x", "y", "hp", "cooldown", "stance", "order", "path", "waypoint", "replan", "nextOrder", "pocketed", ...optionalUnitFields]);
 function compactUnits(source: readonly PackedUnit[]): PackedUnitRow[] {
   return source.map(unit => {
     // Future dynamic fields require an explicit protocol update, never a
     // silent loss while compacting an otherwise valid stored campaign.
     if (Object.keys(unit).some(key => !unitFields.has(key))) throw new Error("Online world snapshot limit or unsupported unit state");
-    let mask = 0; const optional: (number | boolean)[] = [];
+    let mask = 0; const optional: (number | boolean | WorldTransport)[] = [];
     optionalUnitFields.forEach((key, bit) => {
       if (Object.hasOwn(unit, key)) { mask |= 1 << bit; optional.push(unit[key]!); }
     });

@@ -8,7 +8,7 @@ import { actInRoom, createRoom, getRoom, joinRoom, roomResponse } from "./dot-fr
 import { cities, countries, countryIndexById, nearestLand } from "../app/games/dot-front/world/geography";
 import { packWorld, unpackWorld, MAX_WORLD_BODY_BYTES, MAX_WORLD_SNAPSHOT_BYTES, MAX_WORLD_RESPONSE_BYTES } from "../app/games/dot-front/world/online-protocol";
 import { issueWorldPlan, stepWorld } from "../app/games/dot-front/world/engine";
-import { units } from "../app/games/dot-front/config";
+import { worldUnitStats } from "../app/games/dot-front/world/combat";
 import { applyWorldCommand } from "../app/games/dot-front/world/commands";
 import type { WorldCommand } from "../app/games/dot-front/world/commands";
 import type { WorldRoomView } from "../app/games/dot-front/world/online-types";
@@ -351,7 +351,7 @@ function sixHundred(game: ReturnType<typeof gameOf>) {
   const berlin = cities.find(city => city.id === "germany-0")!;
   const point = nearestLand(berlin, new Set([countryIndexById.get("germany")!]), game.territory)!;
   const source = { ...structuredClone(game.units.find(unit => unit.country === "germany")!), ...point };
-  game.units = Array.from({ length: 600 }, (_, index) => ({ ...structuredClone(source), id: index + 1, hp: units.light.hp, kind: "light" }));
+  game.units = Array.from({ length: 600 }, (_, index) => ({ ...structuredClone(source), id: index + 1, hp: worldUnitStats("light").hp, kind: "light" }));
   game.nextId = 601;
   return point;
 }
@@ -634,7 +634,7 @@ function populatedWorld(game: ReturnType<typeof gameOf>, countryCount = 25) {
       const from = { x: center.x + (index % 13 - 6) / 100, y: center.y + (index % 17 - 8) / 100 };
       const point = { x: from.x + .03125, y: from.y + .015625 };
       game.units.push({ ...structuredClone(template), ...from, id: id++, country, kind,
-        hp: units[kind].hp - (index % 23) / 10, cooldown: (index % 31) / 10, stance: "defend",
+        hp: worldUnitStats(kind).hp - (index % 23) / 10, cooldown: (index % 31) / 10, stance: "defend",
         path: [point], waypoint: 0, nextOrder: index % 19, replan: index % 7, pocketed: false,
         order: index % 3 ? { mode: "move", point } : { mode: "route", points: [point], next: 0,
           plan: { axis: [from, point], width: 1.5, offset: index % 2 * .2, depth: .1 } },

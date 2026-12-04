@@ -83,6 +83,25 @@ test("orders and paths preserve in-place edits while route progress stays in the
   unit.order = { mode: "hold" }; unit.path = []; send();
 });
 
+test("worker transport patches preserve boarding, sailing, landings and deletion without resending unchanged routes", () => {
+  const source = structuredClone(baseline), unit = source.units[0];
+  unit.transport = { phase: "city", cityId: source.cities[0].id, coast: { x: 1.25, y: 2.25 },
+    berth: { x: 1.75, y: 2.25 }, target: { x: 10.000000000001, y: 4 } };
+  source.aircraftBalance = 1;
+  const { send, target } = link(source); send();
+  assert.equal(send().patches.length, 0);
+  unit.transport.phase = "coast"; assert.equal(send().patches.length, 1);
+  unit.transport.phase = "sea"; unit.transport.landing = { x: 10.25, y: 4.25 };
+  unit.transport.landingBerth = { x: 9.75, y: 4.25 }; send();
+  unit.transport.target.x += .000000000001; send();
+  unit.transport.phase = "land"; send();
+  delete unit.transport;
+  const packet = send(); assert.equal(packet.patches[0].transport, null);
+  assert.equal(Object.hasOwn(target.units[0], "transport"), false);
+  assert.equal(send().patches.length, 0);
+  delete source.aircraftBalance; send(true); assert.equal(Object.hasOwn(target, "aircraftBalance"), false);
+});
+
 test("roster reordering, casualties, births, ownership and kind changes retain the exact source ordering", () => {
   const source = structuredClone(baseline), { send, target } = link(source); send();
   const survivingId = source.units[1].id, oldSurvivor = target.units[1];

@@ -11,7 +11,8 @@ import { MAX_COUNTRY_UNITS } from "./limits";
 import { allied, passageAllowed, treatyBlocksWar, treatyDecision } from "./treaties";
 import { worldPointVisible } from "./visibility";
 import { worldPositionSupplied } from "./logistics";
-import { formatSoldiers, soldiersInUnit } from "../manpower";
+import { formatSoldiers } from "../manpower";
+import { worldSoldiersInUnit as soldiersInUnit } from "./manpower";
 import { worldCopy as copy } from "./copy";
 import styles from "./world.module.css";
 

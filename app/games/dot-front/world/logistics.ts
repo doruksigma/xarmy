@@ -1,6 +1,7 @@
 import type { Point } from "../config";
 import { CELL, COLS, ROWS, cellPoint, cities as atlasCities, countries, countryIndexById, initialOwners, worldCell } from "./geography";
 import { worldInitialSupplyAnchors } from "./supply-anchors";
+import { isWorldEmbarked } from "./transport-state";
 import type { WorldCity, WorldGame, WorldTreaty, WorldUnit, WorldWar } from "./types";
 
 const SIZE = COLS * ROWS;
@@ -218,6 +219,10 @@ export function worldPositionSupplied(game: WorldGame, country: string, point: P
 
 export function worldSupplied(game: WorldGame, unit: WorldUnit): boolean {
   if (unit.hp <= 0 || game.countries[unit.country]?.capitulated) return false;
+  if (isWorldEmbarked(unit)) {
+    const launch = cityLookup(game).byId.get(unit.transport!.cityId);
+    return Boolean(launch && launch.owner === unit.country && worldPositionSupplied(game, unit.country, launch));
+  }
   if (unit.kind !== "aircraft") return worldPositionSupplied(game, unit.country, unit);
   // Aircraft keep their base's supply while crossing sea or bombing enemy land.
   // City ownership is read live, so a lost last base takes effect immediately.
@@ -246,6 +251,13 @@ export function createWorldSupplyReader(game: WorldGame): (unit: WorldUnit) => b
     graph ??= graphFor(game);
     let reach = reaches.get(unit.country);
     if (!reach) { reach = reachFor(game, unit.country, graph); reaches.set(unit.country, reach); }
+    if (isWorldEmbarked(unit)) {
+      lookup ??= cityLookup(game);
+      const launch = lookup.byId.get(unit.transport!.cityId);
+      if (!launch || launch.owner !== unit.country) return false;
+      const cell = localCell(launch, game.territory, own, 1);
+      return cell >= 0 && Boolean(reach.reached[graph.labels[cell]]);
+    }
     if (unit.kind !== "aircraft") {
       let cell = worldCell(unit);
       if (cell < 0) return false;

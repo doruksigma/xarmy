@@ -1,6 +1,7 @@
 import { units } from "../config";
 import { countryIndexById, WORLD_WIDTH, WORLD_HEIGHT } from "./geography";
 import { validWorldOptions } from "./options";
+import { isWorldEmbarked } from "./transport-state";
 import type { WorldGame } from "./types";
 
 const finite = (v: unknown, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max;
@@ -17,7 +18,8 @@ export function validTacticalState(game: WorldGame): boolean {
     for (const key of ["experience", "morale"] as const) if (key in unit && !finite(unit[key], 100)) return false;
     if ("entrenchment" in unit && !finite(unit.entrenchment, 1) || "lastCombat" in unit && !finite(unit.lastCombat, game.elapsed + 1e-6)) return false;
     for (const key of ["entrenching", "groupPaused"] as const) if (key in unit && typeof unit[key] !== "boolean") return false;
-    if (unit.kind === "aircraft" && (unit.entrenching || (unit.entrenchment ?? 0) > 0)) return false;
+    if (unit.kind === "aircraft" && unit.transport !== undefined) return false;
+    if ((unit.kind === "aircraft" || isWorldEmbarked(unit)) && (unit.entrenching || (unit.entrenchment ?? 0) > 0)) return false;
   }
   for (const city of game.cities) if ("recruit" in city && (typeof city.recruit !== "string" || !Object.hasOwn(units, city.recruit))) return false;
   for (const country of Object.values(game.countries)) for (const key of ["capturedCities", "lostCities", "successfulPockets"] as const) {

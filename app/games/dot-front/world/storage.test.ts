@@ -1,17 +1,54 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { units } from "../config";
 import { createWorldGame, stepWorld } from "./engine";
 import { cities, countries, countryIndexById, initialOwners, cellPoint, nearestLand, WORLD_HEIGHT, WORLD_WIDTH } from "./geography";
 import { loadWorld, saveWorld, validWorld } from "./storage";
 import type { WorldGame } from "./types";
 import { MAX_COUNTRY_UNITS, MAX_WORLD_UNITS } from "./limits";
+import { coastalAccess } from "./naval-geography";
+import { worldUnitStats } from "./combat";
 
 const DATABASE = "xarmy:dot-front:world-1936";
 const baseline = createWorldGame("germany", "world-storage-fixture");
 const fixture = () => structuredClone(baseline);
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+
+function navalFixture() {
+  const game = fixture(), city = game.cities.find(city => city.port && coastalAccess(city))!;
+  const coast = coastalAccess(city)!;
+  const unit = game.units.find(unit => unit.kind !== "aircraft")!;
+  unit.transport = { phase: "sea", cityId: city.id, coast: coast.land, berth: coast.water, target: coast.water };
+  Object.assign(unit, coast.water); unit.path = [coast.water]; unit.waypoint = 0; unit.order = { mode: "move", point: coast.water };
+  return { game, unit, coast };
+}
+
+test("naval saves retain each transit phase and reject forged or aircraft transports", () => {
+  const { game, unit, coast } = navalFixture();
+  assert.ok(validWorld(game));
+  Object.assign(unit, coast.land); assert.ok(validWorld(game), "boarding may begin at the immediately adjoining shore");
+  unit.transport!.phase = "coast"; unit.path = [coast.land]; assert.ok(validWorld(game));
+  unit.transport!.phase = "city"; assert.ok(validWorld(game));
+  unit.transport!.phase = "land"; unit.transport!.landing = coast.land; unit.transport!.landingBerth = coast.water;
+  Object.assign(unit, coast.water); assert.ok(validWorld(game), "disembarking crosses one shoreline edge");
+  unit.transport!.phase = "afloat"; unit.path = []; unit.waypoint = 0; unit.order = { mode: "hold" };
+  assert.ok(validWorld(game));
+  const sound = structuredClone(game);
+  const corruptions = [
+    (u: typeof unit) => { u.kind = "aircraft"; u.hp = 10; u.entrenching = false; u.entrenchment = 0; },
+    (u: typeof unit) => { delete u.transport; },
+    (u: typeof unit) => { u.transport!.cityId = "missing-city"; },
+    (u: typeof unit) => { u.transport!.berth = coast.land; },
+    (u: typeof unit) => { u.transport!.coast = coast.water; },
+    (u: typeof unit) => { delete u.transport!.landingBerth; },
+    (u: typeof unit) => { u.pocketed = true; },
+    (u: typeof unit) => { u.path = [coast.land]; },
+    (u: typeof unit) => { Object.assign(u.transport!, { futureField: true }); },
+  ];
+  for (const corrupt of corruptions) {
+    const bad = structuredClone(sound); corrupt(bad.units.find(value => value.id === unit.id)!); assert.equal(validWorld(bad), false);
+  }
+});
 
 test("the 600-army cap is per country and larger valid worlds remain saveable without changing legacy state", () => {
   const game = fixture(), own = game.units.find(unit => unit.country === "germany")!, other = game.units.find(unit => unit.country === "france")!;
@@ -99,6 +136,20 @@ test("world saves keep the 92 countries and 909 cities in a separate typed-array
   assert.equal(db.closed, 3);
 });
 
+test("saving and continuing at sea preserves the complete route and legacy aircraft health migrates only once", async context => {
+  const db = database(); replaceGlobal(context, "indexedDB", db.factory);
+  const { game } = navalFixture(); game.aircraftBalance = 1;
+  await saveWorld(game); assert.deepEqual(await loadWorld(), game);
+  const legacy = fixture(); delete legacy.aircraftBalance;
+  const plane = legacy.units[0]; plane.kind = "aircraft"; plane.hp = 10; plane.entrenching = false; plane.entrenchment = 0;
+  assert.ok(validWorld(legacy)); db.entries.set("current", structuredClone(legacy));
+  const loaded = await loadWorld(); assert.ok(loaded); assert.equal(loaded.aircraftBalance, 1); assert.equal(loaded.units[0].hp, 3);
+  assert.equal((db.entries.get("current") as WorldGame).units[0].hp, 10, "reading does not mutate the stored legacy bytes");
+  await saveWorld(loaded); assert.equal((await loadWorld())!.units[0].hp, 3);
+  loaded.units[0].hp = 31; assert.equal(validWorld(loaded), false);
+  Object.assign(loaded, { aircraftBalance: 2 }); assert.equal(validWorld(loaded), false);
+});
+
 test("optional human countries preserve legacy saves and round-trip two-human authority and draw results", async context => {
   const db = database(); replaceGlobal(context, "indexedDB", db.factory);
   const legacy = fixture(); assert.equal(Object.hasOwn(legacy, "humanCountries"), false); assert.ok(validWorld(legacy));
@@ -147,7 +198,7 @@ test("armies, route plans, diplomacy, occupation and exact clocks resume determi
   Object.assign(unit, land, { stance: "manual", hp: 21.25, cooldown: 2.75, path: [{ ...land }], waypoint: 0,
     order: { mode: "route", points: [{ ...land }], next: 0,
       plan: { axis: [{ ...land }], width: 8, offset: -4, depth: 1.4 } } });
-  game.units.push({ ...structuredClone(unit), id: game.nextId++, kind: "aircraft", hp: 55.5, x: .25, y: .25,
+  game.units.push({ ...structuredClone(unit), id: game.nextId++, kind: "aircraft", hp: 16.65, x: .25, y: .25,
     path: [], waypoint: 0, order: { mode: "hold" } });
   assert.ok(validWorld(game));
   await saveWorld(game); const restored = await loadWorld(); assert.ok(restored);
@@ -199,7 +250,7 @@ test("world ownership requires the original coastline and a bounded native Uint1
 
 test("ground coordinates stay on atlas land while aircraft and bounded route guides may cross sea", () => {
   const game = fixture(), sea = cellPoint(initialOwners.findIndex(owner => owner === 0));
-  const unit = game.units[0]; Object.assign(unit, sea, { kind: "aircraft", hp: units.aircraft.hp,
+  const unit = game.units[0]; Object.assign(unit, sea, { kind: "aircraft", hp: worldUnitStats("aircraft").hp,
     path: [sea], waypoint: 0, order: { mode: "move", point: sea } });
   assert.ok(validWorld(game));
   for (const change of [{ kind: "light", hp: 48 }, { x: WORLD_WIDTH }, { y: WORLD_HEIGHT }, { x: -.01 },

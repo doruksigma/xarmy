@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AIRCRAFT_DECAY, CAPITULATION_LOSS_PERCENT, units } from "../config";
+import { CAPITULATION_LOSS_PERCENT, units } from "../config";
+import { WORLD_AIRCRAFT_DECAY, worldUnitStats } from "./combat";
 import type { Kind, Point } from "../config";
 import { resolveWorldCapitulations } from "./capitulation";
 import { countryAlive, createWorldGame, issueWorldMove, monthlyWars, stepWorld, summaryWorld, warBetween, worldRecruitmentPoint, WORLD_STEP } from "./engine";
@@ -27,7 +28,7 @@ function occupy(game: WorldGame, cells: readonly number[], country: string) {
   game.revision++;
 }
 function army(game: WorldGame, country: string, point: Point, kind: Kind = "light"): WorldUnit {
-  const unit: WorldUnit = { ...point, id: game.nextId++, country, kind, hp: units[kind].hp,
+  const unit: WorldUnit = { ...point, id: game.nextId++, country, kind, hp: worldUnitStats(kind).hp,
     cooldown: 1000, stance: "manual", order: { mode: "hold" }, path: [], waypoint: 0,
     replan: 0, nextOrder: 0, pocketed: false };
   game.units.push(unit); return unit;
@@ -176,7 +177,7 @@ test("legacy zero-money armies keep health and production, while aircraft only p
   const plane = army(game, "germany", berlin, "aircraft");
   for (let i = 0; i < 10; i++) stepWorld(game, WORLD_STEP);
   assert.ok(game.units.filter(unit => unit.kind === "artillery").every(unit => unit.hp === units.artillery.hp));
-  assert.ok(Math.abs(plane.hp - (units.aircraft.hp - AIRCRAFT_DECAY)) < 1e-8);
+  assert.ok(Math.abs(plane.hp - (worldUnitStats("aircraft").hp - WORLD_AIRCRAFT_DECAY)) < 1e-8);
   assert.equal(game.countries.germany.money, 0); assert.equal(game.countries.germany.shortage, 0);
   assert.ok(berlin.production > .99); assert.equal(summaryWorld(game).result, null);
   assert.ok(!("money" in summaryWorld(game))); assert.ok(!("upkeep" in summaryWorld(game)));

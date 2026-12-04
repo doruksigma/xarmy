@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { units } from "../config";
+import { AIRCRAFT_DECAY, GROUND_AIR_DAMAGE, units } from "../config";
 import type { Kind } from "../config";
-import { WORLD_ARTILLERY_TARGET_LIMIT, WORLD_UNIT_ROLES, recordWorldHit, setWorldEntrenchment,
+import { WORLD_AIRCRAFT_DECAY, WORLD_GROUND_AIR_DAMAGE, WORLD_ARTILLERY_TARGET_LIMIT, WORLD_UNIT_ROLES, migrateWorldAircraftHealth, recordWorldHit, setWorldEntrenchment,
   updateWorldReadiness, worldAttackDamage, worldTerrainMovementFactor, worldUnitStats } from "./combat";
 import { createWorldGame, stepWorld, WORLD_STEP } from "./engine";
 import { COLS, cellPoint, countryIndexById, initialOwners } from "./geography";
@@ -38,6 +38,44 @@ test("world artillery has a bounded five-target salvo and leaves full-strength f
   assert.equal(units.artillery.damage, 110, "classic artillery is not changed");
   assert.equal(worldUnitStats("light"), units.light);
   assert.deepEqual(Object.keys(WORLD_UNIT_ROLES).sort(), ["aircraft", "artillery", "heavy", "light"]);
+});
+
+test("world aircraft lose seventy percent of health and seven eighths of sustained firepower without changing classic rules", () => {
+  const stats = worldUnitStats("aircraft");
+  assert.equal(stats.hp, 30); assert.equal(stats.damage, 6); assert.equal(stats.cooldown, 16); assert.equal(stats.range, 2.6);
+  near(stats.damage / stats.cooldown, units.aircraft.damage / units.aircraft.cooldown / 8);
+  near(stats.hp / WORLD_AIRCRAFT_DECAY, units.aircraft.hp / AIRCRAFT_DECAY);
+  assert.equal(stats.build, 10, "the existing ten-second reinforcement schedule is preserved");
+  assert.deepEqual([units.aircraft.hp, units.aircraft.damage, units.aircraft.cooldown], [100, 24, 8]);
+  assert.equal(GROUND_AIR_DAMAGE, .35, "classic ground anti-air balance is untouched");
+});
+
+test("veteran aircraft cannot erase a full formation and ordinary ground fire counters fragile planes", () => {
+  const game = fixture(), plane = army(game, "aircraft"), infantry = army(game, "light", "france"), armor = army(game, "heavy", "france");
+  plane.hp = worldUnitStats("aircraft").hp; plane.experience = 100;
+  const bomb = worldAttackDamage(plane, infantry, "plains");
+  near(bomb, 6 * 1.15); assert.ok(bomb < infantry.hp / 6);
+  assert.ok(Math.ceil(infantry.hp / bomb) >= 7, "even veteran planes need repeated supported attacks");
+  near(worldAttackDamage(infantry, plane), units.light.damage * WORLD_GROUND_AIR_DAMAGE);
+  near(worldAttackDamage(armor, plane), units.heavy.damage * WORLD_GROUND_AIR_DAMAGE);
+  assert.equal(Math.ceil(plane.hp / worldAttackDamage(armor, plane)), 4,
+    "ordinary armor can shoot down an unprotected full-strength aircraft in four hits");
+  assert.ok(worldUnitStats("aircraft").range < worldUnitStats("heavy").range, "armor can return fire before a bombing run");
+});
+
+test("legacy aircraft health migrates once with exact casualty fractions and no ground changes", () => {
+  const game = fixture(), full = army(game, "aircraft"), wounded = army(game, "aircraft"), ground = army(game, "heavy");
+  wounded.hp = 10; ground.hp = 47;
+  const before = structuredClone(ground);
+  migrateWorldAircraftHealth(game);
+  assert.equal(game.aircraftBalance, 1); assert.equal(full.hp, 30); assert.equal(wounded.hp, 3);
+  assert.deepEqual(ground, before);
+  full.hp -= 4; wounded.hp -= 1;
+  const saved = structuredClone(game); migrateWorldAircraftHealth(saved); migrateWorldAircraftHealth(saved);
+  assert.equal(saved.units[0].hp, 26); assert.equal(saved.units[1].hp, 2, "repeat loads neither rescale nor restore casualties");
+  const current = fixture(); current.aircraftBalance = 1;
+  const fresh = army(current, "aircraft"); fresh.hp = worldUnitStats("aircraft").hp;
+  migrateWorldAircraftHealth(current); assert.equal(fresh.hp, 30);
 });
 
 test("armor pays a larger rough-terrain penalty and airborne attacks ignore ground terrain", () => {

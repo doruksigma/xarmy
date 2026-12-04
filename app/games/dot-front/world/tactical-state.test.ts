@@ -34,6 +34,17 @@ function tacticalFixture(): WorldGame {
   return game;
 }
 
+test("boats cannot entrench and aircraft cannot enter transport state", () => {
+  const game = fixture(), unit = game.units.find(unit => unit.kind === "light")!;
+  unit.transport = { phase: "afloat", cityId: game.cities[0].id, coast: { x: 1.25, y: 1.25 }, berth: { x: .75, y: 1.25 }, target: { x: .25, y: 1.25 } };
+  assert.ok(validTacticalState(game));
+  unit.entrenching = true; assert.equal(validTacticalState(game), false);
+  unit.entrenching = false; unit.entrenchment = .1; assert.equal(validTacticalState(game), false);
+  unit.entrenchment = 0; assert.ok(validTacticalState(game));
+  unit.kind = "aircraft"; assert.equal(validTacticalState(game), false);
+  delete unit.transport; assert.ok(validTacticalState(game));
+});
+
 test("legacy version-one saves keep all absent tactical fields absent through validation and transport", () => {
   const game = fixture(), before = structuredClone(game);
   assert.ok(validWorld(game)); assert.ok(validTacticalState(game));

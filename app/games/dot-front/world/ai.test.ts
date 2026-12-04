@@ -62,6 +62,24 @@ function cycle(game: WorldGame, api: WorldAIContext, seconds = 4.1) {
   }
 }
 
+test("AI and human automatic stances preserve every explicit naval phase", () => {
+  for (const human of [false, true]) {
+    const game = fixture(); if (human) game.player = "germany";
+    const naval = (["city", "coast", "sea", "land", "afloat"] as const).map((phase, index) => {
+      const unit = soldier(index + 1, 288.25, 72.25 + index);
+      unit.transport = { phase, cityId: "germany-0", coast: { x: 286.25, y: 70.25 }, berth: { x: 286.25, y: 69.75 }, target: { x: 285.25, y: 68.25 } };
+      unit.order = { mode: "move", point: { ...unit.transport.target } }; unit.path = [{ ...unit.transport.berth }];
+      unit.stance = "attack"; return unit;
+    });
+    const control = soldier(101, 288.25, 77.25); control.stance = "attack";
+    game.units = [...naval, control]; const before = structuredClone(naval), { api, attempts } = context(game);
+    cycle(game, api);
+    assert.ok(attempts.some(attempt => attempt.id === control.id), "ordinary armies must still receive automatic orders");
+    assert.equal(attempts.some(attempt => naval.some(unit => unit.id === attempt.id)), false);
+    assert.deepEqual(naval, before, "planning must preserve the route, phase and order timer throughout the voyage");
+  }
+});
+
 test("world AI uses real legal routes, holds a capital reserve and spreads infantry over weak city objectives", () => {
   const game = fixture();
   game.units = Array.from({ length: 10 }, (_, index) => soldier(index + 1, 288.25 + index % 3, 72.25 + Math.floor(index / 3) * 2));

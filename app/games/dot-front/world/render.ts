@@ -1,4 +1,4 @@
-import { CAPTURE, units } from "../config";
+import { CAPTURE } from "../config";
 import type { Point } from "../config";
 import { battlePlanGeometry, battlePlanWidth } from "../battle-plan";
 import { countries, cities as atlasCities, countryIndexById, data, initialOwners, CELL, COLS, ROWS, WORLD_WIDTH, WORLD_HEIGHT } from "./geography";
@@ -6,7 +6,8 @@ import type { WorldGame, WorldUnit, WorldCity, WorldFlash, WorldMapLayer } from 
 import { worldArmyTotalLabels } from "./army-total-labels";
 import type { WorldArmyTotalLabel } from "./army-total-labels";
 import { visibleWorldUnits, worldPointVisible, worldUnitVisible } from "./visibility";
-import { formatSoldiers, soldiersInUnit } from "../manpower";
+import { formatSoldiers } from "../manpower";
+import { worldSoldiersInUnit as soldiersInUnit } from "./manpower";
 import { createWorldSupplyReader, worldSupplyMap } from "./logistics";
 import { worldCopy } from "./copy";
 import { worldFrontSections } from "./fronts";
@@ -14,6 +15,8 @@ import type { WorldFrontSection } from "./fronts";
 import { worldFrontLabels } from "./front-labels";
 import type { WorldFrontLabel, WorldFrontAvoidance } from "./front-labels";
 import { ceasefireEndedWar } from "./treaties";
+import { worldUnitStats } from "./combat";
+import { isWorldEmbarked as isBoat } from "./transport-state";
 
 export type Camera = Point & { zoom: number };
 export type View = { width: number; height: number; scale: number; x: number; y: number };
@@ -154,19 +157,38 @@ function presentedPosition(unit: WorldUnit, state: WorldRenderState): Point {
   return point && Number.isFinite(point.x) && Number.isFinite(point.y) && point.x >= 0 && point.y >= 0 &&
     point.x < WORLD_WIDTH && point.y < WORLD_HEIGHT ? point : unit;
 }
-function unitRadius(kind: WorldUnit["kind"], scale: number): number {
+function unitRadius(kind: WorldUnit["kind"], scale: number, boat = false): number {
+  if (boat) return Math.max(kind === "heavy" ? .24 : .21, (kind === "heavy" ? 7 : 6) / scale);
   return Math.max(kind === "aircraft" ? .22 : kind === "heavy" ? .18 : .13,
     (kind === "aircraft" ? 8 : kind === "heavy" ? 5.5 : 4.3) / scale);
 }
 function unitAngle(unit: WorldUnit, position: Point): number {
-  if (unit.kind !== "aircraft" && unit.kind !== "artillery") return 0;
+  if (unit.kind !== "aircraft" && unit.kind !== "artillery" && !isBoat(unit)) return 0;
   const target = unit.path[unit.waypoint] ?? (unit.order.mode === "move" ? unit.order.point : null);
   return target ? Math.atan2(target.y - position.y, target.x - position.x) : 0;
 }
 function drawUnitIcon(ctx: CanvasRenderingContext2D, kind: WorldUnit["kind"], color: string,
-  scale: number, radius: number, position: Point, angle: number) {
+  scale: number, radius: number, position: Point, angle: number, boat = false) {
   ctx.fillStyle = color; ctx.strokeStyle = INK; ctx.lineWidth = 1.2 / scale;
-  if (kind === "aircraft" || kind === "artillery") {
+  if (boat && kind !== "aircraft") {
+    ctx.save(); ctx.translate(position.x, position.y); ctx.rotate(angle); ctx.scale(radius, radius);
+    ctx.lineWidth = 1.2 / (scale * radius);
+    // A compact top-down transport hull retains its cargo's light/armor/gun
+    // mark. Water transport is a presentation state, never a new army kind.
+    ctx.beginPath(); ctx.moveTo(-1.25, -.42); ctx.lineTo(-.85, -.25);
+    ctx.moveTo(-1.25, .42); ctx.lineTo(-.85, .25);
+    ctx.strokeStyle = "#c5e4ef99"; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(1.05, 0); ctx.lineTo(.4, -.55); ctx.lineTo(-.8, -.55);
+    ctx.lineTo(-1, -.28); ctx.lineTo(-1, .28); ctx.lineTo(-.8, .55); ctx.lineTo(.4, .55); ctx.closePath();
+    ctx.fillStyle = color; ctx.strokeStyle = INK; ctx.fill(); ctx.stroke();
+    ctx.fillStyle = PAPER; ctx.fillRect(-.55, -.27, .8, .54);
+    ctx.strokeStyle = INK; ctx.lineWidth = 1.1 / (scale * radius);
+    if (kind === "heavy") ctx.strokeRect(-.4, -.18, .48, .36);
+    else if (kind === "artillery") {
+      ctx.beginPath(); ctx.moveTo(-.4, -.17); ctx.lineTo(.08, .17); ctx.moveTo(-.4, .17); ctx.lineTo(.08, -.17); ctx.stroke();
+    } else { ctx.fillStyle = INK; circle(ctx, { x: -.16, y: 0 }, .13); ctx.fill(); }
+    ctx.restore();
+  } else if (kind === "aircraft" || kind === "artillery") {
     ctx.save(); ctx.translate(position.x, position.y); ctx.rotate(angle); ctx.scale(radius, radius); ctx.lineWidth = 1.2 / (scale * radius);
     if (kind === "aircraft") {
       ctx.save(); ctx.translate(.2, .3); plane(ctx); ctx.fillStyle = "#00000040"; ctx.fill(); ctx.restore();
@@ -192,8 +214,8 @@ class UnitSprites {
   private sprites = new Map<string, UnitSprite>();
   paint(ctx: CanvasRenderingContext2D, unit: WorldUnit, color: string, scale: number,
     ratio: number, position: Point, projection: UnitProjection): void {
-    const radius = unitRadius(unit.kind, scale) * scale;
-    const key = `${unit.kind}:${color}:${radius}:${ratio}`;
+    const boat = isBoat(unit), radius = unitRadius(unit.kind, scale, boat) * scale;
+    const key = `${unit.kind}:${Number(boat)}:${color}:${radius}:${ratio}`;
     let sprite = this.sprites.get(key);
     if (!sprite) {
       // Include the aircraft shadow, artillery barrel and heavy outer ring.
@@ -202,7 +224,7 @@ class UnitSprites {
       canvas.width = canvas.height = Math.ceil(size * ratio);
       const paint = canvas.getContext("2d")!;
       paint.setTransform(ratio, 0, 0, ratio, half * ratio, half * ratio);
-      drawUnitIcon(paint, unit.kind, color, 1, radius, { x: 0, y: 0 }, 0);
+      drawUnitIcon(paint, unit.kind, color, 1, radius, { x: 0, y: 0 }, 0, boat);
       sprite = { canvas, half, size: canvas.width / ratio };
       if (this.sprites.size >= 512) {
         const oldest = this.sprites.keys().next().value!;
@@ -244,11 +266,11 @@ function visibleMorale(unit: WorldUnit, selected: boolean, scale: number): numbe
     ? Math.max(0, Math.min(100, unit.morale)) : undefined;
 }
 function visibleEntrenchment(unit: WorldUnit, scale: number): number | undefined {
-  return scale >= 12 && unit.kind !== "aircraft" && (unit.entrenchment ?? 0) > 0 ? Math.min(1, unit.entrenchment!) : undefined;
+  return scale >= 12 && unit.kind !== "aircraft" && !isBoat(unit) && (unit.entrenchment ?? 0) > 0 ? Math.min(1, unit.entrenchment!) : undefined;
 }
-type BodyStamp = { id: number; kind: WorldUnit["kind"]; x: number; y: number; angle: number; color: string };
+type BodyStamp = { id: number; kind: WorldUnit["kind"]; boat: boolean; x: number; y: number; angle: number; color: string };
 type BodyLayer = { canvas: HTMLCanvasElement; members: BodyStamp[] };
-type DetailStamp = { id: number; kind: WorldUnit["kind"]; x: number; y: number; hp: number;
+type DetailStamp = { id: number; kind: WorldUnit["kind"]; boat: boolean; x: number; y: number; hp: number;
   morale: number | undefined; entrenchment: number | undefined; selected: boolean; pocketed: boolean; disconnected: boolean };
 const BODY_CACHE_MINIMUM = 1000, BODY_CACHE_PIXELS = 8 * 1024 * 1024;
 
@@ -256,8 +278,8 @@ const BODY_CACHE_MINIMUM = 1000, BODY_CACHE_PIXELS = 8 * 1024 * 1024;
 type LayerBounds = { left: number; top: number; right: number; bottom: number };
 const RASTER_TILE = 128;
 function layerBounds(kind: WorldUnit["kind"], x: number, y: number, angle: number, scale: number,
-  projection: UnitProjection, detail = false): LayerBounds {
-  const radius = unitRadius(kind, scale);
+  projection: UnitProjection, detail = false, boat = false): LayerBounds {
+  const radius = unitRadius(kind, scale, boat);
   const reach = detail ? Math.max(radius + 8 / scale, 12 / scale)
     : Math.ceil(radius * scale * 1.5 + 4) / scale * (Math.abs(Math.cos(angle)) + Math.abs(Math.sin(angle)));
   const centerX = projection.e + projection.a * x, centerY = projection.f + projection.d * y;
@@ -336,7 +358,7 @@ class StationaryBodies {
       for (let index = first; index < end; index++) {
         const body = bodies[index]; if (!body.stationary) continue;
         const old = layer?.members[count]; count++;
-        if (!old || old.id !== body.unit.id || old.kind !== body.unit.kind || old.color !== body.color ||
+        if (!old || old.id !== body.unit.id || old.kind !== body.unit.kind || old.boat !== isBoat(body.unit) || old.color !== body.color ||
           old.x !== body.point.x || old.y !== body.point.y || old.angle !== unitAngle(body.unit, body.point)) current = false;
       }
       if (layer?.members.length !== count) current = false;
@@ -350,16 +372,16 @@ class StationaryBodies {
         if (!current) {
           const paint = layer.canvas.getContext("2d")!;
           repaintLayer(paint, layer.members, bodies, first, end, width, height, projection,
-            (old, body) => old.kind === body.unit.kind && old.color === body.color && old.x === body.point.x &&
+            (old, body) => old.kind === body.unit.kind && old.boat === isBoat(body.unit) && old.color === body.color && old.x === body.point.x &&
               old.y === body.point.y && old.angle === unitAngle(body.unit, body.point),
-            old => layerBounds(old.kind, old.x, old.y, old.angle, scale, projection),
-            body => layerBounds(body.unit.kind, body.point.x, body.point.y, unitAngle(body.unit, body.point), scale, projection),
+            old => layerBounds(old.kind, old.x, old.y, old.angle, scale, projection, false, old.boat),
+            body => layerBounds(body.unit.kind, body.point.x, body.point.y, unitAngle(body.unit, body.point), scale, projection, false, isBoat(body.unit)),
             body => direct(body, paint));
           let member = 0;
           for (let index = first; index < end; index++) {
             const body = bodies[index]; if (!body.stationary) continue;
             const stamp = layer.members[member] ?? (layer.members[member] = {} as BodyStamp);
-            stamp.id = body.unit.id; stamp.kind = body.unit.kind; stamp.color = body.color;
+            stamp.id = body.unit.id; stamp.kind = body.unit.kind; stamp.boat = isBoat(body.unit); stamp.color = body.color;
             stamp.x = body.point.x; stamp.y = body.point.y; stamp.angle = unitAngle(body.unit, body.point); member++;
           }
           layer.members.length = member;
@@ -379,7 +401,7 @@ class StationaryBodies {
     for (const body of bodies) {
       if (!body.stationary) continue;
       const { unit, point } = body, old = layer?.members[count]; count++;
-      if (!old || old.id !== unit.id || old.kind !== unit.kind || old.x !== point.x || old.y !== point.y || old.hp !== unit.hp ||
+      if (!old || old.id !== unit.id || old.kind !== unit.kind || old.boat !== isBoat(unit) || old.x !== point.x || old.y !== point.y || old.hp !== unit.hp ||
         old.morale !== visibleMorale(unit, unit.country === viewer && selected.has(unit.id), scale) ||
         old.entrenchment !== visibleEntrenchment(unit, scale) || old.pocketed !== unit.pocketed ||
         old.selected !== (unit.country === viewer && selected.has(unit.id)) || old.disconnected !== disconnected.has(unit.id)) current = false;
@@ -393,17 +415,17 @@ class StationaryBodies {
       if (!current) {
         const paint = layer.canvas.getContext("2d")!;
         repaintLayer(paint, layer.members, bodies, 0, bodies.length, width, height, projection,
-          (old, body) => layer!.supply === supply && old.kind === body.unit.kind && old.x === body.point.x && old.y === body.point.y &&
+          (old, body) => layer!.supply === supply && old.kind === body.unit.kind && old.boat === isBoat(body.unit) && old.x === body.point.x && old.y === body.point.y &&
             old.hp === body.unit.hp && old.morale === visibleMorale(body.unit, body.unit.country === viewer && selected.has(body.unit.id), scale) &&
             old.entrenchment === visibleEntrenchment(body.unit, scale) && old.pocketed === body.unit.pocketed &&
             old.selected === (body.unit.country === viewer && selected.has(body.unit.id)) && old.disconnected === disconnected.has(body.unit.id),
-          old => layerBounds(old.kind, old.x, old.y, 0, scale, projection, true),
-          body => layerBounds(body.unit.kind, body.point.x, body.point.y, 0, scale, projection, true), body => draw(paint, body));
+          old => layerBounds(old.kind, old.x, old.y, 0, scale, projection, true, old.boat),
+          body => layerBounds(body.unit.kind, body.point.x, body.point.y, 0, scale, projection, true, isBoat(body.unit)), body => draw(paint, body));
         let member = 0;
         for (const body of bodies) {
           if (!body.stationary) continue;
           const { unit, point } = body, stamp = layer.members[member] ?? (layer.members[member] = {} as DetailStamp);
-          stamp.id = unit.id; stamp.kind = unit.kind; stamp.x = point.x; stamp.y = point.y; stamp.hp = unit.hp;
+          stamp.id = unit.id; stamp.kind = unit.kind; stamp.boat = isBoat(unit); stamp.x = point.x; stamp.y = point.y; stamp.hp = unit.hp;
           stamp.morale = visibleMorale(unit, unit.country === viewer && selected.has(unit.id), scale);
           stamp.entrenchment = visibleEntrenchment(unit, scale); stamp.pocketed = unit.pocketed;
           stamp.selected = unit.country === viewer && selected.has(unit.id); stamp.disconnected = disconnected.has(unit.id); member++;
@@ -423,19 +445,19 @@ class StationaryBodies {
 }
 function drawUnitDetails(ctx: CanvasRenderingContext2D, unit: WorldUnit, scale: number, selected: boolean, position: Point = unit,
   normalMorale = true) {
-  const radius = unitRadius(unit.kind, scale);
+  const boat = isBoat(unit), radius = unitRadius(unit.kind, scale, boat), maxHp = worldUnitStats(unit.kind).hp;
   if (selected || unit.pocketed) {
     circle(ctx, position, radius + 3 / scale); ctx.strokeStyle = unit.pocketed ? "#ffba57" : "#ffffff";
     ctx.lineWidth = 1.7 / scale; ctx.stroke();
   }
-  if (selected || unit.hp < units[unit.kind].hp) {
+  if (selected || unit.hp < maxHp) {
     const width = 16 / scale, y = position.y - radius - 5 / scale;
     ctx.fillStyle = INK; ctx.fillRect(position.x - width / 2, y, width, 2 / scale);
     ctx.fillStyle = unit.pocketed ? "#ffba57" : "#e8ecc6";
-    ctx.fillRect(position.x - width / 2, y, width * Math.max(0, unit.hp / units[unit.kind].hp), 2 / scale);
+    ctx.fillRect(position.x - width / 2, y, width * Math.max(0, Math.min(1, unit.hp / maxHp)), 2 / scale);
   }
   if (scale >= 12) {
-    if ((unit.entrenchment ?? 0) > 0 && unit.kind !== "aircraft") {
+    if ((unit.entrenchment ?? 0) > 0 && unit.kind !== "aircraft" && !boat) {
       ctx.beginPath(); ctx.arc(position.x, position.y, radius + 5 / scale, -Math.PI / 2,
         -Math.PI / 2 + Math.PI * 2 * Math.max(0, Math.min(1, unit.entrenchment!)));
       ctx.strokeStyle = "#d9bb81"; ctx.lineWidth = 2 / scale; ctx.setLineDash([3 / scale, 2 / scale]); ctx.stroke(); ctx.setLineDash([]);
@@ -990,7 +1012,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       else {
         stationaryBodies.dispose();
         for (const body of bodies) drawUnitIcon(ctx, body.unit.kind, body.color, view.scale,
-          unitRadius(body.unit.kind, view.scale), body.point, unitAngle(body.unit, body.point));
+          unitRadius(body.unit.kind, view.scale, isBoat(body.unit)), body.point, unitAngle(body.unit, body.point), isBoat(body.unit));
       }
       // Keep textures in one pass and live tactical marks in the next. Alternating
       // drawImage/fillRect for thousands of armies repeatedly flushes Canvas's

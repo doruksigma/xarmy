@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AIRCRAFT_DECAY, units } from "../config";
+import { units } from "../config";
+import { WORLD_AIRCRAFT_DECAY, worldUnitStats } from "./combat";
 import type { Kind, Point } from "../config";
 import { createWorldGame, countryAlive, declareWar, issueWorldMove, issueWorldPlan,
   justifyWar, JUSTIFY_SECONDS, MONTH_SECONDS, monthlyWars, setWorldStance, stepWorld,
@@ -20,7 +21,7 @@ function fixture(): WorldGame {
 }
 
 function army(game: WorldGame, country: string, point: Point, kind: Kind = "light"): WorldUnit {
-  const unit: WorldUnit = { ...point, id: game.nextId++, country, kind, hp: units[kind].hp,
+  const unit: WorldUnit = { ...point, id: game.nextId++, country, kind, hp: worldUnitStats(kind).hp,
     cooldown: 1000, stance: "manual", order: { mode: "hold" }, path: [], waypoint: 0,
     replan: 0, nextOrder: 0, pocketed: false };
   game.units.push(unit);
@@ -327,7 +328,7 @@ test("aircraft retain natural decay and logistics without money changes", () => 
   const plane = army(game, "germany", city, "aircraft"), money = game.countries.germany.money;
   const logistics = worldLogistics(game, "germany"); assert.equal(logistics.used, 3);
   assert.equal(logistics.capacity, game.cities.filter(item => item.owner === "germany").length * 5);
-  advance(game, 1); assert.ok(Math.abs(plane.hp - (units.aircraft.hp - AIRCRAFT_DECAY)) < 1e-8);
+  advance(game, 1); assert.ok(Math.abs(plane.hp - (worldUnitStats("aircraft").hp - WORLD_AIRCRAFT_DECAY)) < 1e-8);
   assert.equal(game.countries.germany.money, money);
 });
 
@@ -351,15 +352,15 @@ test("one aircraft bombardment kills at most two enemy ground formations and lat
   assert.equal(game.countries.poland.losses, 2);
   assert.equal(effects.filter(effect => effect.kind === "aircraft" && effect.country === "germany").length, 2);
   assert.equal(ally.hp, 1); assert.equal(neutral.hp, 1); assert.equal(remote.hp, units.light.hp);
-  assert.ok(Math.abs(enemyPlane.hp - (units.aircraft.hp - AIRCRAFT_DECAY * WORLD_STEP)) < 1e-8,
+  assert.ok(Math.abs(enemyPlane.hp - (worldUnitStats("aircraft").hp - WORLD_AIRCRAFT_DECAY * WORLD_STEP)) < 1e-8,
     "enemy aircraft lose only natural sortie health, never bomb damage");
-  assert.equal(plane.cooldown, units.aircraft.cooldown);
+  assert.equal(plane.cooldown, worldUnitStats("aircraft").cooldown);
 
   // Return the ground observer to its own country so the wait tests only the
   // aircraft cooldown, without creating an unrelated isolated land pocket.
   Object.assign(ally, { x: original.cities.find(city => city.id === "germany-0")!.x,
     y: original.cities.find(city => city.id === "germany-0")!.y });
-  advance(game, units.aircraft.cooldown - WORLD_STEP);
+  advance(game, worldUnitStats("aircraft").cooldown - WORLD_STEP);
   assert.equal(game.countries.poland.losses, 2, "a third formation cannot die during the same bombardment's cooldown");
   assert.equal(targets.filter(unit => unit.hp === 1).length, 2);
   const later: WorldFlash[] = [];

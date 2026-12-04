@@ -7,6 +7,7 @@ import type { WorldRenderState } from "./render";
 import { cities, countries, initialOwners, countryIndexById, COLS, ROWS, CELL } from "./geography";
 import type { WorldGame, WorldUnit } from "./types";
 import { invalidateWorldVisibility } from "./visibility";
+import { worldUnitStats } from "./combat";
 
 type Paint = { method: string; args: unknown[]; fill: unknown; stroke: unknown; font: unknown };
 class Canvas {
@@ -47,9 +48,60 @@ function campaign(): WorldGame {
     territory: new Uint16Array(initialOwners), revision: 0, countries: {}, cities: [], units: [], wars: [], justifications: [], events: [], nextEvent: 1, result: null };
 }
 function army(id: number, country: string, kind: WorldUnit["kind"], x: number, y: number): WorldUnit {
-  return { id, country, kind, x, y, hp: units[kind].hp, cooldown: 0, stance: "manual", order: { mode: "hold" },
+  return { id, country, kind, x, y, hp: worldUnitStats(kind).hp, cooldown: 0, stance: "manual", order: { mode: "hold" },
     path: [], waypoint: 0, replan: 0, nextOrder: 0, pocketed: false };
 }
+
+test("embarked ground armies draw colored transport hulls with cargo marks while aircraft remain planes", t => {
+  environment(t); const game = campaign(), canvas = new Canvas();
+  game.units = ["light", "heavy", "artillery", "aircraft"].map((kind, index) => ({
+    ...army(index + 1, "turkey", kind as WorldUnit["kind"], 317 + index, 99),
+    transport: { phase: "sea" as const, cityId: "test-city", coast: { x: 317, y: 99 }, berth: { x: 317, y: 99.5 }, target: { x: 317, y: 101 } },
+    path: [{ x: 317 + index, y: 101 }], entrenchment: .5,
+  }));
+  const plane = game.units[3]; plane.hp = worldUnitStats("aircraft").hp / 2;
+  const before = structuredClone(game), renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 });
+  renderer.paint(game, view, new Set(), null, null, [], []);
+  assert.equal(canvas.calls.filter(call => call.method === "moveTo" && call.args[0] === 1.05 && call.args[1] === 0).length, 3,
+    "only the three ground types draw a pointed boat hull");
+  assert.equal(canvas.calls.filter(call => call.method === "stroke" && call.stroke === "#c5e4ef99").length, 3);
+  assert.ok(canvas.calls.some(call => call.method === "strokeRect" && call.args[0] === -.4), "armor cargo has its distinct rectangular mark");
+  assert.ok(canvas.calls.some(call => call.method === "moveTo" && call.args[0] === -.4 && call.args[1] === -.17), "artillery cargo has a crossed mark");
+  assert.ok(canvas.calls.some(call => call.method === "fill" && call.fill === "#00000040"), "the plane retains its aircraft shadow even with an invalid transport claim");
+  assert.equal(canvas.calls.some(call => call.method === "stroke" && call.stroke === "#d9bb81"), false,
+    "transported passengers and planes never show ground entrenchment");
+  const bar = canvas.calls.find(call => call.method === "fillRect" && call.fill === "#e8ecc6")!;
+  assert.equal(bar.args[2], 8 / view.scale, "15/30 aircraft HP renders a half health bar");
+  assert.deepEqual(game, before, "boat drawing never changes the passenger's kind, position, HP or orders");
+});
+
+test("embark and disembark invalidate dense stationary body and detail caches without moving the formation", t => {
+  const env = environment(t), game = campaign(), canvas = new Canvas();
+  game.units = Array.from({ length: 1200 }, (_, index) => army(index + 1, "turkey", "light", 319, 99));
+  const tracked = game.units[0], renderer = createWorldRenderer(canvas.element(), null); t.after(() => renderer.dispose());
+  const view = viewOf(960, 600, { x: 319, y: 99, zoom: 20 }), selected = new Set([tracked.id]);
+  const paint = () => { canvas.calls = []; renderer.paint(game, view, selected, null, null, [], [],
+    { suppliedIds: new Set(game.units.map(unit => unit.id)) }); };
+  const glyph = (boat: boolean) => env.canvases.find(surface => surface.width < 100 && surface.calls.some(call =>
+    boat ? call.method === "moveTo" && call.args[0] === 1.05 && call.args[1] === 0
+      : call.method === "fill" && call.fill === "#3700ff" && !surface.calls.some(item => item.method === "moveTo" && item.args[0] === 1.05)))!;
+  paint(); paint(); const land = glyph(false);
+  const layer = env.canvases.find(surface => surface.width === canvas.width && surface.calls.some(call => call.method === "drawImage" && call.args[0] === land))!;
+  const details = env.canvases.find(surface => surface.width === canvas.width && surface.calls.some(call => call.method === "stroke" && call.stroke === "#ffffff"))!;
+  assert.ok(layer && details && land);
+  const oldDraws = layer.calls.length, oldDetails = details.calls.length;
+  tracked.transport = { phase: "afloat", cityId: "test-city", coast: { x: 319, y: 98.5 }, berth: { x: 319, y: 99 }, target: { x: 319, y: 99 } };
+  paint(); const boat = glyph(true); assert.ok(boat);
+  assert.ok(layer.calls.slice(oldDraws).some(call => call.method === "drawImage" && call.args[0] === boat), "a mode-only change replaces the cached land sprite");
+  assert.ok(details.calls.length > oldDetails, "the selected hull's larger marker updates in the same paint");
+  const bodyCalls = layer.calls.length, detailCalls = details.calls.length;
+  paint(); assert.equal(layer.calls.length, bodyCalls); assert.equal(details.calls.length, detailCalls, "unchanged afloat transport remains cached");
+  delete tracked.transport; paint();
+  const next = layer.calls.slice(bodyCalls).filter(call => call.method === "drawImage");
+  assert.ok(next.length > 0 && next.every(call => call.args[0] === land), "disembarking clears the hull and reuses only ground sprites");
+  assert.equal(tracked.kind, "light"); assert.equal(tracked.x, 319); assert.equal(tracked.y, 99);
+});
 
 test("dense armies reuse exact colored 2D glyphs while selection, health, direction and presentation remain live", t => {
   const env = environment(t), game = campaign(), canvas = new Canvas();

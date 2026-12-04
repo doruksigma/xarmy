@@ -1,4 +1,4 @@
-import { AIRCRAFT_DECAY, ARTILLERY_BLAST_RADIUS, ARTILLERY_TARGET_LIMIT, AIRCRAFT_BLAST_RADIUS,
+import { ARTILLERY_BLAST_RADIUS, ARTILLERY_TARGET_LIMIT, AIRCRAFT_BLAST_RADIUS,
   AIRCRAFT_TARGET_LIMIT, CAPTURE as CAPTURE_SECONDS, CITY_PRODUCTION, SOLDIERS_PER_ARMY,
   SUPPORT_INTERVALS, units } from "../config";
 import type { Kind, Point } from "../config";
@@ -14,7 +14,12 @@ import { runWorldAI, createWorldWarScorer } from "./ai";
 import { updateArmyGroups, pauseArmyGroupUnits } from "./army-groups";
 import { allied, ceasefireEndedWar, passageAllowed, treatyBlocksWar, tickTreaties } from "./treaties";
 import { worldUnitVisible, invalidateWorldVisibility, createWorldVisibilityReader } from "./visibility";
-import { worldUnitStats, worldAttackDamage, recordWorldHit, updateWorldReadiness, worldTerrainMovementFactor } from "./combat";
+import { worldUnitStats, worldAttackDamage, recordWorldHit, updateWorldReadiness, worldTerrainMovementFactor,
+  migrateWorldAircraftHealth, WORLD_AIRCRAFT_DECAY } from "./combat";
+import { worldSoldiersInUnit } from "./manpower";
+import { isWorldEmbarked } from "./transport-state";
+import { planWorldTransport, startWorldTransport, holdWorldTransport, walkWorldTransport } from "./naval";
+import { isWorldSea } from "./naval-geography";
 import { worldSupplied, worldPositionSupplied, createWorldSupplyReader } from "./logistics";
 import { cleanWorldGroups, recordWorldCityChanges } from "./tactical-state";
 import { updateWorldFrontCells } from "./fronts";
@@ -133,7 +138,7 @@ function spawn(game: WorldGame, country: string, kind: Kind, origin: Point, coun
         !occupied(candidate)) { point = candidate; break; }
     }
   }
-  const unit: WorldUnit = { ...point, id: game.nextId++, country, kind, hp: units[kind].hp, cooldown: 0,
+  const unit: WorldUnit = { ...point, id: game.nextId++, country, kind, hp: worldUnitStats(kind).hp, cooldown: 0,
     stance: "defend", order: { mode: "hold" }, path: [], waypoint: 0, replan: 0, nextOrder: game.elapsed, pocketed: false };
   game.units.push(unit); space?.add(unit); return unit;
 }
@@ -144,7 +149,7 @@ export function createWorldGame(player: string, id = `world-${Date.now()}`, huma
   if (humanCountries !== undefined && (!Array.isArray(humanCountries) || humanCountries.length < 1 || humanCountries.length > 2 ||
     !Array.from(humanCountries).every(country => metadata.has(country)) || new Set(humanCountries).size !== humanCountries.length ||
     !humanCountries.includes(player))) throw new Error("Geçersiz oyuncu ülkeleri");
-  const game: WorldGame = { ...(options ? { options: { ...options } } : {}), version: 1, id, player, elapsed: 0, nextId: 1, seed: 19360101,
+  const game: WorldGame = { ...(options ? { options: { ...options } } : {}), version: 1, aircraftBalance: 1, id, player, elapsed: 0, nextId: 1, seed: 19360101,
     ...(humanCountries ? { humanCountries: [player, ...humanCountries.filter(country => country !== player)] } : {}),
     month: 0, nextAi: 0, territory: initialOwners.slice(), revision: 0,
     countries: Object.fromEntries(countries.map(country => [country.id, { id: country.id, money: 0,
@@ -255,7 +260,15 @@ function routeTo(game: WorldGame, unit: WorldUnit, point: Point): Point[] {
   return path.length <= 4096 ? path : [];
 }
 function moveOrder(game: WorldGame, unit: WorldUnit, point: Point, manual = false): boolean {
+  // Embarked formations retain their vessel until an actual coastal landing.
+  // A water click must not be silently snapped back onto nearby land.
+  if (manual && unit.kind !== "aircraft" && (isWorldEmbarked(unit) || isWorldSea(point, game.territory))) {
+    const trip = planWorldTransport(game, unit, point, allowed(game, unit.country));
+    if (!trip) return false;
+    startWorldTransport(unit, trip, game.elapsed); return true;
+  }
   const path = routeTo(game, unit, point); if (!path.length) return false;
+  delete unit.transport;
   unit.path = path; unit.waypoint = 0; unit.order = { mode: "move", point: { ...path[path.length - 1] } };
   if (manual) { unit.stance = "manual"; unit.entrenching = false; }
   unit.replan = game.elapsed + 3; return true;
@@ -268,10 +281,21 @@ function selected(game: WorldGame, ids: readonly number[], actingCountry: string
 }
 export function issueWorldMove(game: WorldGame, ids: readonly number[], point: Point, actingCountry = game.player): boolean {
   const army = selected(game, ids, actingCountry); if (!army || !finitePoint(point)) return false;
+  const legal = allowed(game, actingCountry);
+  const city = game.cities.find(city => distance(city, point) < .05);
+  const anchor = city && legal.has(countryIndexById.get(city.owner)!) ? nearestLand(point, legal, game.territory) : null;
+  const target = anchor && distance(anchor, point) <= 1 ? anchor : point;
   const columns = Math.ceil(Math.sqrt(army.length)), moved: number[] = [];
   army.forEach((unit, index) => {
-    if (moveOrder(game, unit, bounded({ x: point.x + (index % columns - (columns - 1) / 2) * .7,
-      y: point.y + (Math.floor(index / columns) - (Math.ceil(army.length / columns) - 1) / 2) * .7 }), true)) moved.push(unit.id);
+    const goal = bounded({ x: target.x + (index % columns - (columns - 1) / 2) * .7,
+      y: target.y + (Math.floor(index / columns) - (Math.ceil(army.length / columns) - 1) / 2) * .7 });
+    // Keep a shoreline formation slot on the requested side of the coast.
+    const destination = isWorldSea(goal, game.territory) === isWorldSea(target, game.territory) ? goal : target;
+    if (moveOrder(game, unit, destination, true)) moved.push(unit.id);
+    else if (unit.kind !== "aircraft" && !isWorldEmbarked(unit) && !isWorldSea(destination, game.territory)) {
+      const trip = planWorldTransport(game, unit, destination, legal);
+      if (trip) { startWorldTransport(unit, trip, game.elapsed); moved.push(unit.id); }
+    }
   });
   // An unreachable click must not silently cancel the formation's old task.
   if (moved.length) pauseArmyGroupUnits(game, moved);
@@ -284,6 +308,7 @@ export function issueWorldPlan(game: WorldGame, ids: readonly number[], axis: re
   const reachableAxes = new Map<string, boolean>();
   for (const lane of plan.lanes) {
     const unit = byId.get(lane.id)!;
+    if (unit.transport) continue;
     const candidate: WorldUnit = { ...unit, order: { mode: "route", points: lane.points, next: 0,
       plan: { axis: plan.axis, width: plan.width, offset: lane.offset, depth: lane.depth } }, path: [], waypoint: 0 };
     const started = nextPlanSegment(game, candidate);
@@ -330,6 +355,13 @@ export function setWorldStance(game: WorldGame, ids: readonly number[], stance: 
     (unit.order.mode === "hold" || unit.order.mode === "move")).map(unit => unit.id));
   pauseArmyGroupUnits(game, ids);
   for (const unit of army) {
+    if (unit.transport) {
+      if (stance === "hold") holdWorldTransport(game, unit);
+      // Transport is unarmed. Attack/defend does not turn a boat into a land
+      // walker or discard a voyage halfway across the sea.
+      else if (isWorldEmbarked(unit)) continue;
+      else delete unit.transport;
+    }
     // Repeated button presses must not restart a 600-unit queue or throw away
     // routes already issued to its first batches. A changed stance, manual
     // order or active group still yields to this new explicit command.
@@ -413,6 +445,7 @@ class Nearby {
         if (items) for (const unit of items) {
           // Reused after combat: dead defenders must not contest occupation.
           if (unit.hp <= 0 || foes && !foes.has(unit.country) || kind === "ground" && unit.kind === "aircraft" ||
+            kind === "troops" && isWorldEmbarked(unit) ||
             kind === "troops" && unit.kind !== "light" && unit.kind !== "heavy") continue;
           if (withinRange(point.x - unit.x, point.y - unit.y, radius, squaredRadius)) result.push(unit);
         }
@@ -426,7 +459,7 @@ function shoot(game: WorldGame, dt: number, flashes: WorldFlash[], nearby?: Near
   const hits: { attacker: WorldUnit; victim: WorldUnit; damage: number }[] = [];
   for (const unit of game.units) {
     unit.cooldown = Math.max(0, unit.cooldown - dt);
-    if (unit.cooldown > 0 || unit.hp <= 0) continue;
+    if (unit.cooldown > 0 || unit.hp <= 0 || isWorldEmbarked(unit)) continue;
     const foes = relations.get(unit.country);
     if (!nearby || !foes?.size) continue;
     const stats = worldUnitStats(unit.kind), support = unit.kind === "aircraft" || unit.kind === "artillery";
@@ -476,7 +509,7 @@ function occupation(game: WorldGame, dt: number, near?: Nearby) {
   for (const country of countries) if (game.countries[country.id].capitulated) activeOwners[countryIndexById.get(country.id)!] = 1;
   let claimCount = 0;
   for (const unit of game.units) {
-    if (unit.kind === "aircraft" || unit.hp <= 0) continue;
+    if (unit.kind === "aircraft" || unit.hp <= 0 || isWorldEmbarked(unit)) continue;
     const col = Math.floor(unit.x / CELL), row = Math.floor(unit.y / CELL), own = countryIndexById.get(unit.country)!;
     for (let y = row - 1; y <= row + 1; y++) for (let x = col - 1; x <= col + 1; x++) {
       if (x < 0 || y < 0 || x >= COLS || y >= ROWS) continue;
@@ -677,6 +710,7 @@ function production(game: WorldGame, dt: number, groups: WorldGroups) {
 
 export function stepWorld(game: WorldGame, dt: number, flashes: WorldFlash[] = []): void {
   if (game.result || !Number.isFinite(dt) || dt <= 0 || dt > .25) return;
+  migrateWorldAircraftHealth(game);
   const previousCities = game.cities.map(city => city.owner);
   if (resolveWorldCapitulations(game).length || worldHumanCountries(game).some(id => game.countries[id].capitulated)) finishWorld(game);
   if (game.result) { recordWorldCityChanges(game, previousCities); cleanWorldGroups(game); return; }
@@ -710,8 +744,13 @@ export function stepWorld(game: WorldGame, dt: number, flashes: WorldFlash[] = [
   else { updateArmyGroups(game, hooks); ai(); }
   production(game, dt, groups);
   for (const unit of game.units) {
-    if (unit.kind === "aircraft") unit.hp -= AIRCRAFT_DECAY * dt;
-    if (unit.hp > 0) walk(game, unit, dt);
+    if (unit.kind === "aircraft") unit.hp -= WORLD_AIRCRAFT_DECAY * dt;
+    if (unit.hp > 0) {
+      if (unit.transport) {
+        const destination = walkWorldTransport(game, unit, dt, allowed(game, unit.country));
+        if (destination) moveOrder(game, unit, destination, true);
+      } else walk(game, unit, dt);
+    }
   }
   removeDead(game);
   invalidateWorldVisibility(game);
@@ -742,7 +781,7 @@ export function summaryWorld(game: WorldGame, selection: ReadonlySet<number> = n
   if (!metadata.has(viewCountry)) throw new Error("Geçersiz ülke");
   const army = game.units.filter(unit => unit.country === viewCountry && unit.hp > 0), chosen = army.filter(unit => selection.has(unit.id));
   const state = game.countries[viewCountry], ownCities = game.cities.filter(city => city.owner === viewCountry);
-  const people = (unit: WorldUnit) => Math.max(0, Math.min(SOLDIERS_PER_ARMY, Math.ceil(unit.hp / units[unit.kind].hp * SOLDIERS_PER_ARMY)));
+  const people = worldSoldiersInUnit;
   const month = game.month, days = new Date(Date.UTC(1936, month + 1, 0)).getUTCDate();
   const monthProgress = Math.max(0, game.elapsed - month * MONTH_SECONDS);
   const day = 1 + Math.min(days - 1, Math.floor(monthProgress / MONTH_SECONDS * days));

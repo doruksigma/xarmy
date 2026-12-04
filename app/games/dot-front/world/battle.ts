@@ -9,7 +9,6 @@ import { cities, countries, initialOwners, ownerAt, WORLD_HEIGHT, WORLD_WIDTH } 
 import { stepWorld, summaryWorld, warBetween } from "./engine";
 import { applyWorldCommand } from "./commands";
 import type { WorldCommand } from "./commands";
-import { units } from "../config";
 import type { WorldFlash, WorldGame, WorldMapLayer, WorldUnit } from "./types";
 import { visibleWorldUnits, worldPointVisible, worldUnitVisible, primeWorldVisibility } from "./visibility";
 import { passageAllowed } from "./treaties";
@@ -19,7 +18,11 @@ import { WorldPresentationIndex } from "./presentation";
 import { createWorldSimulationClient } from "./simulation-client";
 import type { WorldSimulationPort } from "./simulation-client";
 import { registerWorldSimulationAuthority } from "./authority-registry";
-import { soldiersInUnit } from "../manpower";
+import { worldSoldiersInUnit as soldiersInUnit } from "./manpower";
+import { migrateWorldAircraftHealth, worldUnitStats } from "./combat";
+import { isWorldEmbarked } from "./transport-state";
+import { WORLD_TRANSPORT_SPEED } from "./naval";
+import { isWorldSea } from "./naval-geography";
 
 const STEP = .1;
 const FRAME = 1000 / 120;
@@ -126,6 +129,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
   notify: (hud: WorldHud) => void, onPause: () => void, onSave: (game: WorldGame) => Promise<void>,
   onMessage: (message: string) => void, initialSound: boolean, mix: SoundMix, options: WorldBattleOptions = {}) {
   const player = options.country ?? game.player, simulate = options.simulate !== false;
+  if (simulate) migrateWorldAircraftHealth(game);
   const capital = capitalOf(player);
   const camera: Camera = { x: capital?.x ?? WORLD_WIDTH / 2, y: capital?.y ?? WORLD_HEIGHT / 2, zoom: 12 };
   const renderer = createWorldRenderer(canvas, mini, player), audio = soundEffects(); audio.configure(mix);
@@ -196,7 +200,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
       // formations otherwise repeat thousands of identical queries per frame.
       if (alpha < 1 && before && (before.x !== unit.x || before.y !== unit.y) &&
         before.country === unit.country && before.kind === unit.kind && before.visible &&
-        dist(before, unit) <= units[unit.kind].speed * Math.max(STEP, game.elapsed - fromElapsed) * 1.5 + .25) {
+        dist(before, unit) <= (isWorldEmbarked(unit) ? WORLD_TRANSPORT_SPEED : worldUnitStats(unit.kind).speed) * Math.max(STEP, game.elapsed - fromElapsed) * 1.5 + .25) {
         x = before.x + (unit.x - before.x) * alpha; y = before.y + (unit.y - before.y) * alpha;
         if (unit.country !== player && game.options?.fog && !worldPointVisible(game, player, { x, y })) { x = unit.x; y = unit.y; }
       }
@@ -235,7 +239,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
     for (const unit of game.units) if (picked.has(unit.id)) {
       selectedKinds[unit.kind]++; morale += unit.morale ?? 100; experience += unit.experience ?? 0;
       entrenchment += unit.entrenchment ?? 0;
-      if (unit.kind !== "aircraft") { selectedGroundCount++; entrenching += Number(Boolean(unit.entrenching)); }
+      if (unit.kind !== "aircraft" && !isWorldEmbarked(unit)) { selectedGroundCount++; entrenching += Number(Boolean(unit.entrenching)); }
       groupPausedCount += Number(Boolean(unit.groupPaused));
     }
     const count = Math.max(1, picked.size);
@@ -284,7 +288,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
       if (city) { selectedCity = city.id; selectedCountry = city.owner; update(); return; }
       // Political ownership remains public under fog; only tactical intel is hidden.
       const target = countryAt(game.territory, point);
-      if (touch && picked.size && target && (passageAllowed(game, player, target) || warBetween(game, player, target))) move(point);
+      if (touch && picked.size && (isWorldSea(point, game.territory) || target && (passageAllowed(game, player, target) || warBetween(game, player, target)))) move(point);
       else if (target) { selectedCountry = target; selectedCity = null; update(); }
       else if (!touch && !add) select([], false);
     },
@@ -373,7 +377,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
         const previousCooldown = cooldowns.get(unit.id);
         if (previousCooldown === undefined || unit.cooldown <= previousCooldown + 1e-6) continue;
         const target = game.units.filter(other => other.hp > 0 && worldUnitVisible(game, player, other) && warBetween(game, unit.country, other.country) &&
-          (!(unit.kind === "aircraft" || unit.kind === "artillery") || other.kind !== "aircraft") && dist(unit, other) <= units[unit.kind].range)
+          (!(unit.kind === "aircraft" || unit.kind === "artillery") || other.kind !== "aircraft") && !isWorldEmbarked(unit) && dist(unit, other) <= worldUnitStats(unit.kind).range)
           .sort((a, b) => dist(unit, a) - dist(unit, b) || a.id - b.id)[0];
         if (target) shots.push({ from: { x: unit.x, y: unit.y }, to: { x: target.x, y: target.y }, kind: unit.kind,
           country: unit.country, expires: game.elapsed + .8 });
@@ -444,6 +448,9 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
     deselect() { if (active()) { select([], false); focus(); } },
     stance(value: "attack" | "defend" | "hold") {
       if (!active() || !picked.size) return;
+      if (value !== "hold" && game.units.filter(unit => picked.has(unit.id)).every(isWorldEmbarked)) {
+        onMessage(copy.navalCombat); return;
+      }
       input.reset(); drawMode = null; preview = [];
       const applied = send({ kind: "stance", ids: [...picked], stance: value });
       if (!applied) onMessage(copy.refused);

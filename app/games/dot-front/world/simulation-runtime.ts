@@ -1,6 +1,7 @@
 import { applyWorldCommand, isWorldCommand } from "./commands";
 import type { WorldCommand } from "./commands";
 import { stepWorld, summaryWorld, WORLD_STEP } from "./engine";
+import { migrateWorldAircraftHealth } from "./combat";
 import { countryIndexById } from "./geography";
 import { createWorldSupplyReader } from "./logistics";
 import { packWorld } from "./online-protocol";
@@ -69,6 +70,7 @@ export function createWorldSimulationRuntime() {
         request.viewer !== undefined && (typeof request.viewer !== "string" || !countryIndexById.has(request.viewer)) || !validWorld(request.game))
         return error("invalid-request", "Invalid initial campaign.");
       game = request.game; generation = request.generation; requestId = request.requestId;
+      migrateWorldAircraftHealth(game);
       viewer = request.viewer as string | undefined ?? game.player;
       paused = request.paused !== false || Boolean(game.result); failed = false;
       encoder = createWorldSnapshotEncoder();

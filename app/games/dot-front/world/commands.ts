@@ -98,8 +98,8 @@ export function applyWorldCommand(game: WorldGame, country: string, command: Wor
     const selected = new Set(command.ids);
     const live = game.units.filter(unit => unit.hp > 0 && unit.country === country && selected.has(unit.id)).map(unit => unit.id);
     if (!live.length) return true;
-    if (command.kind === "move") issueWorldMove(game, live, command.point, country);
-    else if (command.kind === "plan") issueWorldPlan(game, live, command.axis, country);
+    if (command.kind === "move") return issueWorldMove(game, live, command.point, country);
+    else if (command.kind === "plan") return issueWorldPlan(game, live, command.axis, country);
     else if (command.kind === "stance") setWorldStance(game, live, command.stance, country);
     else if (command.kind === "entrench") setWorldEntrenchment(game, live, country, command.enabled);
     else if (command.kind === "group-create") createArmyGroup(game, country, live, command.name, command.color);

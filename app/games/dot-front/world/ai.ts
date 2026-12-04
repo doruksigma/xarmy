@@ -1,5 +1,6 @@
-import { units } from "../config";
 import type { Point } from "../config";
+import { worldUnitStats } from "./combat";
+import { isWorldEmbarked, isWorldTransporting } from "./transport-state";
 import { CELL, WORLD_HEIGHT, WORLD_WIDTH, cellPoint, countries, countryIndexById, ownerAt, worldCell } from "./geography";
 import { worldUnitVisible } from "./visibility";
 import { automaticWorldFrontSlots } from "./army-groups";
@@ -21,10 +22,10 @@ const profiles = {
   hard: { slices: 20, period: 6, airPeriod: 2, reserve: .15, targets: 3, risk: 1.6 },
 } satisfies Record<WorldDifficulty, object>;
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-const ground = (unit: WorldUnit) => unit.kind === "light" || unit.kind === "heavy";
-const healthy = (unit: WorldUnit) => unit.hp / units[unit.kind].hp;
+const ground = (unit: WorldUnit) => !isWorldEmbarked(unit) && (unit.kind === "light" || unit.kind === "heavy");
+const healthy = (unit: WorldUnit) => Math.max(0, Math.min(1, unit.hp / worldUnitStats(unit.kind).hp));
 const unitPower = (unit: WorldUnit) =>
-  (unit.kind === "artillery" ? 3 : unit.kind === "aircraft" ? 2 : unit.kind === "heavy" ? 2 : 1) *
+  (isWorldEmbarked(unit) ? 0 : unit.kind === "artillery" ? 3 : unit.kind === "heavy" ? 2 : 1) *
   (.25 + .75 * healthy(unit)) * (.5 + .5 * (unit.morale ?? 100) / 100);
 const power = (army: readonly WorldUnit[]) => army.reduce((sum, unit) => sum + unitPower(unit), 0);
 const human = (game: WorldGame, country: string) => (game.humanCountries ?? [game.player]).includes(country);
@@ -86,11 +87,11 @@ type Situation = {
 };
 
 function situation(game: WorldGame, country: string, foes: ReadonlySet<string>, context: WorldAIContext): Situation {
-  const army = game.units.filter(unit => unit.hp > 0 && unit.country === country);
+  const army = game.units.filter(unit => unit.hp > 0 && unit.country === country && !isWorldTransporting(unit));
   const enemies = game.units.filter(unit => unit.hp > 0 && foes.has(unit.country) && context.visible(country, unit));
   const home = game.cities.filter(city => city.owner === country);
   const targets = game.cities.filter(city => foes.has(city.owner) || game.countries[city.owner]?.capitulated);
-  return { army, troops: [], enemies, enemyGround: enemies.filter(unit => unit.kind !== "aircraft"), enemyTroops: enemies.filter(ground),
+  return { army, troops: [], enemies, enemyGround: enemies.filter(unit => unit.kind !== "aircraft" && !isWorldEmbarked(unit)), enemyTroops: enemies.filter(ground),
     home, targets, duties: new Map(), goals: new Map(), gathering: new Map(), groundPlanned: false,
     hostileOwners: new Set([...foes].map(id => countryIndexById.get(id)!)), nearby: createTacticalNearby() };
 }
@@ -160,7 +161,7 @@ function planGround(game: WorldGame, country: string, state: Situation, context:
       // help to this assault. Only nearby attackers and support already close
       // enough to fire count toward committing the city attack.
       const ready = power(nearby(attackers, candidate.city, 12).filter(available)) + power(army.filter(unit =>
-        !ground(unit) && distance(unit, candidate.city) <= units[unit.kind].range + 2 && available(unit)));
+        !ground(unit) && distance(unit, candidate.city) <= worldUnitStats(unit.kind).range + 2 && available(unit)));
       return { ...candidate, guards, threat, gather: ready < threat };
     });
   const feasible = ranked.filter(candidate => !candidate.gather);
@@ -195,11 +196,11 @@ function gatheringPoint(game: WorldGame, unit: WorldUnit, target: Point, guards:
   index: number, state: Situation, context: WorldAIContext): Point | null {
   const rear = [...state.home].sort((a, b) => distance(target, a) - distance(target, b))[0] ?? unit;
   const length = distance(rear, target) || 1, dx = (rear.x - target.x) / length, dy = (rear.y - target.y) / length;
-  const gap = Math.max(10, ...guards.map(enemy => distance(target, enemy) + units[enemy.kind].range + 2));
+  const gap = Math.max(10, ...guards.map(enemy => distance(target, enemy) + worldUnitStats(enemy.kind).range + 2));
   const column = index % 5, side = (column % 2 ? 1 : -1) * Math.ceil(column / 2) * .9;
   const depth = Math.min(4, Math.floor(index / 5)) * .7, own = new Set([countryIndexById.get(unit.country)!]);
   const safe = (point: Point) => own.has(ownerAt(game.territory, point)) && context.supplied({ ...unit, ...point }) &&
-    state.enemies.every(enemy => distance(point, enemy) > units[enemy.kind].range + 1);
+    state.enemies.every(enemy => distance(point, enemy) > worldUnitStats(enemy.kind).range + 1);
   const center = { x: target.x + dx * gap, y: target.y + dy * gap };
   // Arrival changes the geographic sort order; keep a still-safe assigned slot
   // rather than shuffling the waiting line on every subsequent decision.
@@ -389,7 +390,7 @@ export function runWorldAI(game: WorldGame, context: WorldAIContext): void {
   const humanOrder = game.humanCountries ?? [game.player];
   const turn = Math.floor((game.elapsed + 1e-6) / .1);
   const rank = (country: string) => (humanOrder.indexOf(country) - turn % humanOrder.length + humanOrder.length) % humanOrder.length;
-  const due = game.units.filter(unit => unit.hp > 0 && unit.stance !== "manual" &&
+  const due = game.units.filter(unit => unit.hp > 0 && unit.stance !== "manual" && !isWorldTransporting(unit) &&
     (!unit.groupPaused || human(game, unit.country)) && unit.nextOrder <= game.elapsed + 1e-8 &&
     (human(game, unit.country) || unit.id % profile.slices === phase) &&
     !game.countries[unit.country]?.capitulated && !context.managed(unit));

@@ -4,7 +4,7 @@ import { invalidateWorldVisibility } from "./visibility";
 import { updateWorldFrontCellsSince } from "./fronts";
 
 type Metadata = Omit<WorldGame, "units" | "territory">;
-type UnitPatch = { index: number; order?: WorldUnit["order"]; path?: Point[] };
+type UnitPatch = { index: number; order?: WorldUnit["order"]; path?: Point[]; transport?: WorldUnit["transport"] | null };
 type TerritoryPatch = { full?: Uint16Array; indices?: Uint32Array; owners?: Uint16Array; previousRevision: number };
 
 /** Internal worker transport, not a save/network format. Numeric state retains
@@ -24,7 +24,7 @@ const STANCES: readonly WorldUnit["stance"][] = ["manual", "attack", "defend"];
 const WIDTH = 17;
 const own = (value: object, key: PropertyKey) => Object.hasOwn(value, key);
 const has = (unit: WorldUnit, key: keyof WorldUnit) => unit[key] !== undefined || own(unit, key);
-type UnitBaseline = { order: WorldUnit["order"]; path: Point[]; seen: number };
+type UnitBaseline = { order: WorldUnit["order"]; path: Point[]; transport?: WorldUnit["transport"]; seen: number };
 type Receiver = { sequence: number; units: WorldUnit[]; territory: Uint16Array };
 const receivers = new WeakMap<WorldGame, Receiver>();
 
@@ -113,17 +113,21 @@ export function createWorldSnapshotEncoder() {
         const previous = units.get(unit.id);
         const orderChanged = full || !previous || !equalOrder(previous.order, unit.order);
         const pathChanged = full || !previous || !equalPoints(previous.path, unit.path);
-        if (orderChanged || pathChanged) {
+        const transportChanged = full || !previous || !equalTree(previous.transport, unit.transport);
+        if (orderChanged || pathChanged || transportChanged) {
           const patch: UnitPatch = { index };
           if (orderChanged) patch.order = unit.order;
           if (pathChanged) patch.path = unit.path;
+          if (transportChanged) patch.transport = unit.transport ?? null;
           patches.push(patch);
         }
         if (previous) {
           if (orderChanged) previous.order = structuredClone(unit.order);
           if (pathChanged) previous.path = unit.path.map(point => ({ ...point }));
+          if (transportChanged) previous.transport = unit.transport ? structuredClone(unit.transport) : undefined;
           previous.seen = sequence;
-        } else units.set(unit.id, { order: structuredClone(unit.order), path: unit.path.map(point => ({ ...point })), seen: sequence });
+        } else units.set(unit.id, { order: structuredClone(unit.order), path: unit.path.map(point => ({ ...point })),
+          transport: unit.transport ? structuredClone(unit.transport) : undefined, seen: sequence });
       }
       for (const [id, previous] of units) if (previous.seen !== sequence) units.delete(id);
       const patch: TerritoryPatch = { previousRevision: revision };
@@ -198,6 +202,10 @@ export function applyWorldSimulationSnapshot(game: WorldGame, packet: WorldSimul
     const unit = game.units[patch.index]; if (!unit) throw new Error("World simulation unit delta mismatch");
     if (patch.order) unit.order = patch.order;
     if (patch.path) unit.path = patch.path;
+    if (own(patch, "transport")) {
+      if (patch.transport) unit.transport = patch.transport;
+      else delete unit.transport;
+    }
   }
   for (let index = 0; index < count; index++) {
     const unit = game.units[index], offset = index * WIDTH, flags = rows[offset + 4];

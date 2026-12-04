@@ -173,15 +173,18 @@ test("unreachable individual moves and plans preserve the existing group task an
   stepWorld(game, WORLD_STEP);
   assert.equal(unit.order.mode, "move"); unit.entrenching = true;
   const before = structuredClone(unit), path = unit.path, order = unit.order;
-  const unreachable = { x: 1, y: 1 }, axis = [{ x: 2, y: 2 }, unreachable];
+  // Open sea is now reachable through an owned coastal city. A neutral
+  // country's inland capital remains illegal for both a march and a landing.
+  const paris = game.cities.find(city => city.id === "france-0")!;
+  const unreachable = { x: paris.x + .2, y: paris.y + .2 }, axis = [{ x: paris.x + 1, y: paris.y - 1 }, unreachable];
   assert.equal(issueWorldMove(game, [unit.id], unreachable), false);
   assert.deepEqual(unit, before); assert.equal(unit.path, path); assert.equal(unit.order, order);
   assert.equal(issueWorldPlan(game, [unit.id], axis), false);
   assert.deepEqual(unit, before); assert.equal(unit.path, path); assert.equal(unit.order, order);
-  // Network commands are acknowledged even if no selected unit can execute;
-  // they must have the same no-mutation behavior as direct engine commands.
-  assert.equal(applyWorldCommand(game, "germany", { kind: "move", ids: [unit.id], point: unreachable }), true);
-  assert.equal(applyWorldCommand(game, "germany", { kind: "plan", ids: [unit.id], axis }), true);
+  // The shared command API reports an unreachable order to the UI while
+  // preserving exactly the same old task as the direct engine commands.
+  assert.equal(applyWorldCommand(game, "germany", { kind: "move", ids: [unit.id], point: unreachable }), false);
+  assert.equal(applyWorldCommand(game, "germany", { kind: "plan", ids: [unit.id], axis }), false);
   assert.deepEqual(unit, before); assert.equal(unit.groupPaused, false);
 });
 
@@ -194,8 +197,9 @@ test("mixed ground and air selections suspend group control only for units that 
     stepWorld(game, WORLD_STEP);
     ground.entrenching = true;
     const before = structuredClone(ground), path = ground.path, order = ground.order;
-    const ids = [ground.id, air.id], point = { x: 1, y: 1 };
-    const accepted = command === "move" ? issueWorldMove(game, ids, point) : issueWorldPlan(game, ids, [{ x: 2, y: 2 }, point]);
+    const paris = game.cities.find(city => city.id === "france-0")!;
+    const ids = [ground.id, air.id], point = { x: paris.x + .2, y: paris.y + .2 };
+    const accepted = command === "move" ? issueWorldMove(game, ids, point) : issueWorldPlan(game, ids, [{ x: paris.x + 1, y: paris.y - 1 }, point]);
     assert.equal(accepted, true); assert.equal(air.groupPaused, true);
     assert.equal(air.order.mode, command === "move" ? "move" : "route");
     assert.deepEqual(ground, before); assert.equal(ground.groupPaused, false);

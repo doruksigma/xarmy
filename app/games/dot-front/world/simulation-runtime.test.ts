@@ -27,6 +27,21 @@ function state(reply: WorldSimulationReply, mirror: WorldGame) {
   return message;
 }
 
+test("a paused worker migrates legacy aircraft health once before saving or resuming", () => {
+  const legacy = structuredClone(baseline), unit = legacy.units.find(unit => unit.country === "germany")!;
+  delete legacy.aircraftBalance; unit.kind = "aircraft"; unit.hp = 50;
+  assert.ok(validWorld(legacy));
+  const mirror = structuredClone(legacy), runtime = createWorldSimulationRuntime();
+  const initial = state(runtime.handle({ kind: "init", generation: 1, requestId: 0, game: legacy }), mirror);
+  assert.equal(initial.paused, true); assert.equal(mirror.elapsed, 0);
+  assert.equal(mirror.aircraftBalance, 1); assert.equal(mirror.units.find(item => item.id === unit.id)!.hp, 15);
+  assert.ok(validWorld(mirror));
+  state(runtime.handle({ kind: "barrier", generation: 1, requestId: 1, paused: true }), mirror);
+  assert.equal(mirror.units.find(item => item.id === unit.id)!.hp, 15);
+  state(runtime.handle({ kind: "init", generation: 2, requestId: 2, game: structuredClone(mirror) }), mirror);
+  assert.equal(mirror.units.find(item => item.id === unit.id)!.hp, 15);
+});
+
 test("worker batches preserve exact engine state and every shot without changing fixed time", () => {
   const expected = structuredClone(baseline), capital = expected.cities.find(city => city.id === "germany-0")!;
   expected.wars = [{ a: "germany", b: "france", at: 0 }];

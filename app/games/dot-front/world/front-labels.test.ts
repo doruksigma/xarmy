@@ -21,6 +21,16 @@ function campaign(): WorldGame {
 const total = (game: WorldGame, viewer = "germany") => worldFrontStrengths(game, viewer).reduce((sum, row) =>
   ({ own: sum.own + row.own, hostile: sum.hostile + row.hostile }), { own: 0, hostile: 0 });
 
+test("front totals use the new aircraft health fraction and keep same-frame casualties live", () => {
+  const game = campaign();
+  const own = { ...army(1, "germany", 109, 72, 30), kind: "aircraft" as const };
+  game.units = [own, { ...army(2, "france", 111, 72, 15), kind: "aircraft" as const }];
+  assert.deepEqual(total(game), { own: 10_000, hostile: 5_000 });
+  own.hp = 3;
+  assert.deepEqual(total(game), { own: 1_000, hostile: 5_000 });
+  assert.deepEqual(total(game, "france"), { own: 5_000, hostile: 1_000 });
+});
+
 test("real front sectors count each living nearby formation once, scale HP, and exclude rear reserves", () => {
   const game = campaign();
   game.units = [army(1, "germany", 109, 72), army(2, "germany", 109, 79, units.light.hp / 2),

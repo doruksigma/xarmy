@@ -8,6 +8,7 @@ import { validWorld } from "./storage";
 import type { WorldGame, WorldUnit } from "./types";
 import { MAX_COUNTRY_UNITS, MAX_WORLD_UNITS } from "./limits";
 import { deflateSync, strToU8 } from "fflate";
+import { coastalAccess } from "./naval-geography";
 
 const original = createWorldGame("germany", "world-wire-fixture");
 const fixture = () => structuredClone(original);
@@ -43,6 +44,40 @@ test("large per-country armies use a lossless compact version while preserving a
   assert.deepEqual(unpackWorld(packet), game, "decoding cannot share mutable paths with another restore");
 });
 
+test("naval transports and aircraft balance round-trip object, tuple and compressed snapshots without aliasing", () => {
+  for (const count of [20, 601, 2000]) {
+    const game = count > 600 ? largeWorld(count) : fixture();
+    if (count === 20) game.units = game.units.slice(0, count);
+    const city = game.cities.find(city => city.port && coastalAccess(city))!, access = coastalAccess(city)!;
+    for (const unit of game.units.slice(0, 12)) {
+      unit.kind = "light"; unit.hp = units.light.hp;
+      unit.transport = { phase: "afloat", cityId: city.id, coast: access.land, berth: access.water, target: access.water };
+      Object.assign(unit, access.water); unit.path = []; unit.waypoint = 0; unit.order = { mode: "hold" };
+    }
+    game.aircraftBalance = 1;
+    const packet = packWorld(game), restored = unpackWorld(JSON.parse(JSON.stringify(packet)))!;
+    if (count === 20) assert.equal(packet.encoding, "dot-front-world-delta-1");
+    if (count === 601) assert.ok(packet.unitRows && !packet.compressedUnits);
+    if (count === 2000) assert.ok(packet.compressedUnits);
+    assert.deepEqual(restored, game); assert.equal(restored.aircraftBalance, 1);
+    restored.units[0].transport!.target.x += .000000000001;
+    assert.deepEqual(unpackWorld(packet), game, "transport points are independently owned by each restore");
+    if (packet.unitRows) {
+      const corrupt = structuredClone(packet), row = corrupt.unitRows![0];
+      row[row.length - 1] = true;
+      assert.equal(unpackWorld(corrupt), null, "the new optional transport bit accepts only validated transport objects");
+    } else if (count === 20) {
+      const corrupt = structuredClone(packet); corrupt.units[0].transport!.berth = access.land;
+      assert.equal(unpackWorld(corrupt), null, "object snapshots cannot forge a land berth");
+    }
+  }
+  const game = fixture(); delete game.aircraftBalance;
+  const plane = game.units[0]; plane.kind = "aircraft"; plane.hp = 100; plane.entrenching = false; plane.entrenchment = 0;
+  assert.deepEqual(unpackWorld(wire(game)), game, "wire decoding remains lossless; the authority performs legacy migration once");
+  const target = fixture(); target.aircraftBalance = 1; replaceWorldSnapshot(target, game);
+  assert.equal(Object.hasOwn(target, "aircraftBalance"), false, "legacy rollback cannot retain a newer balance marker");
+});
+
 test("compressed large worlds preserve all armies, exact floating state, and reject malformed or oversized streams", () => {
   const game = largeWorld(4545);
   for (const unit of game.units) { unit.cooldown = .123456789012345; unit.hp /= 2; }
@@ -67,7 +102,7 @@ test("compact tuples enforce country600, known fields, exact lengths and structu
     (rows: NonNullable<typeof packet.unitRows>) => { rows[0][1] = 0; },
     (rows: NonNullable<typeof packet.unitRows>) => { rows[0][2] = 4; },
     (rows: NonNullable<typeof packet.unitRows>) => { rows[0][7] = 3; },
-    (rows: NonNullable<typeof packet.unitRows>) => { rows[0][14] = 64; },
+    (rows: NonNullable<typeof packet.unitRows>) => { rows[0][14] = 128; },
     (rows: NonNullable<typeof packet.unitRows>) => { rows[0].push(1); },
     (rows: NonNullable<typeof packet.unitRows>) => { rows[600][1] = rows[0][1]; },
   ]) {
@@ -304,7 +339,7 @@ test("compact city decoding rejects duplicate indexes, invalid tuple shapes, cou
 test("aircraft over water and route plan geometry remain exact but ground cannot move into sea", () => {
   const game = fixture(), sea = initialOwners.findIndex(owner => owner === 0);
   const point = { x: (sea % 1080 + .5) * .5, y: (Math.floor(sea / 1080) + .5) * .5 };
-  const aircraft: WorldUnit = { ...structuredClone(game.units[0]), ...point, id: game.nextId++, kind: "aircraft", hp: 87.375,
+  const aircraft: WorldUnit = { ...structuredClone(game.units[0]), ...point, id: game.nextId++, kind: "aircraft", hp: 26.2125,
     path: [{ ...point }], waypoint: 0, cooldown: 2.125, order: { mode: "route", points: [{ ...point }], next: 0,
       plan: { axis: [{ ...point }], width: 4, offset: -2, depth: 1.4 } } };
   game.units.push(aircraft);

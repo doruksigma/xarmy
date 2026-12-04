@@ -1,5 +1,6 @@
 import type { Point } from "../config";
-import { formatSoldiers, soldiersInUnit } from "../manpower";
+import { formatSoldiers } from "../manpower";
+import { worldSoldiersInUnit as soldiersInUnit } from "./manpower";
 import { countries } from "./geography";
 import { worldFrontSections } from "./fronts";
 import type { WorldFrontSection } from "./fronts";

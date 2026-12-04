@@ -3,6 +3,7 @@ import type { WorldGame } from "./types";
 import type { Point } from "../config";
 import { worldInitialCityCell } from "./supply-anchors";
 import { worldPositionSupplied } from "./logistics";
+import { isWorldEmbarked } from "./transport-state";
 export { worldInitialSupplyAnchors } from "./supply-anchors";
 
 const SIZE = COLS * ROWS;
@@ -144,7 +145,7 @@ export function resolveWorldPockets(game: WorldGame): number {
   }
   game.revision++;
   game.units = game.units.filter(unit => {
-    if (unit.kind === "aircraft" || unit.hp <= 0) return true;
+    if (unit.kind === "aircraft" || isWorldEmbarked(unit) || unit.hp <= 0) return true;
     const cell = worldCell(unit), code = cell < 0 ? 0 : captures[cell];
     if (!code) return true;
     const captor = Math.floor(code / STRIDE), owner = countryIndexById.get(unit.country)!;

@@ -3,9 +3,10 @@ import type { Point } from "../config";
 import type { Order } from "../engine";
 import { JUSTIFY_SECONDS, MONTH_SECONDS } from "./engine";
 import { MAX_COUNTRY_UNITS, MAX_WORLD_UNITS } from "./limits";
-import { cities, countries, initialOwners, WORLD_HEIGHT, WORLD_WIDTH, worldCell, registerWorldCoastline } from "./geography";
-import type { WorldGame } from "./types";
+import { cities, countries, initialOwners, WORLD_HEIGHT, WORLD_WIDTH, CELL, COLS, worldCell, registerWorldCoastline } from "./geography";
+import type { WorldGame, WorldTransport, WorldUnit } from "./types";
 import { validTacticalState } from "./tactical-state";
+import { migrateWorldAircraftHealth, worldUnitStats } from "./combat";
 
 const DATABASE = "xarmy:dot-front:world-1936";
 const TIMEOUT = 10_000;
@@ -19,11 +20,35 @@ const object = (value: unknown): value is Record<string, unknown> => Boolean(val
 const country = (value: unknown): value is string => typeof value === "string" && countryIds.has(value);
 const point = (value: Point | null | undefined): boolean => Boolean(value && number(value.x) && number(value.y) && value.x < WORLD_WIDTH && value.y < WORLD_HEIGHT);
 const landPoint = (value: Point | null | undefined): boolean => point(value) && initialOwners[worldCell(value!)] > 0;
+const seaPoint = (value: Point | null | undefined): boolean => point(value) && initialOwners[worldCell(value!)] === 0;
 const dense = <T>(value: T[], predicate: (entry: T) => boolean) => {
   for (const entry of value) if (!predicate(entry)) return false;
   return true;
 };
 const pair = (a: string, b: string) => a < b ? `${a}:${b}` : `${b}:${a}`;
+
+function shorePair(land: Point | null | undefined, sea: Point | null | undefined): boolean {
+  if (!landPoint(land) || !seaPoint(sea)) return false;
+  const a = worldCell(land!), b = worldCell(sea!);
+  return (Math.abs(a - b) === COLS || Math.abs(a - b) === 1 && Math.floor(a / COLS) === Math.floor(b / COLS)) &&
+    Math.hypot(land!.x - sea!.x, land!.y - sea!.y) <= CELL + EPSILON;
+}
+const transportFields = new Set(["phase", "cityId", "coast", "berth", "target", "landing", "landingBerth"]);
+function validTransport(value: unknown, unit: WorldUnit): value is WorldTransport {
+  if (!object(value) || unit.kind === "aircraft" || Object.keys(value).some(key => !transportFields.has(key)) ||
+    typeof value.phase !== "string" || !["city", "coast", "sea", "land", "afloat"].includes(value.phase) ||
+    typeof value.cityId !== "string" || !cityMetadata.has(value.cityId) || !point(value.target as Point) ||
+    !shorePair(value.coast as Point, value.berth as Point) || Object.hasOwn(value, "landing") !== Object.hasOwn(value, "landingBerth")) return false;
+  const transport = value as unknown as WorldTransport;
+  if (Object.hasOwn(value, "landing") && !shorePair(transport.landing, transport.landingBerth)) return false;
+  if (transport.phase === "city" || transport.phase === "coast") return landPoint(unit) && dense(unit.path, landPoint);
+  if (unit.pocketed) return false;
+  if (transport.phase === "afloat") return seaPoint(unit) && unit.path.length === 0 && unit.waypoint === 0 && unit.order.mode === "hold";
+  if (transport.phase === "sea") return dense(unit.path, seaPoint) && (seaPoint(unit) ||
+    unit.waypoint === 0 && landPoint(unit) && Math.hypot(unit.x - transport.coast.x, unit.y - transport.coast.y) <= CELL + EPSILON);
+  return Boolean(transport.landing && transport.landingBerth && dense(unit.path, landPoint) &&
+    Math.hypot(unit.x - transport.landing.x, unit.y - transport.landing.y) <= CELL + EPSILON);
+}
 
 function routePlan(value: unknown): boolean {
   return object(value) && Array.isArray(value.axis) && value.axis.length > 0 && value.axis.length <= MAX_ROUTE_POINTS &&
@@ -53,6 +78,7 @@ export function validWorld(value: unknown): value is WorldGame {
       !Number.isFinite(Date.UTC(1936, game.month + 1, 0)) ||
       (game.result !== null && game.result !== "won" && game.result !== "lost" && game.result !== "draw")) return false;
     if ("productionCursor" in game && (!integer(game.productionCursor) || game.productionCursor >= countries.length)) return false;
+    if ("aircraftBalance" in game && game.aircraftBalance !== 1) return false;
     if ("humanCountries" in game && (!Object.hasOwn(game, "humanCountries") || !Array.isArray(game.humanCountries) ||
       game.humanCountries.length < 1 || game.humanCountries.length > 2 || !dense(game.humanCountries, country) ||
       new Set(game.humanCountries).size !== game.humanCountries.length || !game.humanCountries.includes(game.player))) return false;
@@ -106,12 +132,14 @@ export function validWorld(value: unknown): value is WorldGame {
     const unitIds = new Set<number>(), countryUnits = new Map<string, number>();
     for (const unit of game.units) {
       if (!object(unit) || !integer(unit.id) || unit.id < 1 || unit.id >= game.nextId || unitIds.has(unit.id) ||
-        !country(unit.country) || game.countries[unit.country].capitulated || !Object.hasOwn(units, unit.kind) || !number(unit.hp) || unit.hp <= 0 || unit.hp > units[unit.kind].hp ||
+        !country(unit.country) || game.countries[unit.country].capitulated || !Object.hasOwn(units, unit.kind) || !number(unit.hp) || unit.hp <= 0 ||
+        unit.hp > (game.aircraftBalance === 1 ? worldUnitStats(unit.kind).hp : units[unit.kind].hp) ||
         !number(unit.cooldown) || !number(unit.replan) || !number(unit.nextOrder) || typeof unit.pocketed !== "boolean" ||
         !["manual", "attack", "defend"].includes(unit.stance)) return false;
-      const flying = unit.kind === "aircraft", position = flying ? point : landPoint;
+      const flying = unit.kind === "aircraft", transported = Object.hasOwn(unit, "transport"), position = flying || transported ? point : landPoint;
       if (!position(unit) || flying && unit.pocketed || !Array.isArray(unit.path) || unit.path.length > MAX_PATH_POINTS ||
-        !dense(unit.path, position) || !integer(unit.waypoint) || unit.waypoint > unit.path.length || !order(unit.order, game.nextId, flying)) return false;
+        !dense(unit.path, position) || !integer(unit.waypoint) || unit.waypoint > unit.path.length || !order(unit.order, game.nextId, flying || transported) ||
+        transported && !validTransport(unit.transport, unit)) return false;
       const count = (countryUnits.get(unit.country) ?? 0) + 1;
       if (count > MAX_COUNTRY_UNITS) return false;
       countryUnits.set(unit.country, count);
@@ -206,6 +234,7 @@ export function loadWorld(): Promise<WorldGame | null> {
     const saved: unknown = await access("readonly", store => store.get("current"));
     if (saved === undefined) return null;
     if (!validWorld(saved)) throw new Error("Dünya seferi kaydı bozuk veya bu sürümle uyumsuz.");
+    migrateWorldAircraftHealth(saved);
     return saved;
   });
 }

@@ -56,6 +56,22 @@ function encircled(id = "germany-city-0", connected = true) {
   return { state, city, center, col, row, ring };
 }
 
+test("land pocket cleanup preserves embarked and landing boats but eliminates preboarding ground armies", () => {
+  const { state, city, center } = encircled(), sea = cellPoint(0);
+  const landing = army(state, "heavy", "germany", center), boat = army(state, "light", "germany", 0);
+  const approach = army(state, "artillery", "germany", center);
+  landing.transport = { phase: "land", cityId: city.id, coast: { ...city }, berth: sea, target: { ...city },
+    landing: { ...city }, landingBerth: sea };
+  boat.transport = { phase: "afloat", cityId: city.id, coast: { ...city }, berth: sea, target: sea };
+  approach.transport = { ...boat.transport, phase: "city" };
+  assert.ok(resolveWorldPockets(state) > 0); assert.equal(city.owner, "france");
+  assert.ok(state.units.includes(landing) && state.units.includes(boat));
+  assert.equal(landing.hp, units.heavy.hp); assert.equal(boat.hp, units.light.hp);
+  assert.equal(landing.pocketed, false); assert.equal(boat.pocketed, false);
+  assert.equal(approach.hp, 0); assert.equal(state.units.includes(approach), false);
+  assert.equal(state.countries.germany.losses, 1);
+});
+
 test("a closed wartime pocket transfers its real land and city and eliminates enemy ground armies once", () => {
   const { state, city, center, col, row } = encircled();
   const trapped = ["light", "heavy", "artillery"].map(kind => army(state, kind as Kind, "germany", center));

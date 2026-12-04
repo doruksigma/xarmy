@@ -50,6 +50,32 @@ function group(game: WorldGame, army: WorldUnit[], name = "North") {
 }
 const line = [{ x: 47.25, y: 30.25 }, { x: 47.25, y: 50.25 }];
 
+test("creating and commanding groups suspends naval members without replacing their voyage", () => {
+  for (const phase of ["city", "coast", "sea", "land", "afloat"] as const) {
+    const game = fixture(), boat = soldier(game), ground = soldier(game, "germany", 41.25);
+    boat.transport = { phase, cityId: "home", coast: { x: 20.25, y: 30.25 }, berth: { x: 19.75, y: 30.25 }, target: { x: 10.25, y: 30.25 } };
+    boat.order = { mode: "move", point: { ...boat.transport.target } }; boat.path = [{ ...boat.transport.berth }];
+    const before = structuredClone(boat), id = group(game, [boat, ground]);
+    assert.deepEqual(boat, { ...before, groupPaused: true });
+    for (const order of ["defend", "advance", "hold", "retreat", "reserve"] as const) {
+      assert.ok(orderArmyGroup(game, "germany", id, order, line));
+      assert.deepEqual(boat, { ...before, groupPaused: true });
+    }
+    orderArmyGroup(game, "germany", id, "advance", line);
+    boat.groupPaused = false; // A legacy or incoming snapshot may not have set this flag yet.
+    const { values, calls } = hooks(game); updateArmyGroups(game, values);
+    assert.ok(calls.some(call => call.id === ground.id)); assert.equal(calls.some(call => call.id === boat.id), false);
+    assert.deepEqual(boat, { ...before, groupPaused: false });
+  }
+});
+
+test("automatic front allocation does not reserve ground slots for naval travelers", () => {
+  const game = fixture(), naval = soldier(game), ground = soldier(game, "germany", 41.25);
+  naval.transport = { phase: "city", cityId: "home", coast: { x: 20.25, y: 30.25 }, berth: { x: 19.75, y: 30.25 }, target: { x: 10.25, y: 30.25 } };
+  const slots = automaticWorldFrontSlots(game, "germany", new Set([own, foe]));
+  assert.equal(slots.has(naval.id), false); assert.equal(slots.has(ground.id), true);
+});
+
 test("army groups enforce country ownership, safe metadata and atomic invalid updates", () => {
   const game = fixture(), a = soldier(game), b = soldier(game, "poland", 60.25), c = soldier(game, "germany", 41.25);
   assert.equal(createArmyGroup(game, "germany", [a.id, b.id], "Mixed", "#112233"), null);

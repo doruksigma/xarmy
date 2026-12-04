@@ -1,4 +1,4 @@
-import { units } from "../config";
+import { worldUnitStats } from "./combat";
 import { COLS, countries, countryIndexById, ownerAt } from "./geography";
 import type { WorldGame, WorldOffer, WorldOfferKind, WorldTreaty, WorldTreatyKind, WorldWar } from "./types";
 import { worldUnitVisible } from "./visibility";
@@ -86,7 +86,7 @@ function knownStrength(game: WorldGame, observer: string, country: string): numb
   let result = 0;
   for (const unit of game.units) if (unit.country === country && unit.hp > 0 &&
       (country === observer || worldUnitVisible(game, observer, unit))) {
-    result += units[unit.kind].supply * unit.hp / units[unit.kind].hp;
+    result += worldUnitStats(unit.kind).supply * unit.hp / worldUnitStats(unit.kind).hp;
   }
   return result;
 }
