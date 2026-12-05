@@ -2,6 +2,7 @@ import type { Kind, Point } from "../config";
 import { MAX_ROUTE_POINTS, units } from "../config";
 import { countryIndexById, WORLD_HEIGHT, WORLD_WIDTH } from "./geography";
 import { declareWar, isHumanCountry, issueWorldMove, issueWorldPlan, justifyWar, setWorldStance, setWorldProduction } from "./engine";
+import { worldWarNeighborKind } from "./war-neighbors";
 import { MAX_COUNTRY_UNITS } from "./limits";
 import { createArmyGroup, editArmyGroup, deleteArmyGroup, orderArmyGroup } from "./army-groups";
 import { offerTreaty, respondTreaty, leaveAlliance } from "./treaties";
@@ -84,6 +85,7 @@ export function canApplyWorldCommand(game: WorldGame, country: string, command: 
 export function applyWorldCommand(game: WorldGame, country: string, command: WorldCommand): boolean {
   if (!canApplyWorldCommand(game, country, command)) return false;
   if (game.result) return true;
+  if ((command.kind === "justify" || command.kind === "declare") && !worldWarNeighborKind(game, country, command.target)) return false;
   if (command.kind === "justify") justifyWar(game, command.target, country);
   else if (command.kind === "declare") declareWar(game, command.target, country);
   else if (command.kind === "offer") offerTreaty(game, country, command.target, command.treaty);

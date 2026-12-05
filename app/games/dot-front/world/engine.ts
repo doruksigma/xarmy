@@ -20,6 +20,7 @@ import { worldSoldiersInUnit } from "./manpower";
 import { isWorldEmbarked } from "./transport-state";
 import { planWorldTransport, startWorldTransport, holdWorldTransport, walkWorldTransport } from "./naval";
 import { isWorldSea } from "./naval-geography";
+import { worldWarNeighborKind, worldWarNeighbors } from "./war-neighbors";
 import { worldSupplied, worldPositionSupplied, createWorldSupplyReader } from "./logistics";
 import { cleanWorldGroups, recordWorldCityChanges } from "./tactical-state";
 import { updateWorldFrontCells } from "./fronts";
@@ -185,20 +186,22 @@ export function createWorldGame(player: string, id = `world-${Date.now()}`, huma
 
 export function justifyWar(game: WorldGame, target: string, actingCountry = game.player): boolean {
   if (game.result || !isHumanCountry(game, actingCountry) || !countryAlive(game, actingCountry) || target === actingCountry || !metadata.has(target) || !countryAlive(game, target) ||
-    warBetween(game, actingCountry, target) || treatyBlocksWar(game, actingCountry, target) || game.justifications.some(item => item.from === actingCountry && item.to === target)) return false;
+    warBetween(game, actingCountry, target) || treatyBlocksWar(game, actingCountry, target) ||
+    !worldWarNeighborKind(game, actingCountry, target) || game.justifications.some(item => item.from === actingCountry && item.to === target)) return false;
   game.justifications.push({ from: actingCountry, to: target, started: game.elapsed, readyAt: game.elapsed + JUSTIFY_SECONDS });
   event(game, `${metadata.get(target)!.name} için savaş gerekçesi hazırlanıyor: ${JUSTIFY_SECONDS} oyun saniyesi.`);
   return true;
 }
 function beginWar(game: WorldGame, a: string, b: string): WorldWar | null {
-  if (a === b || !metadata.has(a) || !metadata.has(b) || !countryAlive(game, a) || !countryAlive(game, b) || warBetween(game, a, b) || treatyBlocksWar(game, a, b)) return null;
+  if (a === b || !metadata.has(a) || !metadata.has(b) || !countryAlive(game, a) || !countryAlive(game, b) ||
+    warBetween(game, a, b) || treatyBlocksWar(game, a, b) || !worldWarNeighborKind(game, a, b)) return null;
   const war = { a, b, at: game.elapsed }; game.wars.push(war);
   game.justifications = game.justifications.filter(item => !(item.from === a && item.to === b));
   game.nextAi = Math.min(game.nextAi, game.elapsed);
   event(game, `${metadata.get(a)!.name}, ${metadata.get(b)!.name} ülkesine savaş ilan etti.`, "war");
   for (const country of countries) {
     if (country.id === a || country.id === b || !countryAlive(game, country.id) || !allied(game, country.id, b) ||
-      treatyBlocksWar(game, country.id, a) || warBetween(game, country.id, a)) continue;
+      treatyBlocksWar(game, country.id, a) || warBetween(game, country.id, a) || !worldWarNeighborKind(game, country.id, a)) continue;
     game.wars.push({ a, b: country.id, at: game.elapsed });
     game.justifications = game.justifications.filter(item => !([a, country.id].includes(item.from) && [a, country.id].includes(item.to)));
     event(game, `${country.name}, müttefiki ${metadata.get(b)!.name} savunmasına katıldı.`, "war");
@@ -210,24 +213,15 @@ export function declareWar(game: WorldGame, target: string, actingCountry = game
   return Boolean(beginWar(game, actingCountry, target));
 }
 
-/** One monthly wave has twenty distinct participants; no player orders are forged. */
+/** Up to ten geographically eligible pairs; never fill a shortfall with distant wars. */
 export function monthlyWars(game: WorldGame): WorldWar[] {
   const alive = countries.filter(country => countryAlive(game, country.id)).map(country => country.id);
-  const neighbors = new Set<string>();
-  for (let cell = 0; cell < game.territory.length; cell++) {
-    const a = game.territory[cell]; if (!a) continue;
-    for (const next of [cell % COLS + 1 < COLS ? cell + 1 : -1, cell + COLS < game.territory.length ? cell + COLS : -1]) {
-      const b = next < 0 ? 0 : game.territory[next];
-      if (b && a !== b) neighbors.add(a < b ? `${a}:${b}` : `${b}:${a}`);
-    }
-  }
+  const neighbors = worldWarNeighbors(game);
   const candidates: { a: string; b: string; score: number }[] = [];
   const scoreWar = createWorldWarScorer(game);
   for (const a of alive) if (!isHumanCountry(game, a)) for (const b of alive) {
-    if (a === b || warBetween(game, a, b) || treatyBlocksWar(game, a, b)) continue;
-    const ai = countryIndexById.get(a)!, bi = countryIndexById.get(b)!;
-    const neighboring = neighbors.has(ai < bi ? `${ai}:${bi}` : `${bi}:${ai}`);
-    const strategy = scoreWar(a, b, neighboring);
+    if (a === b || !neighbors.get(a)?.has(b) || warBetween(game, a, b) || treatyBlocksWar(game, a, b)) continue;
+    const strategy = scoreWar(a, b, true);
     if (Number.isFinite(strategy)) candidates.push({ a, b, score: strategy + random(game) * .25 });
   }
   candidates.sort((a, b) => b.score - a.score || a.a.localeCompare(b.a) || a.b.localeCompare(b.b));
@@ -236,7 +230,7 @@ export function monthlyWars(game: WorldGame): WorldWar[] {
     const war = beginWar(game, candidate.a, candidate.b); if (!war) continue;
     started.push(war);
   }
-  event(game, `Yeni ay: ${started.length} ayrı ülke çifti arasında savaş başladı.${started.length < 10 ? " Uygun barıştaki ülke çifti kalmadı." : ""}`);
+  event(game, `Yeni ay: ${started.length} ayrı ülke çifti arasında savaş başladı.${started.length < 10 ? " Uygun komşu ülke çifti kalmadı." : ""}`);
   return started;
 }
 

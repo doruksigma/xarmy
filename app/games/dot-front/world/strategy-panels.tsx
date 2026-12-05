@@ -11,6 +11,7 @@ import { MAX_COUNTRY_UNITS } from "./limits";
 import { allied, passageAllowed, treatyBlocksWar, treatyDecision } from "./treaties";
 import { worldPointVisible } from "./visibility";
 import { worldPositionSupplied } from "./logistics";
+import { worldWarNeighborKind } from "./war-neighbors";
 import { formatSoldiers } from "../manpower";
 import { worldSoldiersInUnit as soldiersInUnit } from "./manpower";
 import { worldCopy as copy } from "./copy";
@@ -124,6 +125,7 @@ export function DiplomacyPanel({ game, viewer, targetId, selectedCity, canComman
 }) {
   const target = countryById.get(targetId)!;
   const own = viewer === targetId, atWar = warBetween(game, viewer, targetId), fallen = !countryAlive(game, targetId);
+  const neighbor = !own && !atWar && !fallen ? worldWarNeighborKind(game, viewer, targetId) : null;
   const justification = game.justifications.find(item => item.from === viewer && item.to === targetId);
   const justificationRemaining = justification ? Math.max(0, justification.readyAt - game.elapsed) : 0;
   const blocked = treatyBlocksWar(game, viewer, targetId);
@@ -144,9 +146,10 @@ export function DiplomacyPanel({ game, viewer, targetId, selectedCity, canComman
     {target.subjectOf && <p>{copy.subject}: {nameOf(target.subjectOf)}</p>}
     {!own && !fallen && <div className={styles.warActions}>
       {blocked && <p role="status">{copy.warTreatyBlocked}</p>}
-      {!atWar && (!justification ? <button disabled={!canCommand || blocked} onClick={() => command({ kind: "justify", target: targetId })}>{copy.justify}</button>
+      {!atWar && <p role="status">{neighbor === "land" ? copy.warLandNeighbor : neighbor === "sea" ? copy.warSeaNeighbor : copy.warNeighborBlocked}</p>}
+      {!atWar && (!justification ? <button disabled={!canCommand || blocked || !neighbor} onClick={() => command({ kind: "justify", target: targetId })}>{copy.justify}</button>
         : justificationRemaining > 0 ? <><p role="status">{copy.justifying}: {remaining(justificationRemaining)}</p><progress aria-label={copy.justifying} max={30} value={30 - justificationRemaining} /></>
-          : <><p>{copy.ready}</p><button className={styles.danger} disabled={!canCommand || blocked} onClick={() => command({ kind: "declare", target: targetId })}>{copy.declare}</button></>)}
+          : <><p>{copy.ready}</p><button className={styles.danger} disabled={!canCommand || blocked || !neighbor} onClick={() => command({ kind: "declare", target: targetId })}>{copy.declare}</button></>)}
       {options.map(treaty => {
         const existing = treaty === "access" ? passageAllowed(game, viewer, targetId) : treaties.some(item => item.kind === treaty &&
           (item.a === viewer && item.b === targetId || item.b === viewer && item.a === targetId));

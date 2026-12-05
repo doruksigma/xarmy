@@ -74,6 +74,50 @@ test("diplomacy panel disables existing directional access but keeps the opposit
   assert.doesNotMatch(button(reverse, `${copy.treatyNames.access} · ${copy.offerTreaty}`), /disabled/);
 });
 
+test("distant Oman–Bulgaria diplomacy blocks justification without disabling peaceful treaties", () => {
+  const game = createWorldGame("oman");
+  const html = render("DiplomacyPanel", { game, viewer: "oman", targetId: "bulgaria", canCommand: true, hasSelected: false,
+    command: noop, onChoose: noop, onFocus: noop, onSend: noop });
+  assert.match(button(html, copy.justify), /disabled/);
+  assert.ok(html.includes(copy.warNeighborBlocked));
+  for (const treaty of ["alliance", "nonaggression", "access"] as const) {
+    assert.doesNotMatch(button(html, `${copy.treatyNames[treaty]} · ${copy.offerTreaty}`), /disabled/);
+  }
+});
+
+test("land and nearby sea neighbors display their relation and allow preparation", () => {
+  // Britain and France also share colonial land borders in the full atlas;
+  // Britain/Germany isolates the nearby-sea relationship without changing data.
+  for (const [viewer, targetId, label] of [["germany", "poland", copy.warLandNeighbor],
+    ["uk", "france", copy.warLandNeighbor], ["uk", "germany", copy.warSeaNeighbor]]) {
+    const game = createWorldGame(viewer);
+    const html = render("DiplomacyPanel", { game, viewer, targetId, canCommand: true, hasSelected: false,
+      command: noop, onChoose: noop, onFocus: noop, onSend: noop });
+    assert.doesNotMatch(button(html, copy.justify), /disabled/);
+    assert.ok(html.includes(label)); assert.ok(!html.includes(copy.warNeighborBlocked));
+  }
+});
+
+test("a ready old justification cannot enable a distant declaration", () => {
+  const game = createWorldGame("oman"); game.elapsed = 30;
+  game.justifications = [{ from: "oman", to: "bulgaria", started: 0, readyAt: 30 }];
+  const html = render("DiplomacyPanel", { game, viewer: "oman", targetId: "bulgaria", canCommand: true, hasSelected: false,
+    command: noop, onChoose: noop, onFocus: noop, onSend: noop });
+  assert.ok(html.includes(copy.ready)); assert.ok(html.includes(copy.warNeighborBlocked));
+  assert.match(button(html, copy.declare), /disabled/);
+});
+
+test("existing distant wars keep ceasefire and peace actions without a new-declaration warning", () => {
+  const game = createWorldGame("oman"); game.wars = [{ a: "oman", b: "bulgaria", at: 0 }];
+  const html = render("DiplomacyPanel", { game, viewer: "oman", targetId: "bulgaria", canCommand: true, hasSelected: false,
+    command: noop, onChoose: noop, onFocus: noop, onSend: noop });
+  assert.ok(!html.includes(copy.warNeighborBlocked));
+  assert.ok(!html.includes(copy.justify)); assert.ok(!html.includes(copy.declare));
+  for (const treaty of ["ceasefire", "peace"] as const) {
+    assert.doesNotMatch(button(html, `${copy.treatyNames[treaty]} · ${copy.offerTreaty}`), /disabled/);
+  }
+});
+
 test("campaign header retains the country identity and speed/pause controls inside the fullscreen arena", () => {
   const source = ts.createSourceFile("client.tsx", readFileSync(path.join(process.cwd(), "app/games/dot-front/world/client.tsx"), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let header = "", canvasAt = Infinity;

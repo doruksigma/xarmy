@@ -442,7 +442,7 @@ export function runWorldAI(game: WorldGame, context: WorldAIContext): void {
  * legal candidates. There is no grant of stats, resources or additional wars. */
 export function createWorldWarScorer(game: WorldGame): (attacker: string, target: string, neighboring: boolean) => number {
   const strength = new Map<string, number>(), fronts = new Map<string, number>(), threatened = new Set<string>(), capitalThreats = new Set<string>();
-  const observed = new Map<string, Map<string, number>>(), incursions = new Map<string, Set<string>>();
+  const observed = new Map<string, Map<string, number>>();
   for (const unit of game.units) if (unit.hp > 0) strength.set(unit.country, (strength.get(unit.country) ?? 0) + unitPower(unit));
   for (const war of game.wars) if (!game.countries[war.a]?.capitulated && !game.countries[war.b]?.capitulated) {
     for (const country of [war.a, war.b]) fronts.set(country, (fronts.get(country) ?? 0) + 1);
@@ -453,26 +453,21 @@ export function createWorldWarScorer(game: WorldGame): (attacker: string, target
   }
   if (game.options?.fog) for (const { id: viewer } of countries) {
     if (human(game, viewer) || game.countries[viewer]?.capitulated) continue;
-    const seen = new Map<string, number>(), intruders = new Set<string>();
+    const seen = new Map<string, number>();
     for (const unit of game.units) if (unit.hp > 0 && unit.country !== viewer && worldUnitVisible(game, viewer, unit)) {
       seen.set(unit.country, (seen.get(unit.country) ?? 0) + unitPower(unit));
-      if (ground(unit) && ownerAt(game.territory, unit) === countryIndexById.get(viewer)) intruders.add(unit.country);
     }
-    observed.set(viewer, seen); incursions.set(viewer, intruders);
-  }
-  else for (const unit of game.units) if (unit.hp > 0 && ground(unit)) {
-    const viewer = countries[ownerAt(game.territory, unit) - 1]?.id;
-    if (!viewer || viewer === unit.country) continue;
-    let intruders = incursions.get(viewer); if (!intruders) incursions.set(viewer, intruders = new Set());
-    intruders.add(unit.country);
+    observed.set(viewer, seen);
   }
   return (attacker, target, neighboring) => {
     if (attacker === target || human(game, attacker) || game.countries[attacker]?.capitulated || game.countries[target]?.capitulated) return -Infinity;
-    if ((fronts.get(attacker) ?? 0) >= 3 || capitalThreats.has(attacker) || !neighboring && !incursions.get(attacker)?.has(target)) return -Infinity;
+    // Military access, a stranded foreign army or a passing aircraft cannot
+    // create a border. Geography is a hard rule before strategic ranking.
+    if (!neighboring || (fronts.get(attacker) ?? 0) >= 3 || capitalThreats.has(attacker)) return -Infinity;
     const enemy = game.options?.fog ? observed.get(attacker)?.get(target) ?? 0 : strength.get(target) ?? 0;
     const ratio = ((strength.get(attacker) ?? 0) + 1) / (enemy + 1);
     if (ratio < .4) return -Infinity;
-    return (neighboring ? 5 : -4) + Math.max(-3, Math.min(2, Math.log2(ratio))) - (fronts.get(attacker) ?? 0) * 2 - (threatened.has(attacker) ? 4 : 0);
+    return 5 + Math.max(-3, Math.min(2, Math.log2(ratio))) - (fronts.get(attacker) ?? 0) * 2 - (threatened.has(attacker) ? 4 : 0);
   };
 }
 

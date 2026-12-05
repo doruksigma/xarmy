@@ -251,7 +251,38 @@ test("three fronts, a threatened capital and an unrelated overseas target veto n
   game.cities[0].capturing = null; game.cities[0].progress = 0;
   assert.ok(Number.isFinite(worldWarDesirability(game, "germany", "poland", true)));
   Object.assign(game.units[1], { x: 290.25, y: 75.25 });
-  assert.ok(Number.isFinite(worldWarDesirability(game, "germany", "poland", false)), "a visible ground incursion is a concrete defensive exception");
+  assert.equal(worldWarDesirability(game, "germany", "poland", false), -Infinity, "an army's presence cannot replace a real land or nearby sea border");
+});
+
+test("foreign armies at peace cannot turn distant countries into war neighbors, with or without fog", () => {
+  for (const fog of [false, true]) for (const access of [false, true]) {
+    const game = fixture(); game.wars = []; game.options = { difficulty: "hard", fog };
+    const intruder = soldier(100, 286.45, 74.25, "oman", "heavy");
+    game.units = [...Array.from({ length: 30 }, (_, index) => soldier(index + 1, 286.25, 74.25, "germany", "heavy")), intruder];
+    if (access) game.treaties = [{ kind: "access", a: "germany", b: "oman", at: 0 }];
+    assert.equal(ownerAt(game.territory, intruder), germany);
+    assert.equal(worldUnitVisible(game, "germany", intruder), true);
+    const score = createWorldWarScorer(game);
+    assert.equal(score("germany", "oman", false), -Infinity,
+      `${access ? "permitted visitor" : "stranded foreign army"}, fog=${fog}, is not geographic adjacency`);
+    assert.ok(Number.isFinite(score("germany", "oman", true)), "strength and visibility ranking still works for an eligible border");
+    assert.deepEqual(game.wars, []);
+  }
+});
+
+test("overwhelming forces, passing aircraft and embarked armies never bypass geographic war eligibility", () => {
+  const game = fixture(); game.wars = [];
+  game.units = Array.from({ length: 600 }, (_, index) => soldier(index + 1, 286.25, 74.25, "germany", "heavy"));
+  const visitor = soldier(700, 286.25, 74.25, "oman"); game.units.push(visitor);
+  for (const kind of ["light", "heavy", "artillery", "aircraft"] as const) {
+    visitor.kind = kind;
+    assert.equal(worldWarDesirability(game, "germany", "oman", false), -Infinity, `${kind} cannot create a border`);
+  }
+  visitor.kind = "light";
+  visitor.transport = { phase: "afloat", cityId: "oman-0", coast: { x: 0.25, y: 0.75 },
+    berth: { x: 0.25, y: 0.25 }, target: { x: 0.25, y: 0.25 } };
+  visitor.x = .25; visitor.y = .25;
+  assert.equal(worldWarDesirability(game, "germany", "oman", false), -Infinity, "a transport's position is not a national border");
 });
 
 test("normal and hard AI send a small detachment through a visible weak encirclement gap", () => {

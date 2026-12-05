@@ -45,7 +45,7 @@ Deneyim 0–100 arasında kalır ve hasarı en fazla %15 artırır. Moral de 0�
 
 ## Diplomasi
 
-- **İttifak:** Dost geçişi ve ortak görüş sağlar. Bir müttefike yeni saldırı yapılınca yaşayan doğrudan müttefikleri, mevcut saldırmazlık yükümlülüklerine uyarak savunmasına katılır.
+- **İttifak:** Dost geçişi ve ortak görüş sağlar. Bir müttefike yeni saldırı yapılınca saldırganla kara veya yakın deniz komşuluğu olan yaşayan doğrudan müttefikleri, mevcut saldırmazlık yükümlülüklerine uyarak savunmasına katılır. Uzak bir ittifak yeni uzak savaş ilanına yol açmaz.
 - **Saldırmazlık:** 120 saniye boyunca karşılıklı savaş gerekçesini ve ilanını engeller.
 - **Askerî geçiş:** Tek yönlüdür; teklif edilen ülke istekte bulunan ülkeye geçiş verir. Geçiş düşmanlık veya toprak ele geçirme hakkı değildir.
 - **Ateşkes:** Çatışmayı bitirir ve 120 saniyelik koruma sağlar. Süre dolunca kendiliğinden savaş başlamaz.

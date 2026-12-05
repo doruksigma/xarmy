@@ -94,10 +94,11 @@ test("acting country controls its own selection and justification without changi
   assert.equal(setWorldStance(game, [ai.id], "attack", "poland"), false);
   assert.equal(issueWorldPlan(game, [guest.id], [goal], "poland"), false);
   assert.ok(issueWorldMove(game, [guest.id], goal, "france"));
-  assert.ok(justifyWar(game, "poland", "france")); assert.equal(declareWar(game, "poland"), false);
+  assert.equal(justifyWar(game, "poland", "france"), false, "a guest cannot justify a distant non-neighbor war");
+  assert.ok(justifyWar(game, "italy", "france")); assert.equal(declareWar(game, "italy"), false);
   assert.equal(justifyWar(game, "germany", "poland"), false);
-  game.elapsed = JUSTIFY_SECONDS; assert.ok(declareWar(game, "poland", "france"));
-  assert.equal(game.wars[0].a, "france"); assert.equal(game.player, "germany");
+  game.elapsed = JUSTIFY_SECONDS; assert.ok(declareWar(game, "italy", "france"));
+  assert.equal(game.wars[0].a, "france"); assert.equal(game.wars[0].b, "italy"); assert.equal(game.player, "germany");
 });
 
 function eliminate(game: WorldGame, country: string) {
