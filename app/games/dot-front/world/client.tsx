@@ -21,6 +21,7 @@ import { worldCopy as copy } from "./copy";
 import { worldVisibleEvents } from "./visible-events";
 import { CountryPicker } from "./country-picker";
 import { isWorldEmbarked } from "./transport-state";
+import { getWorldSimulationAuthority } from "./authority-registry";
 import styles from "./world.module.css";
 
 const number = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
@@ -89,7 +90,12 @@ export default function WorldClient({ onBack, online }: { onBack: () => void; on
   useEffect(() => { audioSettings.current = { sound, mix }; battle.current?.setSound(sound); battle.current?.configureSound(mix); }, [sound, mix]);
   const persist = useCallback(async (state: WorldGame) => {
     if (network) return; // Online snapshots never replace the independent solo campaign.
-    try { await saveWorld(state); setSaved(state); setStorageMessage(copy.saved); }
+    try {
+      const authority = getWorldSimulationAuthority(state);
+      if (authority?.save) await authority.save();
+      else await saveWorld(state);
+      setSaved(state); setStorageMessage(copy.saved);
+    }
     catch { setStorageMessage(copy.noSave); }
   }, [network]);
   const requestOnline = useCallback(async (action: Exclude<WorldRoomAction, { action: "sync" }>) => {

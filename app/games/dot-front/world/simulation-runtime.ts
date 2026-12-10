@@ -8,7 +8,7 @@ import { packWorld } from "./online-protocol";
 import type { PackedWorld } from "./online-protocol";
 import { createWorldSnapshotEncoder } from "./simulation-snapshot";
 import type { WorldSimulationSnapshot } from "./simulation-snapshot";
-import { validWorld } from "./storage";
+import { saveWorld, validWorld } from "./storage";
 import type { WorldFlash, WorldGame } from "./types";
 import { visibleWorldUnits } from "./visibility";
 
@@ -19,6 +19,7 @@ export type WorldSimulationRequest = Envelope & (
   | { kind: "init"; game: WorldGame; paused?: boolean; viewer?: string }
   | ({ kind: "step"; steps: number } & Controls)
   | ({ kind: "barrier" } & Controls)
+  | ({ kind: "save" } & Controls)
   | { kind: "pack" }
 );
 export type WorldSimulationResponse = Envelope & (
@@ -26,10 +27,15 @@ export type WorldSimulationResponse = Envelope & (
       commands: { id: number; applied: boolean }[]; steps: number; paused: boolean;
       visibleIds: number[]; suppliedIds: number[]; summary: ReturnType<typeof summaryWorld> }
   | { kind: "packed"; snapshot: PackedWorld }
+  | { kind: "saved"; error?: string }
   | { kind: "error"; error: "uninitialized" | "stale-generation" | "stale-request" | "invalid-request" | "simulation-error";
       message: string; fatal: boolean }
 );
-export type WorldSimulationReply = { message: WorldSimulationResponse; transfer: Transferable[] };
+export type WorldSimulationReply = {
+  message: WorldSimulationResponse; transfer: Transferable[];
+  /** Storage completion is independent from the simulation FIFO. */
+  completion?: Promise<WorldSimulationResponse>;
+};
 
 const integer = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -51,7 +57,7 @@ function validControls(request: Record<string, unknown>): boolean {
  * barrier applies every earlier command and returns an exact save/pause state.
  * The worker message queue provides FIFO ordering; request IDs reject replays.
  */
-export function createWorldSimulationRuntime() {
+export function createWorldSimulationRuntime(persist: (game: WorldGame) => Promise<void> = saveWorld) {
   let game: WorldGame | undefined, generation = -1, requestId = -1, paused = true, failed = false, viewer = "";
   let encoder = createWorldSnapshotEncoder();
 
@@ -61,7 +67,7 @@ export function createWorldSimulationRuntime() {
       requestId: integer(request.requestId) ? request.requestId : 0 };
     const error = (code: Extract<WorldSimulationResponse, { kind: "error" }>["error"], message: string, fatal = false): WorldSimulationReply =>
       ({ message: { ...envelope, kind: "error", error: code, message, fatal }, transfer: [] });
-    if (!integer(request.generation) || !integer(request.requestId) || !["init", "step", "barrier", "pack"].includes(request.kind as string))
+    if (!integer(request.generation) || !integer(request.requestId) || !["init", "step", "barrier", "save", "pack"].includes(request.kind as string))
       return error("invalid-request", "Invalid simulation request.");
 
     if (request.kind === "init") {
@@ -102,8 +108,19 @@ export function createWorldSimulationRuntime() {
       const visibleIds = visibleWorldUnits(game!, viewer).map(unit => unit.id), supplied = createWorldSupplyReader(game!);
       const suppliedIds = game!.units.filter(unit => unit.country === viewer && unit.hp > 0 && supplied(unit)).map(unit => unit.id);
       const summary = summaryWorld(game!, new Set(), viewer);
+      let completion: Promise<WorldSimulationResponse> | undefined;
+      if (request.kind === "save") {
+        // saveWorld validates and captures an immutable snapshot synchronously
+        // on this worker, then serializes IndexedDB writes. The state reply
+        // releases the simulation queue while the disk operation is pending.
+        const failedSave = (reason: unknown): WorldSimulationResponse => ({ ...envelope, kind: "saved",
+          error: reason instanceof Error ? reason.message : "Dünya seferi kaydedilemedi." });
+        try {
+          completion = persist(game!).then(() => ({ ...envelope, kind: "saved" } as const), failedSave);
+        } catch (reason) { completion = Promise.resolve(failedSave(reason)); }
+      }
       return { message: { ...envelope, kind: "state", packet: encoded.packet, shots, commands, steps, paused,
-        visibleIds, suppliedIds, summary }, transfer: encoded.transfer };
+        visibleIds, suppliedIds, summary }, transfer: encoded.transfer, ...(completion ? { completion } : {}) };
     } catch {
       // Partial mutation is never presented as a successful acknowledgement.
       // Stop this generation; the UI can pause and explicitly recover a save.

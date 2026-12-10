@@ -760,3 +760,38 @@ test("expired rooms reject queued controls and close without leaving pending tim
   await assert.rejects(controller.action({ action: "resume" }), /kapalı/);
   controller.dispose();
 });
+
+test("asynchronous room decode commits after control and remains single flight", async () => {
+  const source = campaign("async-room-decode"); source.elapsed = 3;
+  const attached = structuredClone(source); attached.elapsed = 0;
+  const h = harness(() => response(view(source, guest)));
+  let resolve: ((commit: () => WorldGame) => void) | undefined, controlled = false, decodes = 0, disposed = 0;
+  const controller = connectRoom(guest, {
+    view() { assert.equal(attached.elapsed, 0); controlled = true; }, status() {},
+    replaceSnapshot(snapshot) { assert.equal(controlled, true); assert.equal(snapshot.elapsed, 3); },
+  }, h.environment, {
+    decode() { decodes++; return new Promise(ready => { resolve = ready; }); },
+    dispose() { disposed++; },
+  });
+  try {
+    controller.attach(attached); await h.poll();
+    assert.equal(decodes, 1); assert.equal(h.requests.length, 1); assert.equal(controlled, false); assert.equal(attached.elapsed, 0);
+    resolve!(() => { assert.equal(controlled, true); return source; }); await flush();
+    assert.equal(attached.elapsed, 3);
+  } finally { controller.dispose(); }
+  assert.equal(disposed, 1);
+});
+
+test("disposal during decoding or the control callback never commits a late snapshot", async () => {
+  for (const duringControl of [false, true]) {
+    const source = campaign(`async-decode-dispose-${duringControl}`), h = harness(() => response(view(source, guest)));
+    let resolve: ((commit: () => WorldGame) => void) | undefined, commits = 0, views = 0;
+    const controller = connectRoom(guest, {
+      view() { views++; if (duringControl) controller.dispose(); }, status() {},
+      replaceSnapshot() { assert.fail("disposed snapshot must never be presented"); },
+    }, h.environment, { decode() { return new Promise(ready => { resolve = ready; }); }, dispose() {} });
+    await h.poll(); if (!duringControl) controller.dispose();
+    resolve!(() => { commits++; return source; }); await flush();
+    assert.equal(commits, 0); assert.equal(views, Number(duringControl)); controller.dispose();
+  }
+});

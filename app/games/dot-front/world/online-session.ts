@@ -8,6 +8,7 @@ import type { WorldRoomAccess, WorldRoomAction, WorldRoomSession, WorldRoomView,
 import { WORLD_ONLINE_SESSION_KEY } from "./online-types";
 import { countryIndexById } from "./geography";
 import { getWorldSimulationAuthority } from "./authority-registry";
+import type { WorldDecodedCommit, WorldOnlineDecoder } from "./online-decoder";
 
 const BASE = "/api/dot-front/world/rooms";
 const REQUEST_TIMEOUT = 4000;
@@ -153,7 +154,7 @@ export function joinRoom(code: string, country: string, signal?: AbortSignal, en
 /** One in-flight request, bounded retries and monotonic command/snapshot sequences.
  * Only the host mutates simulation. The guest submits intent and renders snapshots.
  */
-export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallbacks, environment = browserEnvironment()): OnlineController {
+export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallbacks, environment = browserEnvironment(), decoder?: WorldOnlineDecoder): OnlineController {
   if (!validSession(session)) throw new Error("Geçersiz oda oturumu.");
   let disposed = false, closed = false, running = false, failures = 0, urgent = false, recoverWithHeartbeat = false;
   let timer: ReturnType<typeof setTimeout> | undefined, abort: AbortController | undefined;
@@ -220,20 +221,28 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
       }
     }
   };
-  const receive = (next: WorldRoomView, sent?: Extract<WorldRoomAction, { action: "sync" }>, ownCheckpointedControl = false) => {
+  const receive = async (next: WorldRoomView, sent?: Extract<WorldRoomAction, { action: "sync" }>, ownCheckpointedControl = false) => {
     const prior = room;
     // Responses are serialized, but an action can advance control while a host upload is in flight.
     const rejectedUpload = session.role === "host" && sent?.snapshotSeq !== undefined && next.snapshotSeq !== sent.snapshotSeq;
     const changedControl = Boolean(prior && next.controlVersion !== prior.controlVersion && !ownCheckpointedControl);
     const recovered = session.role === "host" && failures > 0;
     const initial = !prior;
-    let decoded: WorldGame | null = null;
+    let decoded: WorldGame | null = null, commit: WorldDecodedCommit | null = null;
     const needsSnapshot = next.snapshot && (session.role === "guest" ? next.snapshotSeq > displayedSeq : initial || rejectedUpload || changedControl || recovered);
     if (needsSnapshot) {
-      decoded = unpackWorld(next.snapshot);
-      if (!decoded || decoded.player !== next.hostCountry || decoded.humanCountries?.length !== 2 ||
-        decoded.humanCountries[0] !== next.hostCountry || decoded.humanCountries[1] !== next.guestCountry) {
-        throw new RelayError("Oyun kaydı doğrulanamadı.", 502);
+      if (decoder) {
+        // The decoder validates canonical human identities before constructing
+        // its trusted packet. It cannot mutate the mirror until commit below.
+        commit = await decoder.decode(next.snapshot, next.hostCountry, next.guestCountry ?? "");
+        if (disposed) return;
+        if (!commit) throw new RelayError("Oyun kaydı doğrulanamadı.", 502);
+      } else {
+        decoded = unpackWorld(next.snapshot);
+        if (!decoded || decoded.player !== next.hostCountry || decoded.humanCountries?.length !== 2 ||
+          decoded.humanCountries[0] !== next.hostCountry || decoded.humanCountries[1] !== next.guestCountry) {
+          throw new RelayError("Oyun kaydı doğrulanamadı.", 502);
+        }
       }
     }
     room = next;
@@ -248,6 +257,8 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
     recoverWithHeartbeat = false;
     // Pause/control is delivered before replacing or applying a state snapshot.
     callbacks.view(next);
+    if (disposed) return;
+    if (commit) decoded = commit();
     if (decoded) { restore(decoded); displayedSeq = next.snapshotSeq; }
     applyGuest();
     failures = 0;
@@ -339,7 +350,7 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
             retryUpload = checkpoint;
             const next = await request(checkpoint);
             if (disposed) return;
-            receive(next, checkpoint);
+            await receive(next, checkpoint);
             checkpointedControl = next.snapshotSeq === checkpoint.snapshotSeq &&
               next.controlVersion === checkpoint.controlVersion && next.status === "playing";
           }
@@ -354,7 +365,7 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
       if (disposed) return;
       if (session.role === "host" && body.action === "sync" && body.snapshot) retryUpload = body;
       const next = await request(body);
-      if (!disposed) receive(next, body.action === "sync" ? body : undefined,
+      if (!disposed) await receive(next, body.action === "sync" ? body : undefined,
         Boolean(checkpointedControl && action && matchesOwnControl(next, action.value)));
       action?.resolve();
     } catch (error) {
@@ -423,7 +434,7 @@ export function connectRoom(session: WorldRoomSession, callbacks: OnlineCallback
     },
     dispose() {
       if (disposed) return;
-      disposed = true;
+      disposed = true; decoder?.dispose();
       if (timer !== undefined) environment.clearTimer(timer);
       if (requestTimer !== undefined) environment.clearTimer(requestTimer);
       abort?.abort(); removeVisibility(); removePageHide();

@@ -7,6 +7,7 @@ import { createWorldSimulationClient } from "./simulation-client";
 import type { WorldSimulationPort, WorldSimulationState } from "./simulation-client";
 import { createWorldSimulationRuntime } from "./simulation-runtime";
 import type { WorldSimulationRequest, WorldSimulationResponse } from "./simulation-runtime";
+import type { WorldGame } from "./types";
 
 const baseline = createWorldGame("germany", "simulation-client", ["germany", "france"], { difficulty: "hard", fog: true });
 
@@ -14,11 +15,13 @@ const baseline = createWorldGame("germany", "simulation-client", ["germany", "fr
  * response. Manual delivery makes in-flight cancellation reproducible without
  * replacing the real engine, snapshot codec, command validation or packing. */
 class Port extends EventTarget implements WorldSimulationPort {
-  readonly runtime = createWorldSimulationRuntime();
+  readonly runtime: ReturnType<typeof createWorldSimulationRuntime>;
   readonly posted: WorldSimulationRequest[] = [];
   readonly waiting: WorldSimulationRequest[] = [];
+  readonly completions: Promise<WorldSimulationResponse>[] = [];
   terminated = 0;
   throwOnPost = false;
+  constructor(persist?: (game: WorldGame) => Promise<void>) { super(); this.runtime = createWorldSimulationRuntime(persist); }
   postMessage(message: unknown): void {
     if (this.throwOnPost) throw new Error("test worker post failure");
     const clone = structuredClone(message) as WorldSimulationRequest;
@@ -28,6 +31,7 @@ class Port extends EventTarget implements WorldSimulationPort {
   process(): WorldSimulationResponse {
     const request = this.waiting.shift(); assert.ok(request, "a request must have reached the worker");
     const reply = this.runtime.handle(request);
+    if (reply.completion) this.completions.push(reply.completion);
     return structuredClone(reply.message, { transfer: reply.transfer });
   }
   async deliver(response: WorldSimulationResponse): Promise<void> {
@@ -43,8 +47,8 @@ class Port extends EventTarget implements WorldSimulationPort {
   }
 }
 
-function setup(initiallyPaused = false) {
-  const game = structuredClone(baseline), port = new Port(), states: WorldSimulationState[] = [], errors: Error[] = [];
+function setup(initiallyPaused = false, persist?: (game: WorldGame) => Promise<void>) {
+  const game = structuredClone(baseline), port = new Port(persist), states: WorldSimulationState[] = [], errors: Error[] = [];
   const client = createWorldSimulationClient(game, "germany", port, state => states.push(state), error => errors.push(error), initiallyPaused);
   return { game, port, client, states, errors };
 }
@@ -171,5 +175,72 @@ test("a worker that stops replying times out every receipt and late acknowledgem
     assert.deepEqual((await pending).map(result => result.status), ["rejected", "rejected", "rejected"]);
     assert.equal(errors.length, 1); assert.equal(client.advance(1), false);
     await port.next(); assert.deepEqual(game, original, "an abandoned generation cannot apply late worker mutation");
+  } finally { client.dispose(); }
+});
+
+test("worker persistence stays ordered, transfers no main-thread game and does not block simulation while saving", async () => {
+  let snapshot: WorldGame | undefined, commit!: () => void;
+  const disk = new Promise<void>(resolve => { commit = resolve; });
+  const { game, port, client, errors } = setup(false, state => { snapshot = structuredClone(state); return disk; });
+  try {
+    await port.next();
+    const order = client.command("germany", { kind: "production", cityId: "germany-0", recruit: "heavy" });
+    let completed = false;
+    const saved = client.save().then(() => { completed = true; });
+    await port.drain(); assert.equal(await order, true);
+    assert.equal(completed, false, "a checkpoint is not yet a durable save");
+    assert.deepEqual(snapshot, game);
+    assert.deepEqual(port.posted.map(request => request.kind), ["init", "barrier", "save"]);
+    assert.deepEqual(Object.keys(port.posted.at(-1)!).sort(), ["generation", "kind", "paused", "requestId"]);
+    assert.equal(client.advance(1), true, "IndexedDB completion must not hold the simulation queue");
+    const step = port.process();
+    commit(); await port.deliver(await port.completions.shift()!); await saved;
+    assert.equal(game.elapsed, 0, "a save receipt must not acknowledge an unrelated in-flight step");
+    await port.deliver(step); assert.equal(game.elapsed, WORLD_STEP);
+    assert.equal(snapshot!.elapsed, 0); assert.deepEqual(errors, []);
+  } finally { client.dispose(); }
+});
+
+test("storage rejection is reported only to save and subsequent saves and simulation still work", async () => {
+  let denied = true;
+  const { port, client, errors } = setup(false, () => denied ? Promise.reject(new Error("quota exceeded")) : Promise.resolve());
+  try {
+    await port.next();
+    const failed = assert.rejects(client.save(), /quota exceeded/);
+    await port.next(); await port.deliver(await port.completions.shift()!); await failed;
+    assert.deepEqual(errors, []); assert.equal(client.advance(1), true); await port.next();
+    denied = false; const saved = client.save();
+    await port.next(); await port.deliver(await port.completions.shift()!); await saved;
+    assert.deepEqual(errors, []);
+  } finally { client.dispose(); }
+});
+
+test("generation replacement and disposal reject save receipts and ignore late disk completions", async () => {
+  for (const replace of [true, false]) {
+    const { port, client, states, errors } = setup(false, () => Promise.resolve());
+    try {
+      await port.next();
+      const rejected = assert.rejects(client.save(), /replaced or disposed/);
+      await port.next(); const receipt = await port.completions.shift()!;
+      const count = states.length;
+      if (replace) client.replace(); else client.dispose();
+      await rejected; await port.deliver(receipt);
+      assert.equal(states.length, count); assert.deepEqual(errors, []);
+      if (replace) { await port.next(); assert.equal(client.advance(1), true); await port.next(); }
+      else await assert.rejects(client.save());
+    } finally { client.dispose(); }
+  }
+});
+
+test("missing disk receipt times out only that save without pausing the simulation", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { port, client, errors } = setup(false, () => new Promise(() => {}));
+  try {
+    await port.next(); const failed = assert.rejects(client.save(), /zaman aşımına/);
+    await port.next(); context.mock.timers.tick(15000); await failed;
+    assert.deepEqual(errors, []); assert.equal(client.advance(1), true); await port.next();
+    const saveRequest = port.posted.find(request => request.kind === "save")!;
+    await port.deliver({ kind: "saved", generation: saveRequest.generation, requestId: saveRequest.requestId });
+    assert.deepEqual(errors, []);
   } finally { client.dispose(); }
 });

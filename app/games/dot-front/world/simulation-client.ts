@@ -9,6 +9,7 @@ export type WorldSimulationState = Extract<WorldSimulationResponse, { kind: "sta
 type RequestBody = WorldSimulationRequest extends infer Request ? Request extends WorldSimulationRequest
   ? Omit<Request, "generation" | "requestId"> : never : never;
 type Job = { request: WorldSimulationRequest; resolve(response: WorldSimulationResponse): void; reject(error: Error): void };
+type SaveReceipt = { resolve(): void; reject(error: Error): void; timeout?: ReturnType<typeof setTimeout> };
 
 /** Only one simulation request is in flight. Commands and save barriers keep
  * FIFO order, while rendering never waits synchronously for the worker. A
@@ -20,11 +21,14 @@ export function createWorldSimulationClient(game: WorldGame, viewer: string, por
   let pending: Job | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const queue: Job[] = [];
+  const saves = new Map<number, SaveReceipt>();
   const cancelled = () => new Error("Simulation generation was replaced or disposed.");
   const rejectAll = (error: Error) => {
     if (timeout !== undefined) clearTimeout(timeout); timeout = undefined;
     pending?.reject(error); pending = undefined;
     for (const job of queue.splice(0)) job.reject(error);
+    for (const receipt of saves.values()) { clearTimeout(receipt.timeout); receipt.reject(error); }
+    saves.clear();
   };
   function fail(error: Error) {
     if (disposed || failed) return;
@@ -45,6 +49,14 @@ export function createWorldSimulationClient(game: WorldGame, viewer: string, por
   }
   function received(event: MessageEvent<WorldSimulationResponse>) {
     const response = event.data;
+    if (response.kind === "saved") {
+      if (disposed || failed || response.generation !== generation) return;
+      const receipt = saves.get(response.requestId);
+      if (!receipt) return;
+      saves.delete(response.requestId); clearTimeout(receipt.timeout);
+      if (response.error !== undefined) receipt.reject(new Error(response.error)); else receipt.resolve();
+      return;
+    }
     if (disposed || failed || response.generation !== generation || response.requestId !== pending?.request.requestId) return;
     const job = pending;
     if (timeout !== undefined) clearTimeout(timeout); timeout = undefined;
@@ -57,6 +69,11 @@ export function createWorldSimulationClient(game: WorldGame, viewer: string, por
       // onState may dispose or replace this generation (for example a result
       // handler leaving the match); never resolve a stale acknowledgement.
       if (disposed || response.generation !== generation || pending !== job) return;
+      const receipt = job.request.kind === "save" && saves.get(response.requestId);
+      if (receipt) receipt.timeout = setTimeout(() => {
+        saves.delete(response.requestId);
+        receipt.reject(new Error("Dünya seferi kaydı zaman aşımına uğradı."));
+      }, 15000);
       pending = undefined; job.resolve(response); pump();
     } catch (error) { fail(error instanceof Error ? error : new Error("Simulation snapshot could not be applied.")); }
   }
@@ -82,6 +99,18 @@ export function createWorldSimulationClient(game: WorldGame, viewer: string, por
         response.kind === "state" && Boolean(response.commands.find(result => result.id === id)?.applied));
     },
     async flush(): Promise<void> { await send({ kind: "barrier", paused }); },
+    save(): Promise<void> {
+      if (disposed || failed) return Promise.reject(cancelled());
+      const id = requestId + 1;
+      return new Promise((resolve, reject) => {
+        saves.set(id, { resolve, reject });
+        void send({ kind: "save", paused }).catch(error => {
+          const receipt = saves.get(id);
+          if (!receipt) return;
+          saves.delete(id); clearTimeout(receipt.timeout); receipt.reject(error);
+        });
+      });
+    },
     async pack(): Promise<PackedWorld> {
       const response = await send({ kind: "pack" });
       if (response.kind !== "packed") throw new Error("Simulation packing did not return a snapshot.");

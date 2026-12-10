@@ -160,3 +160,50 @@ test("worker visibility, supply and HUD use the requested player perspective aft
   assert.equal(invalid.kind, "error"); if (invalid.kind === "error") assert.equal(invalid.error, "invalid-request");
   check(state(runtime.handle({ kind: "barrier", generation: 1, requestId: 2 }), mirror));
 });
+
+test("worker save captures preceding orders without waiting for disk before the next simulation step", async () => {
+  const expected = structuredClone(baseline), mirror = structuredClone(baseline);
+  let saved: WorldGame | undefined, commit!: () => void;
+  const disk = new Promise<void>(resolve => { commit = resolve; });
+  const runtime = createWorldSimulationRuntime(game => { saved = structuredClone(game); return disk; });
+  state(runtime.handle({ kind: "init", generation: 1, requestId: 0, game: structuredClone(expected), paused: false }), mirror);
+  const commands = [command(1, { kind: "production", cityId: "germany-0", recruit: "heavy" })];
+  assert.equal(applyWorldCommand(expected, commands[0].actor, commands[0].command), true);
+  const reply = runtime.handle({ kind: "save", generation: 1, requestId: 1, commands });
+  const checkpoint = state(reply, mirror);
+  assert.equal(checkpoint.steps, 0); assert.deepEqual(saved, expected); assert.deepEqual(mirror, expected);
+  assert.ok(reply.completion);
+  const atSave = structuredClone(saved);
+  state(runtime.handle({ kind: "step", generation: 1, requestId: 2, steps: 1 }), mirror);
+  stepWorld(expected, WORLD_STEP);
+  assert.deepEqual(mirror, expected); assert.deepEqual(saved, atSave, "in-flight storage cannot follow later game mutations");
+  commit(); assert.deepEqual(await reply.completion, { generation: 1, requestId: 1, kind: "saved" });
+});
+
+test("rejected or unavailable storage returns a nonfatal receipt and does not stop the worker", async () => {
+  for (const synchronous of [false, true]) {
+    const mirror = structuredClone(baseline);
+    const runtime = createWorldSimulationRuntime(() => {
+      if (synchronous) throw new Error("storage denied");
+      return Promise.reject(new Error("storage denied"));
+    });
+    state(runtime.handle({ kind: "init", generation: 1, requestId: 0, game: structuredClone(mirror), paused: false }), mirror);
+    const reply = runtime.handle({ kind: "save", generation: 1, requestId: 1 });
+    state(reply, mirror);
+    assert.deepEqual(await reply.completion, { generation: 1, requestId: 1, kind: "saved", error: "storage denied" });
+    assert.equal(state(runtime.handle({ kind: "step", generation: 1, requestId: 2, steps: 1 }), mirror).steps, 1);
+  }
+});
+
+test("invalid and stale save barriers cannot start persistence", () => {
+  let writes = 0;
+  const runtime = createWorldSimulationRuntime(() => { writes++; return Promise.resolve(); });
+  runtime.handle({ kind: "init", generation: 1, requestId: 0, game: structuredClone(baseline) });
+  for (const request of [
+    { kind: "save", generation: 0, requestId: 1 },
+    { kind: "save", generation: 1, requestId: 0 },
+    { kind: "save", generation: 1, requestId: 1, paused: "false" },
+    { kind: "save", generation: 1, requestId: 1, commands: [{ id: 1, actor: "germany", command: { kind: "invalid" } }] },
+  ]) assert.equal(runtime.handle(request).message.kind, "error");
+  assert.equal(writes, 0);
+});

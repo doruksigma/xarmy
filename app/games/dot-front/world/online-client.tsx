@@ -6,6 +6,7 @@ import { CountryPicker } from "./country-picker";
 import { countries } from "./geography";
 import { clearRoomSession, connectRoom, createRoom, joinRoom, restoreRoomSession } from "./online-session";
 import { replaceWorldSnapshot } from "./online-protocol";
+import { createWorldOnlineDecoder } from "./online-decoder";
 import type { ControlAction, OnlineController } from "./online-session";
 import type { WorldCommand } from "./commands";
 import type { WorldGame, WorldOptions } from "./types";
@@ -69,6 +70,8 @@ export default function WorldOnlineClient({ onBack }: { onBack: () => void }) {
     if (!session) return;
     let disposed = false;
     setConnection("reconnecting");
+    const decoder = createWorldOnlineDecoder(typeof Worker === "undefined" ? undefined :
+      () => new Worker(new URL("./online-decode.worker.ts", import.meta.url), { type: "module", name: "dot-front-world-decode" }), { fullSnapshots: session.role === "host" });
     const online = connectRoom(session, {
       view(next) {
         if (disposed) return;
@@ -95,7 +98,7 @@ export default function WorldOnlineClient({ onBack }: { onBack: () => void }) {
           replaceWorldSnapshot(stableGame.current, snapshot);
         }
       },
-    });
+    }, undefined, decoder);
     controller.current = online;
     if (stableGame.current) online.attach(stableGame.current);
     return () => { disposed = true; online.dispose(); if (controller.current === online) controller.current = null; };

@@ -10,7 +10,7 @@ import { stepWorld, summaryWorld, warBetween } from "./engine";
 import { applyWorldCommand } from "./commands";
 import type { WorldCommand } from "./commands";
 import type { WorldFlash, WorldGame, WorldMapLayer, WorldUnit } from "./types";
-import { visibleWorldUnits, worldPointVisible, worldUnitVisible, primeWorldVisibility } from "./visibility";
+import { visibleWorldUnits, worldPointVisible, primeWorldVisibility } from "./visibility";
 import { passageAllowed } from "./treaties";
 import { MAX_ARMY_GROUPS_PER_COUNTRY, MAX_WORLD_ARMY_GROUPS } from "./army-groups";
 import { worldCopy as copy } from "./copy";
@@ -23,6 +23,7 @@ import { migrateWorldAircraftHealth, worldUnitStats } from "./combat";
 import { isWorldEmbarked } from "./transport-state";
 import { WORLD_TRANSPORT_SPEED } from "./naval";
 import { isWorldSea } from "./naval-geography";
+import { guestWorldShots } from "./guest-shots";
 
 const STEP = .1;
 const FRAME = 1000 / 120;
@@ -371,17 +372,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
     // Guests visualize acknowledged firing without running combat or changing
     // authoritative health. A restored/paused snapshot never replays old sound.
     if (!simulate && active() && game.elapsed > observedTime && game.elapsed - observedTime <= 4) {
-      const shots: WorldFlash[] = [];
-      for (const unit of game.units) {
-        if (!worldUnitVisible(game, player, unit)) continue;
-        const previousCooldown = cooldowns.get(unit.id);
-        if (previousCooldown === undefined || unit.cooldown <= previousCooldown + 1e-6) continue;
-        const target = game.units.filter(other => other.hp > 0 && worldUnitVisible(game, player, other) && warBetween(game, unit.country, other.country) &&
-          (!(unit.kind === "aircraft" || unit.kind === "artillery") || other.kind !== "aircraft") && !isWorldEmbarked(unit) && dist(unit, other) <= worldUnitStats(unit.kind).range)
-          .sort((a, b) => dist(unit, a) - dist(unit, b) || a.id - b.id)[0];
-        if (target) shots.push({ from: { x: unit.x, y: unit.y }, to: { x: target.x, y: target.y }, kind: unit.kind,
-          country: unit.country, expires: game.elapsed + .8 });
-      }
+      const shots = guestWorldShots(game, player, cooldowns);
       flashes.push(...shots); playShots(shots);
     }
     observedTime = game.elapsed; cooldowns = new Map(game.units.map(unit => [unit.id, unit.cooldown])); update();

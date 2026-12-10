@@ -12,6 +12,8 @@ export interface WorldSimulationAuthority {
   replace(): void;
   /** Optional worker-side validation/compression of an ordered checkpoint. */
   pack?(): Promise<PackedWorld>;
+  /** Persist an ordered checkpoint without cloning the campaign on the UI thread. */
+  save?(): Promise<void>;
 }
 
 const authorities = new WeakMap<WorldGame, WorldSimulationAuthority>();
