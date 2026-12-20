@@ -101,6 +101,13 @@ export function send(cmd: Command) {
   if (paused) return toast('Oyun duraklatıldı')
   socket.emit('cmd', cmd)
 }
+export function switchCountry(id: string) {
+  const { session, joining, connected } = get()
+  if (!connected) return toast('Bağlantı bekleniyor')
+  if (!session || joining || id === session.country) return
+  set({ joining: true })
+  socket.emit('switch', id)
+}
 export function join(input: unknown) {
   if (!get().connected) return toast('Bağlantı bekleniyor')
   set({ joining: true })
@@ -133,7 +140,15 @@ listen('rooms', (rooms: RoomInfo[]) => set({ rooms }))
 listen('rank', (rank: Player[]) => set({ rank }))
 listen('world', (session: Campaign) => {
   mark(session.room.code)
-  set({ session, joining: false, toast: undefined })
+  const current = get().session
+  const changed =
+    !!current && (session.country !== current.country || session.room.code !== current.room.code)
+  set({
+    session,
+    joining: false,
+    toast: undefined,
+    ...(changed ? { chat: [], muted: [], ack: undefined } : {}),
+  })
 })
 listen('delta', (p: Patch) => {
   const session = get().session

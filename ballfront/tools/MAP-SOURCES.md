@@ -5,14 +5,16 @@ Harita yerel `src/atlas.json` dosyasından yüklenir. Tarayıcı ve sunucu aynı
 ## Kaynaklar
 
 - Bu depodaki `app/games/dot-front/world/world-data.json` içindeki ülke konturları, şehirler ve arazi kodları. [Önceki haritanın kaynakları](../../public/dot-front/WORLD-MAP-SOURCES.md).
-- Natural Earth, 1:50m [Admin 0 – Countries](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_50m_admin_0_countries.geojson) kıyıları ve [Rivers + Lake Centerlines](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_50m_rivers_lake_centerlines.geojson). Tom Patterson, Nathaniel Vaughn Kelso ve Natural Earth katkıcıları. [Kamu malı kullanım koşulları](https://www.naturalearthdata.com/about/terms-of-use/).
+- Natural Earth, 1:10m [Admin 1 – States and Provinces](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_10m_admin_1_states_provinces.geojson), 1:50m [Admin 0 – Countries](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_50m_admin_0_countries.geojson) kıyıları ve [Rivers + Lake Centerlines](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_50m_rivers_lake_centerlines.geojson). Tom Patterson, Nathaniel Vaughn Kelso ve Natural Earth katkıcıları. [Kamu malı kullanım koşulları](https://www.naturalearthdata.com/about/terms-of-use/).
 
 ## Kapsam
 
 - 25° batı ile 59° doğu, 28° ile 72° kuzey arası enlem ve boylamlar doğrusal olarak 145 × 100 oyun birimine dönüştürüldü. Kuzey haritanın üstündedir.
 - 1936 sınırları ve manda alanları yaklaşıktır. Hatay, Fransız mandası içinde gösterilir. Finlandiya'nın Petsamo koridoru ile Çekoslovakya, Polonya ve Romanya'nın doğu sınırları oyun ölçeğine uyarlandı. Bazı mikrodevletler komşularıyla birleştirildi. Riyad haritanın dışında kaldığı için Suudi Arabistan'ın bölge karargâhı olarak Tebük kullanıldı.
-- 35 ülke, 398 şehir ve 89 liman yer alır. 2.237 kara bölgesinin 1.640'ı Avrupa zafer hedefine dahildir. İl sınırları şehir konumları çevresinde üretilen düzensiz Voronoi çokgenleridir. Tarihî idarî bölünmelerle bire bir eşleşmezler. Petrol sahaları ve arazi kuşakları yaklaşık konumlarıyla oyun dengesi için işaretlendi.
-- 925 su bölgesindeki komşu deniz merkezleri arasındaki hatlar su üzerinde kalır. Akdeniz, Atlantik, Baltık, Karadeniz ve Süveyş güzergâhı aynı ağa bağlıdır. Haritanın güneyde kesilmesi nedeniyle Basra ve Akabe körfezleri ayrı yerel sulardır. Hazar Denizi kapalıdır. Türkiye, Danimarka ve Mısır'da kısa feribot geçişleri kara grafına dahildir.
+- 35 ülke, 1.879 ele geçirilebilir kara bölgesi, 370 ana şehir, 28 ek yerleşim etiketi ve 83 liman bulunur. Avrupa zafer hesabına 1.515 kara bölgesi girer. Adalar ve bazı anklavlar aynı isim altında birden fazla parçaya ayrılır. Her parçanın konumunu, tıklama sınırını, komşuluğunu ve cephe çizgisini aynı coğrafi veri belirler.
+- Natural Earth'ün idari çizgileri genelleştirildi ve 1936 ülke konturlarına kırpıldı. Türkiye için 1935 sayımındaki 57 vilayet ve 4 Ocak 1936'da yayımlanan [2885 sayılı kanun](https://www.resmigazete.gov.tr/arsiv/3197.pdf) dikkate alındı. 1 Ocak'ta İskenderun Sancağı Fransız mandasındadır. `turkey-1936.json` bugünkü il parçalarını dönem vilayetlerine bağlar. `period-names.json` ile `provincial-names.json` diğer ülkelerin bazı idari birleşmelerini ve dönem adlarını içerir. Günümüz sınırları geçmişte birden fazla ile bağlı ilçeleri bire bir ayıramaz. Birçok ülke için doğrulanmış tarihî idari geometri bulunmadığından sınırlar yaklaşık kabul edilmelidir.
+- Voronoi örneklemesi yalnızca deniz ulaşım ağı ve kıyı uyumu için kullanılır. Harita noktaları ortak kenarları korumak için binde bir birim hassasiyetli fark dizileri şeklinde saklanır. Kara ve deniz sınır verileri tarayıcıda ve sunucuda aynı yöntemle çözülür.
+- 928 su bölgesindeki komşu deniz merkezleri arasındaki hatlar su üzerinde kalır. Akdeniz, Atlantik, Baltık, Karadeniz ve Süveyş güzergâhı aynı ağa bağlıdır. Haritanın güneyde kesilmesi nedeniyle Basra ve Akabe körfezleri ayrı yerel sulardır. Hazar Denizi kapalıdır. Türkiye, Danimarka ve Mısır'da kısa feribot geçişleri kara grafına dahildir.
 
 ## Yeniden üretim
 
@@ -24,5 +26,6 @@ python3.12 -m venv /tmp/bf-atlas
 base=https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson
 curl -fL "$base/ne_50m_admin_0_countries.geojson" -o /tmp/bf-earth.geojson
 curl -fL "$base/ne_50m_rivers_lake_centerlines.geojson" -o /tmp/bf-rivers.geojson
-/tmp/bf-atlas/bin/python ballfront/tools/atlas.py /tmp/bf-rivers.geojson /tmp/bf-earth.geojson
+curl -fL "$base/ne_10m_admin_1_states_provinces.geojson" -o /tmp/bf-prov.geojson
+/tmp/bf-atlas/bin/python ballfront/tools/atlas.py /tmp/bf-rivers.geojson /tmp/bf-earth.geojson /tmp/bf-prov.geojson
 ```

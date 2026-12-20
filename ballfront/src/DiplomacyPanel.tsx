@@ -11,7 +11,7 @@ import {
   Swords,
   X,
 } from 'lucide-react'
-import { nation, nations, regions } from './atlas'
+import { nation, nations, provinceLabel, regions } from './atlas'
 import { config } from './balance'
 import { Flag } from './Base'
 import type { Command, Deal, Game, Treaty } from './contract'
@@ -23,7 +23,7 @@ import { send } from './store'
 type Action = Extract<Command, { type: 'diplomacy' }>['action']
 const time = (sec: number, lang: Lang) => Math.max(0, Math.ceil(sec)) + (lang === 'tr' ? ' sn' : 's')
 const title = (id: number, lang: Lang) =>
-  regions[id].city || (lang === 'tr' ? 'Bölge ' : 'Region ') + (id + 1)
+  provinceLabel(id) || (lang === 'tr' ? 'Bölge ' : 'Region ') + (id + 1)
 function friends(g: Game, id: string) {
   return g.alliances.flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : []))
 }

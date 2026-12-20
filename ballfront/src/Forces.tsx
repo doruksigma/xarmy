@@ -1,6 +1,6 @@
 import { Anchor, Check, Crosshair, LocateFixed, Plane, Ship, ShieldCheck, Bomb, X } from 'lucide-react'
 import { stacks } from './balls-view'
-import { regions } from './atlas'
+import { provinceLabel } from './atlas'
 import { stats } from './balance'
 import { air, sea } from './contract'
 import type { Unit } from './contract'
@@ -38,7 +38,7 @@ export default function Forces({
   const ready = (u: Unit) => !flying || (!u.mission && !u.cooldown && u.region === u.base)
   const base = flying && bases.includes(selected) ? selected : undefined
   const visible = forces.filter((u) => base === undefined || u.base === base)
-  const title = (r: number) => regions[r]?.city || t('Bölge ', 'Region ') + (r + 1)
+  const title = (r: number) => provinceLabel(r) || t('Bölge ', 'Region ') + (r + 1)
   const current = picked[0]?.kind
   const armed = picked.length > 0 && picked.every((u) => ready(u) && (!flying || u.kind === current))
   const aims: Record<Aim, string> = {

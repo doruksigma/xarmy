@@ -4,7 +4,7 @@ import { BufferAttribute, BufferGeometry, Color, DoubleSide, ShapeUtils, Vector2
 import { regions, nation, borders, rivers } from '../atlas'
 import type { Border, Point, SceneProps } from '../contract'
 import { boardVisibility } from './culling'
-import { GROUND, locate, unproject, type View } from './camera'
+import { GROUND, locate, type View } from './camera'
 
 const relief = { forest: '#519969', mountain: '#cbb299', sea: '#146492', desert: '#f1cc78', plain: '#b7d483' }
 export const countryColor = (id: string) => nation[id]?.color ?? '#919fad'
@@ -186,11 +186,7 @@ export function frontiers(props: SceneProps, reachable: Set<number>) {
 export function nearestBorder(v: View, p: Point, visible: Frontier[], radius: number) {
   let nearest: Frontier | undefined,
     best = radius ** 2
-  const at = unproject(p, v)
   for (const f of visible) {
-    const r = regions[f.region]
-    if (Math.abs(r.x - at.x) > 8 + radius / v.zoom || Math.abs(r.y - at.y) > 8 + (2 * radius) / v.zoom)
-      continue
     const line = f.e.points
     for (let i = 1; i < line.length; i++) {
       const a = locate(line[i - 1].x, line[i - 1].y, v),
@@ -313,7 +309,9 @@ export function Board({ props, front, hovered }: { props: SceneProps; front: Fro
         b.edges.set(i, 1.17, '#fff1ca')
       } else {
         b.ridges.set(i, 0, '#000000')
-        b.edges.set(i, mode === 'menu' ? 0.32 : 0.52, '#676c61')
+        const seam =
+          regions[e.a].home === regions[e.b].home && regions[e.a].province === regions[e.b].province
+        b.edges.set(i, seam ? 0 : mode === 'menu' ? 0.42 : 0.83, '#535668')
       }
     })
     shore.forEach((e, i) => {

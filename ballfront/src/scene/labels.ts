@@ -4,14 +4,32 @@ import { stats } from '../balance'
 import { flagURL } from '../Models'
 import { isLand, type Pose } from './spacing'
 import { groundSpeed } from '../ground-front'
-import { gateway, travelTime } from '../ground-routes'
+import { contains, landWaypoints, travelTime } from '../ground-routes'
 import type { Point, SceneProps, Entity, Kind } from '../contract'
-import { GROUND, locate, type View } from './camera'
+import { GROUND, locate, unproject, type View } from './camera'
 
 export type Hit = Point & { id: number; radius: number; region: number }
 const cityRegions = regions
   .filter((r) => r.city || r.capital)
   .sort((a, b) => Number(!!b.capital) - Number(!!a.capital))
+const towns = regions.flatMap((r) => r.towns ?? [])
+const cityKeys = new Map(
+  cityRegions.map((r) => [r.id, (r.city ?? '').toLocaleUpperCase(r.home === 'turkey' ? 'tr' : 'en')]),
+)
+// Largest pieces get first choice when a province includes detached islands.
+const districts = regions
+  .flatMap((r) => {
+    if (!r.province || r.terrain === 'sea') return []
+    let area = 0
+    for (let i = 0, j = r.polygon.length - 1; i < r.polygon.length; j = i++) {
+      const a = r.polygon[i],
+        b = r.polygon[j]
+      area += a.x * b.y - b.x * a.y
+    }
+    const text = r.province.toLocaleUpperCase(r.home === 'turkey' ? 'tr' : 'en')
+    return [{ r, text, area: Math.abs(area) * 0.5 }]
+  })
+  .sort((a, b) => b.area - a.area)
 const flags = new Map<string, HTMLImageElement>()
 const glyph: Record<Kind, string> = {
   infantry: '×',
@@ -84,13 +102,15 @@ function marker(c: C, p: Point, text: string, green = false) {
 }
 function route(c: C, v: View, path: Entity, clock: number, airborne: boolean, eta?: number) {
   const points = [locate(path.x, path.y, v)]
-  let from = path.region
-  for (const id of path.path) {
-    const p = airborne ? regions[id] : gateway(path, from, id)
-    if (p) points.push(locate(p.x, p.y, v))
-    from = id
+  if (airborne) {
+    for (const id of path.path) {
+      const p = regions[id]
+      if (p) points.push(locate(p.x, p.y, v))
+    }
+    if (path.tx !== undefined && path.ty !== undefined) points.push(locate(path.tx, path.ty, v))
+  } else {
+    for (const p of landWaypoints(path)) points.push(locate(p.x, p.y, v))
   }
-  if (path.tx !== undefined && path.ty !== undefined) points.push(locate(path.tx, path.ty, v))
   if (points.length < 2) return
   c.save()
   c.beginPath()
@@ -137,6 +157,53 @@ function bars(c: C, x: number, y: number, progress: number, width: number, hue: 
   c.fillStyle = hue
   c.fillRect(x - width * 0.5, y, width * progress, 3)
 }
+// The lower priority geographic names must fit inside the projected
+// province after panning, pinching and rotation. Reserve city and unit HUD
+// rectangles first. Only visible labels participate in collision tests.
+function provinceLabels(c: C, v: View, props: SceneProps, blocked: number[], shown: Set<string>) {
+  const pixels = v.zoom * v.zoom * v.elevation
+  const reach = Math.hypot(v.sw, v.sh / v.elevation) / (2 * v.zoom) + 2
+  for (const { r, text, area } of districts) {
+    if (area * pixels < 1200) break
+    if (Math.abs(r.x - v.x) > reach || Math.abs(r.y - v.y) > reach) continue
+    const active = props.selected === r.id
+    const province = props.game?.provinces[r.id]
+    if ((r.city && !active && v.zoom < 54) || shown.has(text) || province?.capture || province?.estimated)
+      continue
+    const point = locate(r.x, r.y, v)
+    const x = point.x,
+      y = point.y + (r.city ? Math.max(56, v.zoom * 0.56 + 24) : 0)
+    if (x < 0 || x > v.sw || y < 10 || y > v.sh - 10) continue
+    c.font = 'bold 11px "Barlow Condensed", sans-serif'
+    const half = c.measureText(text).width / 2 + 4
+    if (x < half || x > v.sw - half || area * pixels < half * 75) continue
+    let fits = true
+    for (let i = 0; i < blocked.length; i += 4) {
+      if (
+        Math.abs(blocked[i] - x) < blocked[i + 2] + half &&
+        Math.abs(blocked[i + 1] - y) < blocked[i + 3] + 10
+      ) {
+        fits = false
+        break
+      }
+    }
+    if (
+      !fits ||
+      !contains(r, unproject({ x: x - half, y }, v)) ||
+      !contains(r, unproject({ x: x + half, y }, v)) ||
+      !contains(r, unproject({ x, y: y - 7 }, v)) ||
+      !contains(r, unproject({ x, y: y + 7 }, v))
+    )
+      continue
+    blocked.push(x, y, half, 10)
+    shown.add(text)
+    c.strokeStyle = '#172c40b8'
+    c.lineWidth = 2.5
+    c.strokeText(text, x, y)
+    c.fillStyle = active ? '#ffec9a' : '#fcf2dede'
+    c.fillText(text, x, y)
+  }
+}
 const fontTR = (p: SceneProps) => p.lang === 'tr'
 export function paintHUD(
   el: HTMLCanvasElement,
@@ -164,9 +231,17 @@ export function paintHUD(
   c.lineCap = 'round'
   const g = props.game,
     z = v.zoom
+  const drawProvinces = z >= 32 && props.mode === 'play'
+  const blocked: number[] = []
+  const shown = new Set<string>()
   const occupiedCities = new Map<number, number>()
   for (const p of poses.values()) {
     const id = p.entity.region
+    if (drawProvinces) {
+      const { x, y } = p.screen,
+        pad = p.radius + 10
+      if (x >= -pad && y >= -pad && x <= v.sw + pad && y <= v.sh + pad) blocked.push(x, y, pad, pad)
+    }
     if (regions[id].city && isLand(p.entity))
       occupiedCities.set(id, Math.max(occupiedCities.get(id) ?? 0, p.screen.y + p.radius + 6))
   }
@@ -197,10 +272,17 @@ export function paintHUD(
       const province = g?.provinces[r.id],
         country = province?.owner ?? r.home
       const occupied = occupiedCities.get(r.id)
+      if (drawProvinces) {
+        shown.add(cityKeys.get(r.id)!)
+        const size = Math.max(32, z * 0.56)
+        blocked.push(p.x, p.y, size, size + 10)
+      }
       if (occupied) {
         const below = Math.max(p.y + z * 0.62, occupied) + 12
         drawFlag(c, country, p.x - 43, below - 5, 14)
         title(c, p.x + 10, below, (r.capital ? '★ ' : '') + (r.city || ''), '#fff4b6', 13)
+        if (drawProvinces)
+          blocked.push(p.x, below, Math.max(48, c.measureText(r.city || '').width / 2 + 24), 12)
         continue
       }
       const y = p.y - (r.capital ? 0.77 : 0.4) * z * v.lift
@@ -228,6 +310,7 @@ export function paintHUD(
         r.capital ? '#fff4b6' : '#ffffff',
         r.capital ? 13 : 11,
       )
+      if (drawProvinces) blocked.push(p.x, p.y + 12, c.measureText(r.city || '').width / 2 + 13, 12)
       if (z > 35 && g && province?.visible !== false) {
         const f = province?.build
         if (f) {
@@ -243,6 +326,32 @@ export function paintHUD(
     }
   hits.length = 0
   if (!g) return
+  if (drawProvinces) provinceLabels(c, v, props, blocked, shown)
+  if (drawProvinces && v.zoom >= 48) {
+    for (const town of towns) {
+      const { x, y } = locate(town.x, town.y, v)
+      if (x < 36 || y < 12 || x > v.sw - 36 || y > v.sh - 12) continue
+      c.font = 'bold 11px "Barlow Condensed", sans-serif'
+      const half = c.measureText(town.name).width / 2 + 8
+      let fits = true
+      for (let i = 0; i < blocked.length; i += 4) {
+        if (
+          Math.abs(blocked[i] - x) < blocked[i + 2] + half &&
+          Math.abs(blocked[i + 1] - y) < blocked[i + 3] + 16
+        ) {
+          fits = false
+          break
+        }
+      }
+      if (!fits) continue
+      blocked.push(x, y, half, 17)
+      c.fillStyle = '#fff1d4'
+      c.beginPath()
+      c.arc(x, y, 2, 0, Math.PI * 2)
+      c.fill()
+      title(c, x, y + 10, town.name, '#fff1d4', 11)
+    }
+  }
   const ids = new Set(props.unitIds ?? [])
   let paths = 0
   if (ids.size) {

@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test'
 import { io, type Socket } from 'socket.io-client'
 import { nation, nations, regions } from '../src/atlas'
 import { config } from '../src/balance'
+import { stacks } from '../src/balls-view'
 import { merge, type Campaign, type Chat, type Patch, type RoomInfo } from '../src/protocol'
 import { service } from './rooms'
 
@@ -86,14 +87,17 @@ test('admission refuses invalid claims and occupied countries, preserves private
   const privateGame = await join(a, { create, country: 'turkey', password: 'pass.1936' })
   const { code, locked } = privateGame.room
   assert.ok(locked)
+  const group = stacks(privateGame.game, 'turkey')
+  assert.deepEqual(
+    group.map((b) => b.length),
+    [10],
+  )
+  assert.equal(await accepted(a, { type: 'split', id: group[0][0].id, percent: 50 }), 'split')
   assert.equal(privateGame.country, 'turkey')
   assert.deepEqual(await request(b, 'rooms'), [])
   assert.equal(await refuse(b, { ...seat('germany', code), password: 'x' }, 'join'), 'Şifre hatalı')
   const duplicate = await connect('Copy', token)
-  assert.equal(
-    await refuse(duplicate, { ...seat('germany', code), password: 'pass.1936' }, 'join'),
-    'Zaten oyundasın',
-  )
+  assert.equal(await refuse(a, 'not-a-country', 'switch'), 'Geçersiz ülke')
   const c = await connect('C')
   const guest = await join(c, { ...seat('germany', code), password: 'pass.1936' })
   assert.equal(guest.room.count, 2)
@@ -112,6 +116,10 @@ test('admission refuses invalid claims and occupied countries, preserves private
   await request(d, 'resume', code, 'expired')
   const restored = await request<Campaign>(duplicate, 'resume', code, 'world')
   assert.equal(restored.country, 'turkey')
+  assert.deepEqual(
+    stacks(restored.game, 'turkey').map((b) => b.length),
+    [5, 5],
+  )
   assert.equal(restored.game.players.turkey, 'Copy')
   assert.ok(restored.game.elapsed >= guest.game.elapsed)
   assert.ok(restored.game.commanders.some((a) => a.id === privateGame.game.commanders[0].id))
@@ -224,6 +232,10 @@ test('30 clients may share one campaign, the next cannot take an unused country'
   assert.equal(summary[0].count, 30)
   assert.equal(summary[0].free.length, 0)
   assert.equal(await refuse(last, seat(nations[30].id, code), 'join'), 'Ülke dolu')
+  const switched = await request<Campaign>(first, 'switch', nations[30].id, 'world')
+  assert.equal(switched.country, nations[30].id)
+  assert.equal(switched.room.count, 30)
+  assert.equal(switched.game.players[nations[0].id], undefined)
 })
 
 test('private training pauses the simulation and its recruitment timer together', async (t) => {
@@ -242,4 +254,39 @@ test('private training pauses the simulation and its recruitment timer together'
   await next(a, 'delta')
   assert.ok(g.elapsed > now)
   assert.ok(g.countries.turkey.queue[0].remaining < remaining)
+})
+
+test('a country change keeps the same campaign, rejects occupied seats and invalidates the old socket', async (t) => {
+  const { connect, server } = await harness(t)
+  const token = identity()
+  const first = await connect('Host', token),
+    guest = await connect('Guest')
+  const start = await join(first, { create, country: 'turkey', password: 'pass.1936' })
+  const code = start.room.code
+  await join(guest, { ...seat('germany', code), password: 'pass.1936' })
+  const room = server.rooms.get(code)!
+  assert.equal(await refuse(first, 'germany', 'switch'), 'Ülke dolu')
+  assert.equal(room.game.players.turkey, 'Host')
+  room.game.countries.italy.fallen = true
+  assert.equal(await refuse(first, 'italy', 'switch'), 'Ülke teslim oldu')
+  const switched = await request<Campaign>(first, 'switch', 'france', 'world')
+  assert.equal(switched.country, 'france')
+  assert.equal(switched.room.code, code)
+  assert.equal(switched.room.count, 2)
+  assert.ok(switched.room.free.includes('turkey'))
+  assert.equal(switched.game.countries.turkey.money, 0)
+  assert.ok(switched.game.countries.france.money > 0)
+  assert.ok(!room.seats.has('turkey'))
+  const copy = await connect('New tab', token)
+  const revoked = next(first, 'expired')
+  const latest = await join(copy, { ...seat('spain', code), password: 'pass.1936' })
+  await revoked
+  assert.equal(latest.country, 'spain')
+  assert.equal(latest.room.count, 2)
+  assert.equal(room.game.players.france, undefined)
+  assert.ok(!room.seats.has('france'))
+  assert.equal(room.game.players.spain, 'New tab')
+  assert.equal(await refuse(first, 'greece', 'switch'), 'Geçersiz istek')
+  await request(first, 'leave', undefined, 'left')
+  assert.ok(room.seats.has('spain'))
 })

@@ -5,6 +5,8 @@ export type Region = Point & {
   polygon: Point[]
   neighbors: number[]
   terrain: 'plain' | 'forest' | 'mountain' | 'desert' | 'sea'
+  province?: string
+  towns?: (Point & { name: string })[]
   city?: string
   capital?: boolean
   port?: boolean
@@ -37,6 +39,7 @@ export type Entity = Point & {
 }
 export type Commander = Entity & {
   manual?: boolean
+  regroup?: boolean
   name: string
   level: number
   xp: number
@@ -50,6 +53,8 @@ export type Commander = Entity & {
 }
 export type Unit = Entity & {
   stack?: number
+  squad?: number
+  squadName?: string
   kind: Kind
   hp: number
   morale: number
@@ -122,7 +127,17 @@ export type Game = {
   winners?: string[]
 }
 export type Command =
-  | { type: 'balls'; ids: number[]; order: Order; region?: number; border?: string }
+  | { type: 'squad'; ids: number[]; name: string }
+  | { type: 'disband'; id: number }
+  | {
+      type: 'balls'
+      ids: number[]
+      members?: number[]
+      merge?: boolean
+      order: Order
+      region?: number
+      border?: string
+    }
   | { type: 'split'; id: number; percent: 25 | 50 | 75 }
   | { type: 'embark'; id: number; region: number }
   | { type: 'create'; name: string; region: number }

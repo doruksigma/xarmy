@@ -13,7 +13,7 @@ import {
   Crosshair,
   Wrench,
 } from 'lucide-react'
-import { nation, regions } from './atlas'
+import { nation, provinceLabel, regions } from './atlas'
 import { stats } from './balance'
 import { buildings, kinds, techs } from './contract'
 import type { Building, Kind, Tech } from './contract'
@@ -111,7 +111,7 @@ export default function Economy({ game: g, country, selected, focus, select, lan
       </div>
     )
 
-  const title = (id: number) => regions[id].city ?? label(regions[id].terrain, lang) + ' #' + (id + 1)
+  const title = (id: number) => provinceLabel(id) ?? label(regions[id].terrain, lang) + ' #' + (id + 1)
   const own = regions.filter((r) => g.provinces[r.id].owner === country)
   const unit = stats[kind]
   const possible = mode === 'produce' ? own.filter((r) => !!g.provinces[r.id].build[unit.building]) : own

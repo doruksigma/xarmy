@@ -1,6 +1,7 @@
 import { armyAction, makeCommander } from './army'
 import { regions } from './atlas'
-import { stacks } from './balls-view'
+import { stacks, landBall } from './balls-view'
+import { config } from './balance'
 import type { Command, Game, Unit } from './contract'
 import { atWar } from './diplomacy'
 import { dist, landAt, reachable } from './ground-routes'
@@ -8,7 +9,7 @@ import { navyAction } from './navy'
 import { followStack, prune, splitStack } from './stack-physics'
 
 const invalid = 'Geçersiz birlik veya emir'
-type BallCommand = Extract<Command, { type: 'balls' | 'split' | 'embark' }>
+type BallCommand = Extract<Command, { type: 'balls' | 'split' | 'embark' | 'squad' | 'disband' }>
 type Plan = { groups: Unit[][]; border?: string }
 
 // A theater may have disconnected islands. Never send a unit to a frontier
@@ -62,7 +63,53 @@ function distribute(g: Game, owner: string, groups: Unit[][], guard: boolean, ex
   return plans
 }
 
+// A named formation is a set of real soldiers. It survives changes to
+// city markers and has no physical unit or independent damage of its own.
+function commandGroup(g: Game, owner: string, cmd: Extract<BallCommand, { type: 'squad' | 'disband' }>) {
+  if (cmd.type === 'disband') {
+    if (!Number.isSafeInteger(cmd.id) || cmd.id <= 0) return invalid
+    let found = false
+    for (const u of g.units)
+      if (u.owner === owner && u.squad === cmd.id) {
+        delete u.squad
+        delete u.squadName
+        found = true
+      }
+    return found ? null : invalid
+  }
+  const name = typeof cmd.name === 'string' ? cmd.name.trim() : ''
+  if (!/^[\p{Letter}\p{Number} ._'-]{1,28}$/u.test(name)) return 'Geçersiz ad'
+  if (!Array.isArray(cmd.ids) || !cmd.ids.length) return invalid
+  if (cmd.ids.length > config.capacity) return 'Komutan kapasitesi dolu'
+  const ids = new Set(cmd.ids)
+  const chosen = g.units.filter((u) => u.owner === owner && landBall(u) && ids.has(u.id))
+  if (chosen.length !== cmd.ids.length) return invalid
+  const prior = chosen[0].squad
+  if (
+    prior &&
+    chosen.every((u) => u.squad === prior) &&
+    !g.units.some((u) => u.squad === prior && !ids.has(u.id))
+  )
+    return 'Bu grubun zaten komutanı var'
+  if (g.countries[owner].money < config.commander) return 'Yetersiz para'
+  const key = g.nextId++
+  g.countries[owner].money -= config.commander
+  for (const u of chosen) {
+    u.squad = key
+    u.squadName = name
+  }
+  return null
+}
+
+function setMarker(units: Unit[]) {
+  for (const u of units) {
+    if (units.length === 1) delete u.stack
+    else u.stack = units[0].id
+  }
+}
+
 export function ballAction(g: Game, owner: string, cmd: BallCommand): string | null {
+  if (cmd.type === 'squad' || cmd.type === 'disband') return commandGroup(g, owner, cmd)
   const ids = cmd.type === 'balls' ? cmd.ids : [cmd.id]
   if (!Array.isArray(ids) || !ids.length) return invalid
   const unverified = new Set(ids)
@@ -78,8 +125,39 @@ export function ballAction(g: Game, owner: string, cmd: BallCommand): string | n
   if (chosen.some((group) => group.some((u) => u.commander && inTransit.has(u.commander))))
     return 'Nakliye sürüyor'
   if (cmd.type === 'split') return splitStack(g, chosen[0], cmd.percent)
+  if (
+    cmd.type === 'balls' &&
+    cmd.merge &&
+    (cmd.order !== 'move' ||
+      cmd.members ||
+      chosen.length < 2 ||
+      cmd.region === undefined ||
+      g.provinces[cmd.region]?.owner !== owner ||
+      chosen.some((group) => group[0].region !== cmd.region))
+  )
+    return invalid
+  // A stack may contain troops of several commanders. A selection of
+  // individual IDs is accepted only inside the explicitly targeted stacks.
+  const remainders: { rest: Unit[]; selected: Unit[] }[] = []
+  if (cmd.type === 'balls' && cmd.members !== undefined) {
+    if (!Array.isArray(cmd.members) || !cmd.members.length) return invalid
+    const roster = new Set(cmd.members)
+    if (roster.size !== cmd.members.length) return invalid
+    const missing = new Set(roster)
+    for (let i = 0; i < chosen.length; i++) {
+      const all = chosen[i]
+      const selected = all.filter((u) => missing.delete(u.id))
+      if (!selected.length) return invalid
+      if (selected.length !== all.length) {
+        chosen[i] = selected
+        remainders.push({ rest: all.filter((u) => !roster.has(u.id)), selected })
+      }
+    }
+    if (missing.size) return invalid
+  }
   let plans: Plan[] = [{ groups: chosen }]
-  if (cmd.type === 'balls' && ['guard', 'attack', 'advance'].includes(cmd.order)) {
+  const spread = cmd.type === 'balls' && ['guard', 'attack', 'advance'].includes(cmd.order)
+  if (spread && cmd.type === 'balls') {
     if (cmd.region !== undefined && !landAt(cmd.region)) return invalid
     const regionOwner = cmd.region === undefined ? undefined : g.provinces[cmd.region].owner
     const explicit = cmd.border ?? (regionOwner !== owner ? regionOwner : undefined)
@@ -87,7 +165,13 @@ export function ballAction(g: Game, owner: string, cmd: BallCommand): string | n
     const guard = cmd.order === 'guard'
     if (!guard && (explicit ? !atWar(g, owner, explicit) : !g.wars.some((w) => w.includes(owner))))
       return 'Önce savaş ilan et'
-    plans = distribute(g, owner, chosen, guard, explicit)
+    plans = distribute(
+      g,
+      owner,
+      chosen.flatMap((group) => group.map((unit) => [unit])),
+      guard,
+      explicit,
+    )
     if (!plans.length) return 'Bu hedefe kara yolu yok'
   }
   // Only authority-validated IDs may be detached. The temporary route handles
@@ -96,9 +180,12 @@ export function ballAction(g: Game, owner: string, cmd: BallCommand): string | n
     const members = plan.groups.flat(),
       first = members[0]
     const old = members.map((u) => u.commander)
+    const oldMarkers = members.map((u) => u.stack)
+    for (const group of plan.groups) setMarker(group)
     const saved = g.commanders.slice()
     const c = makeCommander(g, owner, first.region, '')
     c.manual = true
+    if (cmd.type === 'balls' && cmd.merge) c.regroup = true
     c.x = first.x
     c.y = first.y
     for (const u of members) u.commander = c.id
@@ -117,11 +204,20 @@ export function ballAction(g: Game, owner: string, cmd: BallCommand): string | n
       g.commanders = saved
       g.nextId--
       members.forEach((u, i) => {
+        if (oldMarkers[i] === undefined) delete u.stack
+        else u.stack = oldMarkers[i]
         if (old[i] === undefined) delete u.commander
         else u.commander = old[i]
       })
       return error
     }
+  }
+  // Remaining soldiers keep their old standing orders and never follow
+  // the selected half. Old and new leaders must not share a mutable path.
+  for (const { rest: row, selected } of remainders) {
+    if (!plans.some((plan) => plan.groups.some((group) => group.includes(selected[0])))) continue
+    setMarker(row)
+    row[0].path = row[0].path.slice()
   }
   followStack(g)
   return null

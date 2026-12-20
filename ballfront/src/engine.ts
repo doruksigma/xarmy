@@ -93,6 +93,8 @@ export function command(g: Game, id: string, cmd: Command): string | null {
   if (!Object.hasOwn(g.countries, id) || g.countries[id].fallen) return 'Geçersiz ülke'
   if (!cmd || typeof cmd !== 'object') return 'Geçersiz emir'
   switch (cmd.type) {
+    case 'squad':
+    case 'disband':
     case 'balls':
     case 'split':
     case 'embark':

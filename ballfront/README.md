@@ -4,11 +4,13 @@ Avrupa, Türkiye, Kuzey Afrika ve Sovyetler Birliği'nin batısını kapsayan, W
 
 ## Birlikleri yönetme
 
-- Her kara birliği ayrı bir topla başlar. Bir topa dokun veya **Ordu** panelinde **Çoklu seç** ile birkaç top seç.
+- Yeni oyunda başkentteki 10 asker haritada üzerinde **10** yazan tek bir topla temsil edilir. Alttaki şeritte her askerin türü ve canı ayrı görünür. Haritadan veya bu şeritten bir top seç. **Çoklu seç** ile başka topları seçime ekleyebilirsin.
 - **Şehre gönder** ile kendi şehrini hedefle. Varışta şehirde bekleyen dost kara birlikleri tek topta birleşir. Şehirden geçmek birleşme başlatmaz. Birleşen birlikler kendi canlarını korur ve en yavaş birliğin hızında hareket eder.
-- En az iki birlik içeren tek bir top seçip **Böl** düğmesine bas. **%25**, **%50** veya **%75** yeni topa geçecek payı belirler. Kesirler aşağı yuvarlanır ve her iki topta en az bir birlik kalır. Sekiz birlikten %25 ayırırsan yeni topta iki, eskisinde altı birlik olur.
-- Komutan seçili toplara **Sınıra dağıt** ve **Otomatik saldır** emirlerini verir. Belirli bir cephe için haritadaki sınıra dokun. Saldırı için hedef ülkeyle savaşta olmalısın. Diplomasi panelinden gerekçe oluşturup 60 saniye sonra savaş ilan edebilirsin.
+- En az iki birlik içeren tek bir top seçip **Böl** düğmesine bas. **%25**, **%50** veya **%75** yeni topa geçecek payı belirler. Kesirler aşağı yuvarlanır ve her iki topta en az bir birlik kalır. 10 kişilik topta **%50** ile 5 asker seçili kalır. Şimdi bir bölgeye dokunursan sadece o beşli hareket eder. Aynı dost bölgesindeki birkaç topu seçip **Birleştir** ile yeniden toplayabilirsin.
+- **Komutan** kutusunu açarak en fazla 10 seçili askere 250 karşılığında isimli bir komutan atayabilirsin. Aynı asker yalnızca bir komutana bağlıdır. Komutanı seçerek askerlerini tekrar çağırabilirsin. **Sınıra dağıt** ile haritadaki bir sınıra dokun ya da **Tüm sınırlara** bas. Birlikler ayrı mevzilere gider. **Otomatik saldır** savaş hâlindeki cephelerde ilerler. Saldırı için hedef ülkeyle savaşta olmalısın. Diplomasi panelinden gerekçe oluşturup 60 saniye sonra savaş ilan edebilirsin.
 - Kamerayı sürükleyerek veya WASD ile kaydır, tekerlekle ya da iki parmakla yakınlaştır. Q ve E kamerayı döndürür, F başkente götürür, Esc menüyü açar.
+
+Yeni coğrafyanın bölge numaraları önceki haritadan farklıdır. Eski haritadaki maçlar bu sürüme taşınmaz. Profil ve sıralama kayıtları aynı anahtarları kullanır.
 
 ## xarmygames.online kurulumu
 
@@ -26,7 +28,7 @@ npm start
 
 **Hızlı Oyun** ve **Eğitim** tarayıcıdaki Web Worker içinde çalışır. Kayıtlar aynı sekmenin `sessionStorage` alanında tutulur. Sekmeyi kapatınca kayıt kaybolabilir.
 
-**Oyuna Katıl** veya **Sunucu Oluştur** ile çevrim içi oynanır. Özel oda için davet kodunu ve varsa şifreyi paylaş. Site sürümünde komutları Next.js API'si doğrular ve oyun simülasyonunu sunucu istekleriyle ilerletir.
+**Oyuna Katıl** veya **Sunucu Oluştur** ile çevrim içi oynanır. **Menü** içinde **Ülke seç** listesinden boş bir ülkeyi seç ve **Ülke değiştir** düğmesine bas. Sefer devam eder ve önceki ülkeyi yapay zekâ devralır. Özel oda için davet kodunu ve varsa şifreyi paylaş. Site sürümünde komutları Next.js API'si doğrular ve oyun simülasyonunu sunucu istekleriyle ilerletir.
 
 Vercel gibi birden fazla sunucu örneği çalıştıran ortamlarda ortak oda ve profil verileri için aşağıdaki değişken çiftlerinden birini sunucuda tanımla.
 

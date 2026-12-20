@@ -34,6 +34,7 @@ import {
   X,
 } from 'lucide-react'
 import Scene from './Scene'
+import CountrySwitch from './CountrySwitch'
 import { Icon, Dialog, Flag, SettingsView } from './Base'
 import { Army, CommandDeck } from './Command'
 import Diplomacy from './DiplomacyPanel'
@@ -45,7 +46,7 @@ import { stacks, landBall } from './balls-view'
 import { send, set, socket, toast, useStore } from './store'
 import type { Aim, Common } from './panels'
 import { label, tr } from './labels'
-import { nation, nations, regions } from './atlas'
+import { nation, nations, regions, provinceLabel } from './atlas'
 import { air, type Layer, type Order, type Point, type SceneProps } from './contract'
 import { date, type Campaign } from './protocol'
 import { config } from './balance'
@@ -141,6 +142,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     [selected, select] = useState(capital),
     [landingId, setLandingId] = useState<number>(),
     [multiple, setMultiple] = useState(false),
+    [squad, setSquad] = useState<number>(),
     [chosen, setChosen] = useState<number[]>([])
   const [target, setTarget] = useState<Aim>(),
     [aim, setAim] = useState<Order>(),
@@ -156,15 +158,30 @@ export default function Battle({ game: g, country, room }: Campaign) {
     [settings, setup] = useState(false)
   const groups = useMemo(() => stacks(g, country), [g.units, country])
   const membership = new Set(chosen)
-  const selectedGroups = groups.filter((row) => row.some((u) => membership.has(u.id)))
-  const troopIds = selectedGroups.map((row) => row[0].id)
+  // A named command may cover only part of a city's visible stack. Keep the
+  // actual selected members distinct from the map markers used to target it.
+  const markers = groups.filter((row) =>
+    row.some((u) => (squad === undefined ? membership.has(u.id) : u.squad === squad)),
+  )
+  const troopIds = markers.map((row) => row[0].id)
+  const selectedGroups =
+    squad === undefined ? markers : markers.map((row) => row.filter((u) => u.squad === squad))
   const allIds = selectedGroups.flatMap((row) => row.map((u) => u.id))
-  const hasTroops = troopIds.length > 0 && !panel && !target
-  // One selection per visible ball. A merged group should split back into
-  // independent selections, not keep its former multi-select membership.
+  const showDeck = groups.length > 0 && !panel && !target
+  const hasTroops = troopIds.length > 0 && showDeck
+  // Keep the real IDs selected during a frontier deployment, even while
+  // awaiting the frame in which one city marker becomes several soldiers.
+  // Explicit splits pin only the leader of the requested first portion.
   useEffect(() => {
-    if (chosen.length !== troopIds.length || chosen.some((id, i) => id !== troopIds[i])) setChosen(troopIds)
-  }, [g.units, chosen])
+    if (squad !== undefined) {
+      if (!troopIds.length) setSquad(undefined)
+      return
+    }
+    if (!chosen.length) return
+    const living = new Set(allIds)
+    const next = chosen.filter((id) => living.has(id))
+    if (next.length !== chosen.length) setChosen(next)
+  }, [g.units, chosen, squad])
   const place = regions[selected],
     p = g.provinces[selected]
   const focusRegion = (id: number) =>
@@ -190,6 +207,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     open(undefined)
     setLandingId(undefined)
     setChosen([])
+    setSquad(undefined)
     setMultiple(false)
     setIds([])
     setAim(undefined)
@@ -202,10 +220,16 @@ export default function Battle({ game: g, country, room }: Campaign) {
     if (x) select(x.region)
     setChosen(selection)
   }
+  function chooseSquad(id: number, region: number) {
+    clear()
+    select(region)
+    setSquad(id)
+  }
   function split(percent: 25 | 50 | 75) {
     if (selectedGroups.length !== 1 || selectedGroups[0].length < 2) return
     setAim(undefined)
     setMultiple(false)
+    setSquad(undefined)
     setChosen([troopIds[0]])
     send({ type: 'split', id: troopIds[0], percent })
   }
@@ -214,7 +238,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     if (k === panel) return
     if (k === 'chat') seen(chat.at(-1)?.id || 0)
     if (!['diplomacy', 'region'].includes(k) && p.owner !== country) select(capital)
-    if (k === 'navy') setLandingId(troopIds[0])
+    if (k === 'navy' && markers[0]?.length === selectedGroups[0]?.length) setLandingId(troopIds[0])
     open(k)
   }
   function dialog(v: boolean) {
@@ -238,16 +262,32 @@ export default function Battle({ game: g, country, room }: Campaign) {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [menu, paused, capital])
-  function order(a: Order, region?: number) {
+  const members = squad === undefined ? undefined : allIds
+  function deploy(region?: number, border?: string) {
     if (!hasTroops) return
+    if (squad === undefined) setChosen(allIds)
+    send({ type: 'balls', ids: troopIds, members, order: 'guard', region, border })
+    setAim(undefined)
     setMultiple(false)
-    if (a === 'move' && region === undefined) {
+  }
+  function order(a: Order, region?: number) {
+    if (!showDeck) return
+    const all = hasTroops ? troopIds : groups.map((row) => row[0].id)
+    if (!hasTroops) {
+      if (a !== 'guard' && a !== 'attack') return
+      choose(all)
+    }
+    setMultiple(false)
+    if ((a === 'move' && region === undefined) || a === 'guard') {
       setAim(aim === a ? undefined : a)
       return
     }
     setAim(undefined)
     if (region !== undefined) select(region)
-    send({ type: 'balls', ids: troopIds, order: a, region })
+    if (squad === undefined && (a === 'attack' || a === 'advance')) {
+      setChosen(hasTroops ? allIds : groups.flatMap((row) => row.map((unit) => unit.id)))
+    }
+    send({ type: 'balls', ids: all, members, order: a, region })
   }
   function point(id: number, border?: string) {
     const next = g.provinces[id]
@@ -260,11 +300,18 @@ export default function Battle({ game: g, country, room }: Campaign) {
       return
     }
     if (hasTroops) {
-      if (aim === 'move' || (!border && next.owner === country)) order('move', id)
-      else if (border || (next.owner && next.owner !== country)) {
-        send({ type: 'balls', ids: troopIds, order: 'guard', region: id, border: border || next.owner })
-        setMultiple(false)
-      } else toast(t('Bir kara bölgesi seç', 'Choose a land province'))
+      if (aim !== 'move' && (border || (next.owner && next.owner !== country))) {
+        deploy(id, border || next.owner)
+      } else if (aim === 'guard') {
+        const nearby = new Set(
+          regions[id].neighbors
+            .map((n) => g.provinces[n].owner)
+            .filter((owner) => owner && owner !== country),
+        )
+        if (next.owner === country && nearby.size === 1) deploy(id, Array.from(nearby)[0])
+        else toast(t('Vurgulanan sınıra dokun', 'Tap a highlighted border'))
+      } else if (aim === 'move' || next.owner === country) order('move', id)
+      else toast(t('Bir kara bölgesi seç', 'Choose a land province'))
       return
     }
     if (next.owner && next.owner !== country) {
@@ -282,6 +329,13 @@ export default function Battle({ game: g, country, room }: Campaign) {
           : 'region',
     )
   }
+  function pickBall(head: number) {
+    if (multiple && hasTroops && squad === undefined) {
+      const next = troopIds.includes(head) ? troopIds.filter((n) => n !== head) : [...troopIds, head]
+      if (!next.length) clear()
+      else setChosen(next)
+    } else choose([head])
+  }
   function unit(id: number) {
     const u = g.units.find((x) => x.id === id)
     if (!u) return
@@ -291,13 +345,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     }
     if (landBall(u)) {
       const row = groups.find((group) => group.some((m) => m.id === u.id))
-      if (!row) return
-      const head = row[0].id
-      if (multiple && hasTroops) {
-        const next = troopIds.includes(head) ? troopIds.filter((n) => n !== head) : [...troopIds, head]
-        if (!next.length) clear()
-        else setChosen(next)
-      } else choose([head])
+      if (row) pickBall(row[0].id)
       return
     }
     const mode = air.some((k) => k === u.kind) ? 'air' : 'navy'
@@ -321,21 +369,23 @@ export default function Battle({ game: g, country, room }: Campaign) {
 
   const instruction = target
     ? t('Hedef bölgeyi seç', 'Select a target region')
-    : aim === 'move'
-      ? t('Gidilecek bölgeyi seç', 'Choose destination')
-      : multiple && hasTroops
-        ? t('Toplara dokunarak seçimi değiştir', 'Tap balls to change selection')
-        : undefined
+    : aim === 'guard'
+      ? t('Sınır seç', 'Choose a border')
+      : aim === 'move'
+        ? t('Gidilecek bölgeyi seç', 'Choose destination')
+        : multiple && hasTroops
+          ? t('Toplara dokunarak seçimi değiştir', 'Tap balls to change selection')
+          : undefined
   const progress = g.provinces.find((x) => x.attacker === country || (x.owner === country && x.attacker))
   const training = [
-    [hasTroops, t('Bir askere dokun veya Ordu listesinden seç.', 'Tap a soldier or select one in Army.')],
+    [
+      hasTroops,
+      t('Alt çubuktan veya haritadan asker seç.', 'Pick a soldier from the bottom bar or the map.'),
+    ],
     [allIds.length >= 2, t('Tümü ile kara kuvvetlerini seç.', 'Use All to select ground troops.')],
     [
       g.commanders.some((x) => x.owner === country && x.border),
-      t(
-        'Sınıra dağıt ile askerleri sınırlarına gönder.',
-        'Use Deploy to borders to send troops to the frontier.',
-      ),
+      t('Sınıra dağıt emrini ver ve bir sınır seç.', 'Use Deploy to borders and choose a frontier.'),
     ],
     [
       !!me.queue.length || !!me.stats.produced,
@@ -356,7 +406,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     if (tutorial && lesson < training.length && training[lesson][0]) learn(lesson + 1)
   }, [lesson, g, chosen])
   return (
-    <main className={'battle ' + (panel ? 'hasPanel ' : '') + (hasTroops ? 'hasDeck ' : '')}>
+    <main className={'battle ' + (panel ? 'hasPanel ' : '') + (showDeck ? 'hasDeck ' : '')}>
       <Scene
         game={g}
         mode="play"
@@ -503,10 +553,17 @@ export default function Battle({ game: g, country, room }: Campaign) {
             </button>
           )}
           {instruction && (
-            <button className="gold" onClick={clear}>
-              {instruction}
-              <X />
-            </button>
+            <div className="aimOrders">
+              <button className="gold" onClick={aim === 'guard' ? () => setAim(undefined) : clear}>
+                {instruction}
+                <X />
+              </button>
+              {aim === 'guard' && (
+                <button className="success" onClick={() => deploy()}>
+                  {t('Tüm sınırlara', 'All borders')}
+                </button>
+              )}
+            </div>
           )}
           {g.settlements.some((s) => s.loser === country) && (
             <b>{t('Barış konferansında karar bekleniyor.', 'Waiting for the peace conference.')}</b>
@@ -625,7 +682,10 @@ export default function Battle({ game: g, country, room }: Campaign) {
               </>
             ) : (
               <>
-                <h3>{place.city || '#' + (selected + 1)}</h3>
+                <h3>{provinceLabel(selected) || '#' + (selected + 1)}</h3>
+                {place.city && place.province && place.city !== place.province && (
+                  <small>{place.province}</small>
+                )}
                 <div>
                   {p.owner && nation[p.owner][lang]} · {label(place.terrain, lang)}
                 </div>
@@ -652,11 +712,37 @@ export default function Battle({ game: g, country, room }: Campaign) {
           </div>
         </aside>
       )}
-      {hasTroops && (
+      {showDeck && (
         <CommandDeck
           {...common}
           groups={groups}
           selectedGroups={selectedGroups}
+          pickBall={pickBall}
+          chooseSquad={chooseSquad}
+          squad={squad}
+          fullStack={markers.length === 1 && markers[0].length === allIds.length}
+          merge={
+            squad === undefined &&
+            troopIds.length > 1 &&
+            markers.every((row) => row[0].region === markers[0][0].region) &&
+            g.provinces[markers[0][0].region].owner === country
+              ? () => {
+                  setAim(undefined)
+                  setMultiple(false)
+                  send({
+                    type: 'balls',
+                    ids: troopIds,
+                    order: 'move',
+                    region: markers[0][0].region,
+                    merge: true,
+                  })
+                }
+              : undefined
+          }
+          dismissAim={() => {
+            setAim(undefined)
+            setMultiple(false)
+          }}
           aim={aim}
           close={clear}
           order={order}
@@ -704,6 +790,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
                 <Play />
                 {t('Devam et', 'Resume')}
               </button>
+              <CountrySwitch />
               <button onClick={() => setup(true)}>{t('Ayarlar', 'Settings')}</button>
               <button onClick={exit} className="danger">
                 <LogOut />

@@ -6,6 +6,8 @@ import type { Game, Command } from './contract'
 import { command, createGame, step } from './engine'
 import { dist } from './ground-routes'
 import { birth } from './economy'
+import { claimGarrison } from './garrison'
+import { config } from './balance'
 import { visionFor } from './vision'
 
 const owner = 'turkey',
@@ -117,8 +119,10 @@ test('reinforcements enter a friendly city stack without a ten soldier cap, inva
   assert.ok(!plane.stack)
   act(g, { type: 'balls', order: 'guard', ids: [id], border: 'bulgaria' })
   step(g, 30)
-  const units = own(g)[0]
-  assert.ok(units.every((u) => u.region !== home && dist(u, units[0]) === 0))
+  const units = own(g).flat()
+  assert.equal(own(g).length, 12)
+  assert.ok(units.every((u) => u.region !== home && u.stack === undefined))
+  assert.ok(new Set(units.map((u) => [u.x, u.y].join())).size === 12)
 })
 test('land units embark without a commander ID, then land and capture at hostile coast', () => {
   const g = game()
@@ -134,4 +138,95 @@ test('land units embark without a commander ID, then land and capture at hostile
   assert.ok(!own(g).flat().includes(u))
   step(g, 40)
   assert.equal(g.provinces[dest].owner, owner)
+})
+
+test('a commander can dispatch the selected five from a city of ten without moving the other five', () => {
+  const g = game()
+  claimGarrison({ game: g }, owner)
+  const everyone = own(g)[0],
+    ids = everyone.map((u) => u.id)
+  const before = everyone.map((u) => [u.id, u.kind, u.hp])
+  assert.equal(everyone.length, 10)
+  act(g, { type: 'split', id: ids[0], percent: 50 })
+  const first = ids.slice(0, 5),
+    rest = ids.slice(5)
+  const balance = g.countries[owner].money
+  act(g, { type: 'squad', ids: first, name: '1. Ordu' })
+  const squad = everyone[0].squad!
+  assert.ok(squad > 0)
+  assert.equal(g.countries[owner].money, balance - config.commander)
+  assert.ok(command(g, owner, { type: 'squad', ids: first, name: '2. Ordu' }))
+  act(g, { type: 'balls', ids: [first[0]], order: 'move', region: city })
+  step(g, 20)
+  assert.ok(everyone.slice(0, 5).every((u) => u.region === city && u.squad === squad))
+  assert.ok(everyone.slice(5).every((u) => u.region === home && !u.squad))
+  act(g, { type: 'balls', ids: [first[0]], order: 'move', region: home })
+  step(g, 20)
+  assert.equal(own(g)[0].length, 10)
+  assert.deepEqual(
+    own(g)[0].map((u) => [u.id, u.kind, u.hp]),
+    before,
+  )
+  const unchanged = structuredClone(g)
+  assert.ok(command(g, owner, { type: 'balls', ids: [first[0]], members: [-7], order: 'guard' }))
+  assert.ok(
+    command(g, owner, {
+      type: 'balls',
+      ids: [first[0]],
+      members: first,
+      order: 'move',
+      region: nation.germany.capital,
+    }),
+  )
+  assert.deepEqual(g, unchanged)
+  act(g, { type: 'balls', ids: [first[0]], members: first, order: 'guard', border: 'bulgaria' })
+  step(g, 42)
+  assert.deepEqual(
+    own(g)
+      .map((row) => row.length)
+      .sort(),
+    [1, 1, 1, 1, 1, 5],
+  )
+  const stay = own(g).find((row) => row.length === 5)!
+  assert.deepEqual(
+    stay.map((u) => u.id),
+    rest,
+  )
+  assert.ok(stay.every((u) => u.region === home))
+  assert.ok(everyone.slice(0, 5).every((u) => u.region !== home && !u.stack && u.squad === squad))
+  assert.ok(command(g, 'greece', { type: 'disband', id: squad }))
+  act(g, { type: 'disband', id: squad })
+  assert.ok(everyone.every((u) => !u.squad && !u.squadName))
+})
+test('manual rendezvous joins only chosen markers, and commands reject foreign and excess members', () => {
+  const g = game()
+  claimGarrison({ game: g }, owner)
+  const brigade = own(g)[0]
+  const id = brigade[0].id
+  const ids = brigade.map((u) => u.id)
+  const enemy = stacks(g, 'greece')[0][0].id
+  assert.ok(command(g, owner, { type: 'squad', ids: [id, enemy], name: 'A' }))
+  assert.equal(
+    command(g, owner, { type: 'squad', ids: [...ids, enemy], name: 'A' }),
+    'Komutan kapasitesi dolu',
+  )
+  act(g, { type: 'squad', ids, name: '1. Ordu' })
+  act(g, { type: 'split', id, percent: 50 })
+  act(g, { type: 'split', id, percent: 50 })
+  const [a, b, other] = own(g)
+  act(g, { type: 'balls', ids: [a[0].id, b[0].id], order: 'move', region: home, merge: true })
+  step(g, 4)
+  assert.deepEqual(
+    own(g).map((row) => row.length),
+    [5, 5],
+  )
+  assert.deepEqual(
+    own(g)[1].map((u) => u.id),
+    other.map((u) => u.id),
+  )
+  assert.ok(
+    own(g)
+      .flat()
+      .every((u) => u.squad === brigade[0].squad),
+  )
 })

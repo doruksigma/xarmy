@@ -4,23 +4,28 @@ import { promisify } from 'node:util'
 import type { Server as Http } from 'node:http'
 import { nations } from '../src/atlas'
 import { config } from '../src/balance'
-import type { Game } from '../src/contract'
 import type { Chat, RoomInfo } from '../src/protocol'
 import { command, createGame, step } from '../src/engine'
 import { visionFor } from '../src/vision'
+import { claimGarrison, type GarrisonHistory } from '../src/garrison'
 import type { repository } from './db'
 import { changes } from './delta'
 import { action, admission, message, name, filter } from './schema'
 const key = promisify(scrypt)
-type Seat = { user: string; socket?: Socket; until: number; delta: ReturnType<typeof changes> }
-type Room = {
+type Seat = {
+  revoke: () => void
+  user: string
+  socket?: Socket
+  until: number
+  delta: ReturnType<typeof changes>
+}
+type Room = GarrisonHistory & {
   id: string
   code: string
   name: string
   training: boolean
   private: boolean
   lock?: Buffer
-  game: Game
   seats: Map<string, Seat>
   empty: number
   chat: (Chat & { author: string; audience: Set<string> })[]
@@ -137,12 +142,45 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
     const take = (room: Room, c: string) => {
       country = c
       r = room
-      const seat = { user, socket, until: 0, delta: changes() }
+      const seat = {
+        user,
+        socket,
+        until: 0,
+        delta: changes(),
+        revoke: () => {
+          // Disconnected reservations have no active socket to revoke.
+          if (r !== room || country !== c || room.seats.get(c)?.socket !== socket) return
+          leave(false)
+          socket.emit('expired')
+        },
+      }
       r.seats.set(c, seat)
       r.game.players[c] = player
       sync(room, c, seat)
       socket.emit('paused', room.paused)
     }
+    const transfer = (room: Room, target: string) => {
+      const prior = [...room.seats].find(([, s]) => s.user === user)
+      if (room.done) return err('Oyun sona erdi')
+      if (!Object.hasOwn(room.game.countries, target)) return err('Geçersiz ülke')
+      if (room.game.countries[target].fallen) return err('Ülke teslim oldu')
+      if ((room.seats.has(target) && prior?.[0] !== target) || (!prior && room.seats.size >= config.players))
+        return err('Ülke dolu')
+      if (prior) {
+        const [old, s] = prior
+        if (s.socket !== socket) s.revoke()
+        if (room.training && old !== target) room.paused = false
+        room.seats.delete(old)
+        delete room.game.players[old]
+        if (old !== target) for (const m of room.chat) m.audience.delete(user)
+      }
+      if (prior?.[0] !== target) claimGarrison(room, target)
+      take(room, target)
+    }
+    socket.on('switch', (target) => {
+      if (!r || joining || typeof target !== 'string') return err('Geçersiz istek')
+      transfer(r, target)
+    })
     socket.on('disconnect', () => leave(true))
     socket.on('pingTime', (cb) => {
       if (typeof cb === 'function') cb()
@@ -170,7 +208,11 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
     })
     socket.on('join', async (value) => {
       const a = admission.safeParse(value)
-      if (!a.success || joining || r) return err('Geçersiz istek')
+      if (!a.success || joining || (a.data.code && a.data.create)) return err('Geçersiz istek')
+      if (r) {
+        if (a.data.create || (a.data.code && r.code !== a.data.code)) return err('Geçersiz istek')
+        return transfer(r, a.data.country)
+      }
       if (Date.now() < notBefore) return err('Biraz bekle')
       joining = true
       try {
@@ -228,9 +270,7 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
             return err('Şifre hatalı')
         }
         if (!socket.connected || rooms.get(room.code) !== room) return
-        if ([...room.seats.values()].some((s) => s.user === user)) return err('Zaten oyundasın')
-        if (!summary(room).free.includes(c)) return err('Ülke dolu')
-        take(room, c)
+        transfer(room, c)
       } catch (e) {
         console.error(e)
         err('Geçersiz istek')

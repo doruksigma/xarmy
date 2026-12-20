@@ -4,13 +4,15 @@ import type { Command, Difficulty, Game } from './contract'
 import { command, createGame, step } from './engine'
 import type { Campaign, Patch, RoomInfo } from './protocol'
 import { visionFor } from './vision'
+import { claimGarrison, type GarrisonHistory } from './garrison'
 
 // Private sessions run entirely in this worker. No local state or results are
 // accepted by the multiplayer service. Only a save includes the AI's full state.
-type Snapshot = Pick<Campaign, 'game' | 'country' | 'room'> & { paused: boolean }
+type Snapshot = GarrisonHistory & Pick<Campaign, 'country' | 'room'> & { paused: boolean }
 type Request =
   | { op: 'start'; name: string; country: string; difficulty: Difficulty; training: boolean }
   | { op: 'cmd'; data: Command }
+  | { op: 'switch'; data: string }
   | { op: 'resume'; data: Snapshot }
   | { op: 'save' | 'pause' | 'resync' }
 
@@ -137,7 +139,9 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
       count: 1,
       free: [],
     }
-    return open({ game, country: req.country, room, paused: false })
+    const fresh = { game, country: req.country, room, paused: false }
+    claimGarrison(fresh, req.country)
+    return open(fresh)
   }
   if (req.op === 'resume') {
     try {
@@ -149,6 +153,18 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
   }
   const s = session
   if (!s) return
+  if (req.op === 'switch') {
+    if (!Object.hasOwn(nation, req.data)) return emit('notice', 'Geçersiz ülke')
+    if (s.game.winners) return emit('notice', 'Oyun sona erdi')
+    if (s.game.countries[req.data].fallen) return emit('notice', 'Ülke teslim oldu')
+    const player = s.game.players[s.country]
+    delete s.game.players[s.country]
+    s.country = req.data
+    claimGarrison(s, s.country)
+    s.game.players[s.country] = player
+    s.paused = false
+    return open(s)
+  }
   if (req.op === 'save') return save(s)
   if (req.op === 'resync') return world(s)
   if (req.op === 'pause') {

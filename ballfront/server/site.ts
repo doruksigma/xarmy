@@ -4,8 +4,8 @@ import { z } from 'zod'
 import { nations } from '../src/atlas'
 import { config } from '../src/balance'
 import { command, createGame, step } from '../src/engine'
-import type { Game } from '../src/contract'
 import { visionFor } from '../src/vision'
+import { claimGarrison, type GarrisonHistory } from '../src/garrison'
 import type { Chat, Player, RoomInfo } from '../src/protocol'
 import { pack, type Reply } from '../src/site-protocol'
 import { action, admission, message, name, filter } from './schema'
@@ -16,26 +16,49 @@ import { transact } from './site-storage'
 const envelope = z.strictObject({
   token: z.string().regex(/^[0-9a-f]{64}$/),
   name: z.string().max(28),
-  op: z.enum(['join', 'sync', 'resume', 'cmd', 'say', 'report', 'profile', 'rank', 'leave', 'rooms']),
+  op: z.enum([
+    'join',
+    'switch',
+    'sync',
+    'resume',
+    'cmd',
+    'say',
+    'report',
+    'profile',
+    'rank',
+    'leave',
+    'rooms',
+  ]),
   code: z
     .string()
     .regex(/^[0-9A-F]{6}$/)
     .optional(),
   rid: z.string().regex(/^[0-9a-f]{24}$/),
+  lease: z
+    .string()
+    .regex(/^[0-9a-f]{24}$/)
+    .optional(),
   after: z.int().min(0).optional(),
   data: z.unknown().optional(),
 })
 type Input = z.infer<typeof envelope>
-type Seat = { user: string; name: string; seen: number; sent: number; requests: string[] }
+type Seat = {
+  user: string
+  name: string
+  seen: number
+  sent: number
+  requests: string[]
+  lease?: string
+  chatFrom: number
+}
 type Entry = Chat & { user: string; audience: string[] }
-type Room = {
+type Room = GarrisonHistory & {
   id: string
   code: string
   name: string
   private: boolean
   lock?: string
   seats: Record<string, Seat>
-  game: Game
   clock: number
   listed: number
   chat: Entry[]
@@ -136,15 +159,42 @@ function handle(r: Room, input: Input, user: string, nick: string, now: number, 
   const op = input.op
   const denied = (notice: string) => ({ reply: fail(notice) })
   const current = Object.keys(r.seats).find((c) => r.seats[c].user === user)
-  if (joining && current && joining !== current) return denied('Zaten oyundasın')
+  const prior = current && r.seats[current]
+  const g = r.game
+  if (op === 'switch') {
+    if (typeof input.data !== 'string' || !Object.hasOwn(g.countries, input.data))
+      return denied('Geçersiz ülke')
+    joining = input.data
+  }
+  // A seat moves in one CAS transaction. Validate the target before releasing
+  // the old country. A delayed request from a replaced tab cannot control it.
+  const retry = op === 'switch' && current === joining && prior && prior.lease === input.rid
+  if (op !== 'join' && (!prior || (prior.lease !== input.lease && !retry))) {
+    return { reply: { expired: true } }
+  }
   const id = joining || current
   if (!id) return { reply: { expired: true } }
-  if (!current) {
-    if (!info(r).free.includes(id)) return denied('Ülke dolu')
-    r.seats[id] = { user, name: nick, seen: now, sent: 0, requests: [] }
+  if (joining && !retry) {
+    if (g.winners) return denied('Oyun sona erdi')
+    if (g.countries[id].fallen) return denied('Ülke teslim oldu')
+    if (id !== current && (r.seats[id] || (!current && Object.keys(r.seats).length >= config.players)))
+      return denied('Ülke dolu')
+    if (current && current !== id) {
+      delete r.seats[current]
+      delete g.players[current]
+    }
+    if (id !== current) claimGarrison(r, id)
+    r.seats[id] = {
+      user,
+      name: nick,
+      seen: now,
+      sent: prior ? prior.sent : 0,
+      requests: [],
+      chatFrom: prior && current === id ? prior.chatFrom : r.msg,
+      lease: input.lease && op === 'switch' ? input.rid : input.lease,
+    }
   }
-  const seat = r.seats[id],
-    g = r.game
+  const seat = r.seats[id]
   const beat = now - seat.seen >= 4000
   if (beat || op !== 'sync') seat.seen = now
   g.players[id] = seat.name
@@ -180,7 +230,9 @@ function handle(r: Room, input: Input, user: string, nick: string, now: number, 
       r.chat = r.chat.slice(-70)
     }
     if (op === 'report') {
-      const m = r.chat.find((m) => m.id === input.data && m.user !== user && m.audience.includes(user))
+      const m = r.chat.find(
+        (m) => m.id === input.data && m.id > seat.chatFrom && m.user !== user && m.audience.includes(user),
+      )
       if (!m) return invalidChange()
       res.report = m
       res.reply.notice = 'Bildirildi'
@@ -197,7 +249,7 @@ function handle(r: Room, input: Input, user: string, nick: string, now: number, 
   res.reply.country = id
   res.reply.game = pack(visionFor(g, id))
   res.reply.chat = r.chat
-    .filter((m) => m.id > (input.after ?? 0) && m.audience.includes(user))
+    .filter((m) => m.id > Math.max(seat.chatFrom, input.after ?? 0) && m.audience.includes(user))
     .map(({ id, from, channel, name, text }) => ({ id, from, channel, name, text }))
   res.write = op !== 'sync' || beat || !!res.listing
   return res

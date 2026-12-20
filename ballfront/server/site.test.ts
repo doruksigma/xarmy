@@ -27,7 +27,10 @@ test(
       password: 'abc',
     })
     code = first.room!.code
-    assert.equal(own(first).length, 10)
+    assert.deepEqual(
+      own(first).map((s) => s.length),
+      [10],
+    )
     assert.equal(first.game!.countries.greece.money, 0)
     assert.equal(
       (await send(guest, 'rooms')).rooms!.some((r) => r.code === code),
@@ -60,5 +63,68 @@ test(
     assert.ok((await send(guest, 'leave')).left)
     assert.equal((await send(guest, 'sync')).expired, true)
     assert.ok((await send(host, 'leave')).left)
+  },
+)
+
+test(
+  'changing country atomically releases the previous seat to AI even in a password protected room',
+  { skip: sharedStorage },
+  async () => {
+    let code: string | undefined
+    const token = nonce(32),
+      lease = nonce()
+    const host = (op: string, data?: unknown, session = lease, rid = nonce()) =>
+      siteRequest({ token, name: 'Host', op, rid, lease: session, code, data })
+    const first = await host('join', {
+      country: 'turkey',
+      create: { name: 'Oda', difficulty: 'normal', private: true },
+      password: 'sifre',
+    })
+    code = first.room!.code
+    const joining = { code, country: 'germany', password: 'sifre' }
+    const guest = { name: 'Guest', token: nonce(32), code, op: 'join', rid: nonce(), data: joining }
+    assert.equal((await siteRequest(guest)).room?.count, 2)
+    assert.equal((await host('switch', 'germany')).notice, 'Ülke dolu')
+    assert.equal((await host('switch', 'constructor')).notice, 'Geçersiz ülke')
+    assert.equal(
+      (await host('join', { ...joining, country: 'italy', password: 'bad' })).notice,
+      'Şifre hatalı',
+    )
+    assert.equal((await host('resume')).country, 'turkey')
+    await host('say', { text: 'Eski ittifak', channel: 'ally' })
+    const newId = nonce()
+    const moved = await host('switch', 'france', lease, newId)
+    assert.equal(moved.country, 'france')
+    assert.equal(moved.room?.count, 2)
+    assert.equal(moved.room?.code, code)
+    assert.ok(moved.room?.free.includes('turkey'))
+    assert.equal(moved.game!.players.turkey, undefined)
+    assert.equal(moved.game!.players.france, 'Host')
+    assert.equal(moved.game!.countries.turkey.money, 0)
+    assert.ok(moved.game!.countries.france.money > 0)
+    assert.deepEqual(moved.chat, [])
+    assert.equal(
+      (await host('switch', 'france', lease, newId)).country,
+      'france',
+      'a retried request is safe',
+    )
+    assert.equal((await host('leave')).expired, true)
+    assert.equal((await host('switch', 'spain')).expired, true)
+    assert.equal((await host('resume', undefined, newId)).country, 'france')
+    const browserId = nonce()
+    const browser = await host('join', { ...joining, country: 'spain' }, browserId)
+    assert.equal(browser.country, 'spain')
+    assert.equal(browser.room?.count, 2)
+    assert.equal(browser.game!.players.france, undefined)
+    assert.equal((await host('sync', undefined, newId)).expired, true)
+    assert.equal((await host('resume', undefined, browserId)).country, 'spain')
+    const reclaim = await siteRequest({
+      ...guest,
+      token: nonce(32),
+      rid: nonce(),
+      data: { ...joining, country: 'turkey' },
+    })
+    assert.equal(reclaim.country, 'turkey')
+    assert.equal(reclaim.room!.count, 3)
   },
 )

@@ -50,12 +50,12 @@ test('remote conflicts retry from new snapshot and compress payload, version and
     const cmd = JSON.parse(String(init.body))
     const respond = (result: unknown) => Response.json({ result })
     if (cmd[0] === 'HMGET') {
-      assert.deepEqual(cmd, ['HMGET', 'xarmy:ballfront:v1:room:alpha', 'rev', 'state'])
+      assert.deepEqual(cmd, ['HMGET', 'xarmy:ballfront:v2:room:alpha', 'rev', 'state'])
       return respond([version, payload])
     }
     assert.equal(cmd[0], 'EVAL')
     assert.equal(cmd[2], 1)
-    assert.equal(cmd[3], 'xarmy:ballfront:v1:room:alpha')
+    assert.equal(cmd[3], 'xarmy:ballfront:v2:room:alpha')
     assert.equal(cmd[7], 180)
     if (cmd[4] !== (version ?? '')) {
       retries++

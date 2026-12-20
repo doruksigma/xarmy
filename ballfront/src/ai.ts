@@ -5,6 +5,7 @@ import type { Building, Command, Game, Kind, Region, Unit } from './contract'
 import { allied, atWar, opponents } from './diplomacy'
 import { aiNavy } from './navy'
 import { sight } from './vision'
+import { releaseForAI } from './garrison'
 
 type Action = (cmd: Command) => string | null
 const profiles = {
@@ -290,6 +291,7 @@ export function aiStep(g: Game, dt: number, dispatch: (g: Game, id: string, cmd:
     for (const pending of [...g.settlements])
       if (pending.winner === id) act({ type: 'settle', target: pending.loser, deal: 'annex' })
     const intel = inspect(g, id)
+    releaseForAI(intel.forces)
     relations(g, id, intel, round + (index % 10), act)
     spend(g, id, intel, round + index, act)
     deploy(g, id, intel, round, act)

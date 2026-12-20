@@ -29,7 +29,7 @@ function App() {
   }, [session, paused])
   return (
     <>
-      {session ? <Battle key={session.room.code} {...session} /> : <Menu />}
+      {session ? <Battle key={session.room.code + ':' + session.country} {...session} /> : <Menu />}
       {toast && (
         <div role="status" className="toast">
           {translate(toast, lang)}

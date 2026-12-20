@@ -116,8 +116,8 @@ dardanelles = LineString(channel[:4])
 channel += [(103.37,96.90),(103.158,97.73),(103.047,98.38),(102.86,99.14),(102.75,99.83)]
 channel += suez + [(59.65,18.927),(59.95,18.976),(60.341,19.384),(60.575,19.42),(61.313,19.226)]
 def sites(shapes):
-    # Variable-radius blue-noise sampling, followed by clipped Voronoi
-    # partitioning. City positions provide fixed sites for the major cities.
+    # Retain the original placement of navigable sea cells. Land samples
+    # in this pass are discarded after coast reconciliation.
     land = sh.union_all(list(shapes.values()),grid_size=EPS)
     sh.prepare(land)
     points, cities = [], []
@@ -164,7 +164,7 @@ def sites(shapes):
         place(*p,0)
     return points,cities
 
-def tessellate(shapes):
+def navigation_mesh(shapes):
     points,cities = sites(shapes)
     # Node the entire overlay once so a shared edge has exactly identical
     # coordinates on both its owners, even at triple junctions and shorelines.
@@ -189,7 +189,7 @@ def tessellate(shapes):
     if len(pieces)!=len(polygons):
         pieces=list(polygonize(sh.union_all(layers,grid_size=EPS)))
     owners = [owner(p) for p in pieces]
-    # Absorb thin provincial fragments into the neighbor with the longest
+    # Absorb thin sampling fragments into the neighbor with the longest
     # common edge. No piece ever crosses a country or coastline to merge.
     lookup = sh.STRtree(pieces)
     for i,p in enumerate(pieces):
@@ -222,12 +222,172 @@ def tessellate(shapes):
     result.sort(key=lambda g: (not g[0],g[0],g[1].centroid.y,g[1].centroid.x))
     return result,cities
 
+def subdivisions(filename):
+    """Generalize connected ADM1 outlines together so shared arcs stay identical."""
+    raw = Path(filename).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == '22d0e3ad85eb3e27f17cabf8ba2d50e554fbc27a87796ff891d958185da62fb5'
+    names = json.loads((GAME / 'tools/turkey-1936.json').read_text())
+    names.update(json.loads((GAME / 'tools/period-names.json').read_text()))
+    groups = defaultdict(list)
+    for f in json.loads(raw)['features']:
+        p = f['properties']
+        if not (-40 < p['longitude'] < 95 and 14 < p['latitude'] < 83): continue
+        g = sh.geometry.shape(f['geometry'])
+        if not g.intersects(box(-25,28,59,72)): continue
+        country, code = p['adm0_a3'],p['iso_3166_2']
+        name = names.get(code, p['name'] or p['name_en'] or p['gn_name'])
+        if not name: continue
+        g = sh.transform(g, project, interleaved=False)
+        groups[country, name].extend(polys(g.buffer(0)))
+    geoms, labels = [], []
+    for key,group in groups.items():
+        for piece in polys(sh.union_all(group)):
+            if piece.area > .007:
+                geoms.append(piece)
+                labels.append(key)
+    result = sh.coverage_simplify(geoms,.052)
+    return labels, [sh.set_precision(g,EPS) for g in result]
+
+def reconcile_districts(districts):
+    # Coasts, country outlines and ADM1 are published at different scales.
+    # Rejoin unplayably small mainland fragments along their longest common edge.
+    lookup = sh.STRtree([p for _,_,p in districts])
+    parent = list(range(len(districts)))
+    for i,(k,name,p) in enumerate(districts):
+        if p.area>=.034 or k=='turkey':continue
+        choices=[]
+        for j in lookup.query(p,predicate='touches'):
+            home,other,q=districts[j]
+            if home!=k or (q.area,j)<=(p.area,i):continue
+            length=p.intersection(q).length
+            if length>0:choices.append((length,j))
+        if choices:parent[i]=max(choices)[1]
+    groups=defaultdict(list)
+    for i,(_,_,p) in enumerate(districts):
+        while i!=parent[i]:i=parent[i]
+        groups[i].append(p)
+    return [(districts[i][0],districts[i][1],p)
+            for i,group in groups.items() for p in polys(sh.union_all(group,grid_size=EPS))]
+
+def encoded_line(points):
+    # Zig-zagged 5-bit deltas, 1/1000 world-unit precision. The same format
+    # for renderer, hit-testing, border graph and local/online simulation.
+    out=[]
+    last=[0,0]
+    for p in points:
+        for i,key in enumerate(('x','y')):
+            v=round(p[key]*1000)
+            n=v-last[i]
+            last[i]=v
+            n=2*abs(n) - (n<0)
+            while n>=32:
+                out.append(chr(95+(n & 31)))
+                n>>=5
+            out.append(chr(63+n))
+    return ''.join(out)
+
+def pack(data):
+    for r in data['regions']:r['polygon']=encoded_line(r['polygon'])
+    for e in data['borders']:e['points']=encoded_line(e['points'])
+    data['rivers']=list(map(encoded_line,data['rivers']))
+    return data
+
+
+def provinces(parts,filename):
+    """Only water navigation uses sampling. Land borders are administrative arcs
+    clipped at the 1936 frontiers, including former colonies and exclaves."""
+    coast = defaultdict(list)
+    for k,p in parts:
+        if k: coast[k].append(p)
+    shapes = {k:sh.union_all(pp,grid_size=EPS) for k,pp in coast.items()}
+    keys = list(shapes)
+    countries = sh.STRtree(list(shapes.values()))
+    labels,admin = subdivisions(filename)
+    tree = sh.STRtree(admin)
+    # Clip the provincial coverage to the theatre. Misalignments between
+    # coastlines of different scales are reconciled inside each country.
+    lines = [p.boundary for p in shapes.values()]
+    lines += [g.boundary for g in admin]
+    cells, tags = [], []
+    for p in polygonize(sh.union_all(lines,grid_size=EPS)):
+        q=p.representative_point()
+        idx=countries.query(q,predicate='within')
+        if len(idx)==0: continue
+        k=keys[idx[0]]
+        hits=tree.query(q,predicate='within')
+        name=None
+        if len(hits):
+            j=hits[0]
+            code, label=labels[j]
+            if (k=='turkey') == (code=='TUR' and label!='İskenderun Sancağı') and (p.area>.11 or p.area>admin[j].area*.7):
+                name=label
+        cells.append(p)
+        tags.append((k,name))
+    lookup=sh.STRtree(cells)
+    # Close coastal gaps and thin slivers by shared edge length. Never
+    # merge two distinct named provinces or cross a 1936 country border.
+    remaining={i for i,t in enumerate(tags) if not t[1]}
+    while remaining:
+        new={}
+        for i in remaining:
+            k=tags[i][0]
+            edges=[]
+            for j in lookup.query(cells[i],predicate='touches'):
+                if tags[j][0]!=k or not tags[j][1]: continue
+                d=cells[i].intersection(cells[j]).length
+                if d: edges.append((d,tags[j]))
+            if edges:new[i]=max(edges)[1]
+        if not new:break
+        for i,t in new.items(): tags[i]=t
+        remaining.difference_update(new)
+    for i in remaining:
+        j=tree.nearest(cells[i].representative_point())
+        tags[i]=(tags[i][0],labels[j][1])
+    aliases=json.loads((GAME / 'tools/provincial-names.json').read_text())
+    by_name=defaultdict(list)
+    for (k,name),p in zip(tags,cells):
+        label=aliases.get(k,{}).get(name,name)
+        if k=='czechoslovakia' and label not in ('Čechy','Slovensko','Morava a Slezsko'):
+            label='Podkarpatská Rus' if p.centroid.x>81.7 else 'Slovensko'
+        by_name[k,label].append(p)
+    districts=[]
+    for (k,name),group in by_name.items():
+        geom = sh.union_all(group,grid_size=EPS)
+        for p in polys(geom):districts.append((k,name,p))
+    # A district with an enclave is split along one internal navigation
+    # seam. Both sides retain its administrative name and outline.
+    districts=reconcile_districts(districts)
+    pieces = [('',None,p) for k,p in parts if not k]
+    pieces.extend(districts)
+    lines=[p.boundary for _,_,p in pieces]
+    for k,name,p in districts:
+        for hole in p.interiors:
+            y=round(Polygon(hole).representative_point().y,3)
+            lines.append(LineString([(0,y),(W,y)]).intersection(p))
+    all_parts=sh.STRtree([p for _,_,p in pieces])
+    result=[]
+    for cell in polygonize(sh.union_all(lines,grid_size=EPS)):
+        if cell.area<.0001:continue
+        q=cell.representative_point()
+        hits=all_parts.query(q,predicate='within')
+        j=hits[0] if len(hits) else all_parts.nearest(q)
+        k,name,_=pieces[j]
+        result.append((k,name,cell))
+    result.sort(key=lambda g: (not g[0],g[0],g[2].centroid.y,g[2].centroid.x))
+    print('Land sectors',sum(bool(k) for k,_,p in result),'provinces',len({(k,n) for k,n,p in result if k}),'vertices',sum(len(p.exterior.coords) for _,_,p in result))
+    print(Counter(k for k,_,p in result))
+    turkish={name for k,name,_ in result if k=='turkey'}
+    assert len(turkish)==57 and 'İskenderun Sancağı' not in turkish
+    return result
+
+
 def center(cell):
     c=cell.centroid
     if not cell.contains(c) or c.distance(cell.boundary) < .17:
         c=polylabel(cell,tolerance=.04)
     if not cell.contains(Point(round(c.x,3),round(c.y,3))):
-        c=cell.representative_point()
+        c=polylabel(cell,tolerance=.0001)
+        return {"x":c.x,"y":c.y}
     return point((c.x,c.y))
 
 def terrain(x,y):
@@ -308,11 +468,14 @@ def validate(data):
     regions, nations = data['regions'], data['nations']
     assert 1500 <= sum(bool(r['home']) for r in regions) <= 3000
     assert len(nations) >= 30
+    assert all(bool(r.get('province')) == bool(r['home']) for r in regions)
     assert len({n['color'] for n in nations}) == len(nations)
     caps = {n['id']: n['capital'] for n in nations}
     for key, cap in caps.items():
         r = regions[cap]
         assert r['capital'] and r['city'] and r['home'] == key
+    assert regions[caps['portugal']]['province']=='Lisboa'
+    assert regions[caps['turkey']]['province']=='Ankara'
     for i,r in enumerate(regions):
         assert r['id'] == i and r['neighbors']
         ring = Polygon([(p['x'],p['y']) for p in r['polygon']])
@@ -342,7 +505,8 @@ def validate(data):
     coast = {regions[j]['home'] for i in max(seas.values(),key=len) for j in regions[i]['neighbors']}
     assert {'ireland','egypt','greece','romania','norway','estonia'} <= coast
 
-def write(parts,cities,river_lines):
+def write(named_parts,cities,river_lines):
+    parts=[(k,p) for k,name,p in named_parts]
     regions=[]
     waterlines = sh.STRtree(river_lines)
     for i,(k,p) in enumerate(parts):
@@ -353,6 +517,7 @@ def write(parts,cities,river_lines):
                 if p.contains(Point(xy)): c=point(xy); break
         r=dict(id=i,home=k,polygon=list(map(point,list(p.exterior.coords)[:-1])),**c,neighbors=[],terrain=terrain(**c) if k else 'sea')
         if k:
+            r['province']=named_parts[i][1]
             lon=c['x']*84/W-25
             lat=72-c['y']*44/H
             # Europe objective excludes colonial holdings, Anatolia and the
@@ -365,15 +530,36 @@ def write(parts,cities,river_lines):
         regions.append(r)
     borders=connect(parts,regions)
     capitals={}
-    for k,p,name,cap,port in cities:
-        idx=[i for i,(h,_) in enumerate(parts) if h==k and 'city' not in regions[i]]
-        def dist(i):return parts[i][1].distance(p)+.1*math.dist((p.x,p.y),(regions[i]['x'],regions[i]['y'])) + (.7 if not cap and port and not coastal(i) else 0)
+    for k,p,name,cap,port in sorted(cities,key=lambda c:(not c[3],not c[4])):
+        # The source pin for Lisbon was inland, east of the Tagus.
+        if cap and k=='portugal':p=Point(project(-9.14,38.72))
+        idx=[i for i,(h,_) in enumerate(parts) if h==k]
+        if cap and k=='portugal':
+            idx=[i for i in idx if regions[i]['province']=='Lisboa']
+            p=nearest_points(parts[idx[0]][1].buffer(-.04),p)[0]
+        def dist(i):return (parts[i][1].distance(p),math.dist((p.x,p.y),(regions[i]['x'],regions[i]['y'])))
         def coastal(i): return any(not regions[j]['home'] for j in regions[i]['neighbors'])
         if not idx:continue
         i=min(idx,key=dist)
-        if dist(i)>2.5 and not cap:continue
+        if 'city' in regions[i]:
+            # Several towns can lie in one province. Do not transfer a town
+            # to a neighbouring province just because its slot is occupied.
+            if parts[i][1].contains(p):
+                regions[i].setdefault('towns',[]).append(dict(name=name,**point(p.coords[0])))
+            continue
         regions[i]['city']=name
-        if cap: capitals[k]=i; regions[i]['capital']=True
+        # Keep the actual city position when possible. Give units a little
+        # space to assemble on the landward side of coasts and river mouths.
+        if parts[i][1].contains(p):
+            inside=parts[i][1].buffer(-.24)
+            centerline=nearest_points(inside,p)[0] if not inside.is_empty else None
+            if centerline is not None and p.distance(centerline)<.4:
+                loc=point(centerline.coords[0])
+                if parts[i][1].contains(Point(loc['x'],loc['y'])):regions[i].update(loc)
+        if cap:
+            capitals[k]=i
+            regions[i]['capital']=True
+            if k=='uk':regions[i]['province']='London'
         if coastal(i) and (port or cap):regions[i]['port']=True
     nations=[]
     for k,color in zip(EN,COLORS,strict=True):
@@ -384,10 +570,10 @@ def write(parts,cities,river_lines):
             max(coast,key=lambda r:('city' in r,parts[r['id']][1].area))['port']=True
     data=dict(width=W,height=H,regions=regions,borders=borders,nations=nations,rivers=[list(map(point,s.coords)) for s in river_lines])
     validate(data)
-    OUT.write_text(json.dumps(data,ensure_ascii=False,separators=(',',':'))+'\n')
+    OUT.write_text(json.dumps(pack(data),ensure_ascii=False,separators=(',',':'))+'\n')
     print(len(regions),len(borders),Counter(r['terrain'] for r in regions),OUT.stat().st_size)
 
 if __name__=='__main__':
     shapes=outlines(sys.argv[2])
-    parts,cities=tessellate(shapes)
-    write(parts,cities,list(rivers(sys.argv[1])))
+    parts,cities=navigation_mesh(shapes)
+    write(provinces(parts,sys.argv[3]),cities,list(rivers(sys.argv[1])))

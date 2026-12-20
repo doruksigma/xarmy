@@ -42,6 +42,7 @@ export default function Menu() {
   const t = tr(lang),
     hero = nations[featured],
     select = screen === 'select',
+    canPlaySolo = import.meta.env.MODE === 'site' && !code && !create,
     room = rooms.find((r) => r.code === code)
   const close = () => show('home')
   useEffect(() => {
@@ -235,10 +236,17 @@ export default function Menu() {
                 {regions.filter((r) => r.home === country).length} {t('bölge', 'regions')}
               </span>
             </div>
-            <button className="gold" onClick={enter} disabled={joining || !connected}>
-              {joining ? t('Katılıyor…', 'Joining…') : t('Sefere Başla', 'Start campaign')}
-              <ChevronsRight />
-            </button>
+            <div className="row">
+              <button className="gold" onClick={enter} disabled={joining || !connected}>
+                {joining ? t('Katılıyor…', 'Joining…') : t('Sefere Başla', 'Start campaign')}
+                {!canPlaySolo && <ChevronsRight />}
+              </button>
+              {canPlaySolo && (
+                <button disabled={joining || !connected} onClick={() => join({ country, solo: true })}>
+                  {t('Tek oyunculu', 'Play solo')}
+                </button>
+              )}
+            </div>
           </aside>
           <div className="pickZoom stack">
             {[1.4, 0.714].map((by) => (

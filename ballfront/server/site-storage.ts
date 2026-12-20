@@ -89,7 +89,9 @@ export async function transact<T, R>(
     ttlSeconds > 2147483647
   )
     throw new Error('Geçersiz kayıt.')
-  const id = 'xarmy:ballfront:v1:' + key
+  // Saved province IDs refer to an exact atlas. Isolate games, keep player records.
+  const version = key.startsWith('room:') || key === 'lobby' ? 'v2' : 'v1'
+  const id = 'xarmy:ballfront:' + version + ':' + key
   // A partially configured or unavailable shared store must never create a
   // divergent local copy of a multiplayer match.
   if (missingCredentials) throw new Error(unavailable)

@@ -1,0 +1,37 @@
+{
+  "germany": {
+    "Kaliningrad": "Ostpreußen",
+    "Pomeranian": "Westpreußen",
+    "Warmian-Masurian": "Ostpreußen",
+    "Podlachian": "Ostpreußen",
+    "West Pomeranian": "Pommern",
+    "Mecklenburg-Vorpommern": "Mecklenburg",
+    "Lubusz": "Brandenburg",
+    "Lower Silesian": "Niederschlesien",
+    "Opole": "Oberschlesien",
+    "Sachsen-Anhalt": "Provinz Sachsen",
+    "Greater Poland": "Grenzmark Posen-Westpreußen",
+    "Niedersachsen": "Hannover",
+    "Nordrhein-Westfalen": "Rheinland und Westfalen",
+    "Rheinland-Pfalz": "Rheinland und Pfalz",
+    "Baden-Württemberg": "Baden und Württemberg"
+  },
+  "ussr": {
+    "City of St. Petersburg": "Leningrad",
+    "Saint Petersburg": "Leningrad",
+    "Volgograd": "Stalingrad",
+    "Nizhegorod": "Gorki",
+    "Tver'": "Kalinin",
+    "Krasnodar": "Azak-Karadeniz",
+    "Donets'k": "Stalino",
+    "Zhytomyr": "Kiev"
+  },
+  "poland": {
+    "Vilniaus": "Wilno", "Utenos": "Wilno", "Alytaus": "Wilno", "City of Minsk": "Nowogródek",
+    "Grodno": "Białystok", "Brest": "Polesie", "Masovian": "Warszawa",
+    "Greater Poland": "Poznań", "Pomeranian": "Pomorze", "Kuyavian-Pomeranian": "Pomorze",
+    "L'viv": "Lwów", "Ternopil'": "Tarnopol", "Volyn": "Wołyń", "Rivne": "Wołyń",
+    "Ivano-Frankivs'k": "Stanisławów", "Świętokrzyskie": "Kielce", "Lesser Poland": "Kraków",
+    "Silesian": "Śląsk", "Podlachian": "Białystok", "Subcarpathian": "Lwów"
+  }
+}

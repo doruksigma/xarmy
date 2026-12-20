@@ -6,7 +6,8 @@ interface Join {
   country: string
   create?: { training?: boolean; difficulty?: string }
 }
-const key = 'ballfront:1936:local:2'
+const key = 'ballfront:1936:local:3'
+const seatKey = 'ballfront:1936:lease'
 const nonce = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => n.toString(16).padStart(2, '0')).join('')
 
@@ -17,6 +18,7 @@ export class SiteClient {
   private events = new EventTarget()
   private worker?: Worker
   private room?: string
+  private lease?: string
   private lastChat = 0
   private timer = 0
   private pending: Promise<void> = Promise.resolve()
@@ -44,6 +46,10 @@ export class SiteClient {
   }
   private reset() {
     this.room = undefined
+    this.lease = undefined
+    try {
+      sessionStorage.removeItem(seatKey)
+    } catch {}
     this.lastChat = 0
     clearTimeout(this.timer)
     this.worker?.terminate()
@@ -110,7 +116,12 @@ export class SiteClient {
       return
     }
     if (event === 'resync') event = 'sync'
-    if (event === 'resume') this.room = String(data)
+    if (event === 'resume') {
+      this.room = String(data)
+      try {
+        this.lease = sessionStorage.getItem(seatKey) || undefined
+      } catch {}
+    }
     if (event === 'rooms' && this.room) return
     const id = nonce()
     this.pending = this.pending
@@ -135,10 +146,11 @@ export class SiteClient {
   }
   private async request(op: string, data: unknown, rid: string) {
     if (this.closed || this.worker) return
-    if (!this.room && ['leave', 'sync', 'cmd', 'say', 'report'].includes(op)) return
+    if (!this.room && ['leave', 'sync', 'switch', 'cmd', 'say', 'report'].includes(op)) return
     if (this.room) clearTimeout(this.timer)
     const start = performance.now()
-    const body = JSON.stringify({ ...this.auth, code: this.room, op, data, rid, after: this.lastChat })
+    const lease = op === 'join' ? rid : this.lease
+    const body = JSON.stringify({ ...this.auth, code: this.room, op, data, rid, lease, after: this.lastChat })
     const query = () =>
       fetch('/api/ballfront', {
         method: 'POST',
@@ -147,7 +159,9 @@ export class SiteClient {
         body,
         signal: AbortSignal.timeout(12000),
       })
-    const response = await query().catch((e) => (op === 'cmd' ? query() : Promise.reject(e)))
+    const response = await query().catch((e) =>
+      op === 'cmd' || op === 'switch' ? query() : Promise.reject(e),
+    )
     const reply: Reply = await response.json()
     if (this.closed || this.worker) return
     this.duration = Math.round(performance.now() - start)
@@ -161,8 +175,16 @@ export class SiteClient {
     }
     if (reply.game && reply.country && reply.room) {
       this.room = reply.room.code
+      if (op === 'join' || op === 'switch') {
+        this.lastChat = 0
+        this.lease = lease ? rid : undefined
+        if (this.lease)
+          try {
+            sessionStorage.setItem(seatKey, this.lease)
+          } catch {}
+      }
       const s: Campaign = { game: unpack(reply.game), room: reply.room, country: reply.country, seq: 1 }
-      this.publish(op === 'join' || op === 'resume' ? 'world' : 'frame', s)
+      this.publish(op === 'join' || op === 'resume' || op === 'switch' ? 'world' : 'frame', s)
       for (const msg of reply.chat ?? []) {
         this.lastChat = Math.max(this.lastChat, msg.id)
         this.publish('chat', msg)

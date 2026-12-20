@@ -3,7 +3,7 @@ import { config } from './balance'
 import { land, skills } from './contract'
 import type { Command, Commander, Game, Unit } from './contract'
 import { atWar, canPass } from './diplomacy'
-import { arrive, followStack, mergeArrivals } from './stack-physics'
+import { arrive, followStack, mergeArrivals, prune, settle } from './stack-physics'
 import { fight, resupply } from './ground-combat'
 import { eta, formFront, groundSpeed, hasFront, offset } from './ground-front'
 import { dist, landAt, landPath, march, pauseEntity, reachable, setPath } from './ground-routes'
@@ -97,7 +97,7 @@ function moveTo(g: Game, c: Commander, target: number, order: 'move' | 'retreat'
   setPath(c, route, regions[target])
   batch.forEach((u, i) => {
     const path = routes[i]
-    if (path) setPath(u, path, offset(target, i))
+    if (path) setPath(u, path, c.regroup ? regions[target] : offset(target, i))
     else pauseEntity(u) // an isolated unit cannot jump over a blockade
   })
   eta(c, batch)
@@ -358,6 +358,7 @@ export function stepArmy(g: Game, dt: number): void {
         march(u, dt, (u.stack && pace.get(u.stack)) || groundSpeed(c, u))
         if (
           c.manual &&
+          !c.regroup &&
           !c.voyage &&
           c.order === 'move' &&
           c.target === u.region &&
@@ -368,6 +369,25 @@ export function stepArmy(g: Game, dt: number): void {
       }
     }
   if (pace.size) followStack(g)
+  // Visual consolidation happens only after all requested soldiers arrive.
+  // A different order can still take a soldier out of the rendezvous.
+  let finished = false
+  for (const [id, row] of groups) {
+    const c = leaders.get(id)
+    if (!c?.regroup || c.target === undefined || c.order !== 'move') continue
+    if (g.provinces[c.target].owner !== c.owner) {
+      delete c.regroup
+      continue
+    }
+    if (row.every((u) => u.region === c.target && !u.path.length && u.tx === undefined)) {
+      settle(
+        row.sort((a, b) => a.id - b.id),
+        regions[c.target],
+      )
+      finished = true
+    }
+  }
+  if (finished) prune(g)
   mergeArrivals(g)
   fight(g, dt, leaders)
 }

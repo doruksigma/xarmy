@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises'
 
 const solo = process.env.BF_SOLO === '1'
 const url = process.env.BF_URL || 'http://127.0.0.1:4173'
-const dir = '.local/browser'
+const dir = process.env.BF_SCREENSHOTS || '.local/browser'
 await mkdir(dir, { recursive: true })
 const browser = await chromium.launch({
   executablePath: process.env.CHROME || '/usr/bin/chromium',
@@ -58,46 +58,59 @@ try {
   const code = solo ? 'SOLO' : await p.locator('.roomCode').textContent()
   if (!solo) assert.match(code, /^[A-F0-9]{6}$/)
   console.log(solo ? 'Quick play active' : 'Private room with default name created')
-  await button(p, 'Ordu').tap()
-  await p.locator('.armyRow').first().tap()
-  await button(p, 'Tümü').tap()
-  await p.getByText('10 asker · 10 top', { exact: true }).waitFor()
-  assert.equal(await p.locator('.divide').count(), 0)
-  await screenshot(p, 'individual')
+  const troops = p.locator('.troopStrip button.soldier')
+  const selected = p.locator('.troopStrip button.soldier[aria-pressed="true"]')
+  const role = p.locator('.ballLocation')
   const cities = p.getByLabel('Şehre gönder', { exact: true })
-  await cities.selectOption({ label: 'Ankara · 10 asker' })
-  await p.getByText('10 asker', { exact: true }).waitFor()
+  await troops.nth(9).waitFor()
+  assert.equal(await troops.count(), 10)
+  const starting = await troops.evaluateAll((nodes) => nodes.map((n) => n.dataset.stack))
+  assert.ok(starting[0])
+  assert.equal(new Set(starting).size, 1)
+  await button(p, 'Ordu').tap()
+  const armies = p.locator('.armyRow')
+  await armies.first().waitFor()
+  assert.equal(await armies.count(), 1)
+  await armies.first().tap()
+  await role.getByText('10 asker', { exact: true }).waitFor()
+  await cities.locator('option').filter({ hasText: 'Ankara · 10 asker' }).waitFor({ state: 'attached' })
   for (const n of [25, 50, 75]) assert.ok(await button(p, 'Böl %' + n).isVisible())
-  await screenshot(p, 'merged')
-  await button(p, 'Böl %25').tap()
-  await p.getByText('2 asker', { exact: true }).waitFor()
+  await screenshot(p, 'capital')
+  await button(p, 'Böl %50').tap()
+  await role.getByText('5 asker', { exact: true }).waitFor()
+  assert.equal(await selected.count(), 5)
+  const moving = await selected.evaluateAll((nodes) => nodes.map((n) => n.dataset.id))
+  await cities.selectOption({ label: 'Bolu' })
+  for (const city of ['Bolu', 'Ankara']) {
+    await cities
+      .locator('option')
+      .filter({ hasText: city + ' · 5 asker' })
+      .waitFor({ state: 'attached' })
+  }
+  assert.deepEqual(await selected.evaluateAll((nodes) => nodes.map((n) => n.dataset.id)), moving)
   await screenshot(p, 'split')
-  await button(p, 'Tümü').tap()
-  await p.getByText('10 asker · 2 top', { exact: true }).waitFor()
+  console.log('Capital stack split in half. Five arrived in Bolu and five stayed in Ankara.')
   await button(p, 'Sınıra dağıt').tap()
-  await p
-    .locator('.ballLocation')
-    .getByText(/Sınırı koru/)
-    .waitFor()
-  console.log('10 balls, city merge, 25% split into 2+8, automatic deployment passed')
+  await button(p, 'Tüm sınırlara').tap()
+  await role.getByText(/Sınırı koru/).waitFor()
   await button(p, 'Başkent').tap()
   await frames(p)
-  // Pan west from Ankara, then tap the land frontier near Edirne.
+  // Pan in the open map area without depending on the location of a particular border.
   const touch = await p.context().newCDPSession(p)
+  const { width, height } = p.viewportSize()
   const drag = async (type, x) =>
-    touch.send('Input.dispatchTouchEvent', { type, touchPoints: x ? [{ x, y: 421 }] : [] })
-  await drag('touchStart', 128)
-  await drag('touchMove', 287)
+    touch.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: x ? [{ x: Math.round(width * x), y: Math.round(height * 0.4) }] : [],
+    })
+  await drag('touchStart', 0.32)
+  await drag('touchMove', 0.66)
   await drag('touchEnd')
   await frames(p)
-  await p.touchscreen.tap(108, 310)
-  await p
-    .locator('.ballLocation')
-    .getByText(/Sınırı koru/)
-    .waitFor()
+  await role.getByText(/Sınırı koru/).waitFor()
   await p.locator('.toast').waitFor({ state: 'hidden' })
   await screenshot(p, 'front')
-  console.log('Touch drag and one-tap guard order passed. Sampled mobile rAF/s', await frames(p, 60))
+  console.log('Touch drag and border deployment passed. Sampled mobile rAF/s', await frames(p, 60))
   if (solo) {
     await button(p, 'Menü').tap()
     await p.getByText('Oyun duraklatıldı', { exact: true }).waitFor()

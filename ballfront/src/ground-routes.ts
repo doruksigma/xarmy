@@ -1,3 +1,4 @@
+import { Earcut } from 'three/src/extras/Earcut.js'
 import { borders, regions } from './atlas'
 import { canPass } from './diplomacy'
 import type { Entity, Game, Point, Region } from './contract'
@@ -156,44 +157,243 @@ export function setPath(entity: Entity, path: number[], point: Point) {
  * columns across the opening. A bridge without a shared edge has one lane. */
 export function gateway(entity: Entity, from: number, to: number): Point {
   const edge = crossings(from, to)[0]
-  if (!edge) return mix(regions[from], regions[to], 0.5)
+  if (!edge) return ferry(from, to)[1]
   return mix(edge.a, edge.b, 0.08 + ((entity.id * 7) % 11) * 0.084)
 }
 
-export function travelTime(entity: Entity, speed: number): number {
-  let from = entity.region,
-    previous: Point = entity,
-    time = 0
-  for (const to of entity.path) {
-    const via = gateway(entity, from, to)
-    time += dist(previous, via) / friction(from)
-    from = to
-    previous = via
+// Build a navigation mesh only for provinces actually traversed. The dual
+// graph of a simple polygon's triangulation is a tree: exactly one corridor
+// connects the triangle under the soldier to the triangle under its target.
+type Portal = { left: Point; right: Point }
+type Triangle = { a: Point; b: Point; c: Point; exits: (Portal & { to: number })[] }
+const meshes = new WeakMap<Region, Triangle[]>()
+const turn = (a: Point, b: Point, c: Point) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+function navigation(r: Region) {
+  const known = meshes.get(r)
+  if (known) return known
+  const ring = r.polygon
+  const triangles: Triangle[] = []
+  meshes.set(r, triangles)
+  // Straight motion suffices everywhere within a convex province.
+  let sign = 0
+  for (let i = 0; i < ring.length; i++) {
+    const s = Math.sign(turn(ring[i], ring[(i + 1) % ring.length], ring[(i + 2) % ring.length]))
+    if (s && sign && s !== sign) break
+    if (s) sign = s
+    if (i === ring.length - 1) return triangles
   }
-  if (entity.tx !== undefined && entity.ty !== undefined)
-    time += dist(previous, { x: entity.tx, y: entity.ty }) / friction(from)
+  const raw = Earcut.triangulate(ring.flatMap((p) => [p.x, p.y]))
+  const edges = new Map<number, number>()
+  for (let i = 0; i < raw.length; i += 3) {
+    const tri: Triangle = { a: ring[raw[i]], b: ring[raw[i + 1]], c: ring[raw[i + 2]], exits: [] }
+    triangles.push(tri)
+    for (let k = 0; k < 3; k++) {
+      const u = raw[i + k],
+        v = raw[i + ((k + 1) % 3)],
+        other = edges.get(v * ring.length + u)
+      if (other === undefined) edges.set(u * ring.length + v, triangles.length - 1)
+      else {
+        // Slightly inset the two ends of the portal so that routes along
+        // a shore stay on its landward side, including after serialization.
+        const left = mix(ring[v], ring[u], 1e-4),
+          right = mix(ring[u], ring[v], 1e-4)
+        tri.exits.push({ to: other, left, right })
+        triangles[other].exits.push({ to: triangles.length - 1, left: right, right: left })
+      }
+    }
+  }
+  return triangles
+}
+const epsilon = 1e-10
+function triangleAt(triangles: Triangle[], p: Point) {
+  return triangles.findIndex(
+    ({ a, b, c }) => turn(a, b, p) >= -epsilon && turn(b, c, p) >= -epsilon && turn(c, a, p) >= -epsilon,
+  )
+}
+// A straight leg is valid if its midpoint is on land and its interior
+// never intersects a polygon edge. Vertex grazes go through the mesh.
+function clear(r: Region, start: Point, end: Point) {
+  const ring = r.polygon
+  let a = ring[ring.length - 1],
+    side = turn(start, end, a)
+  for (const b of ring) {
+    const next = turn(start, end, b)
+    if (Math.abs(next) < epsilon) return false
+    if (next < 0 !== side < 0) {
+      const u = turn(a, b, start),
+        v = turn(a, b, end)
+      if (Math.abs(u) > epsilon && Math.abs(v) > epsilon && u < 0 !== v < 0) return false
+    }
+    a = b
+    side = next
+  }
+  return contains(r, mix(start, end, 0.5))
+}
+function bends(r: Region, start: Point, end: Point): Point[] {
+  if (clear(r, start, end)) return []
+  const triangles = navigation(r)
+  if (!triangles.length) return []
+  const first = triangleAt(triangles, start),
+    last = triangleAt(triangles, end)
+  if (first === last || first < 0 || last < 0) return []
+  const prev = new Int32Array(triangles.length).fill(-1)
+  const queue = [first]
+  prev[first] = first
+  for (const i of queue) {
+    for (const edge of triangles[i].exits) {
+      if (prev[edge.to] >= 0) continue
+      prev[edge.to] = i
+      queue.push(edge.to)
+    }
+    if (prev[last] >= 0) break
+  }
+  if (prev[last] < 0) return []
+  const portals: Portal[] = [{ left: end, right: end }]
+  for (let i = last; i !== first; i = prev[i]) {
+    portals.push(triangles[prev[i]].exits.find((e) => e.to === i)!)
+  }
+  portals.reverse()
+  // Tighten the visible angle through the portals. If one side crosses
+  // the other side, the last visible corner is a required turn.
+  let apex = start,
+    left = start,
+    right = start,
+    l = 0,
+    h = 0
+  const result: Point[] = []
+  for (let i = 0; i < portals.length; i++) {
+    const edge = portals[i]
+    if (turn(apex, right, edge.right) >= 0) {
+      if (apex === right || turn(apex, left, edge.right) <= 0) {
+        right = edge.right
+        h = i
+      } else {
+        result.push(left)
+        apex = right = left
+        i = l
+        continue
+      }
+    }
+    if (turn(apex, left, edge.left) <= 0) {
+      if (apex === left || turn(apex, right, edge.left) >= 0) {
+        left = edge.left
+        l = i
+      } else {
+        result.push(right)
+        apex = left = right
+        i = h
+      }
+    }
+  }
+  return result
+}
+
+// Graph-only connections are the explicit ferries in the atlas. Cross
+// between the nearest shore vertices, not the centers of the provinces.
+const bridges = new Map<number, [Point, Point]>()
+function ferry(a: number, b: number) {
+  const k = key(a, b)
+  let ends = bridges.get(k)
+  if (!ends) {
+    const low = regions[Math.min(a, b)],
+      high = regions[Math.max(a, b)]
+    let gap = Infinity
+    ends = [low, high]
+    for (const p of low.polygon)
+      for (const q of high.polygon) {
+        const d = dist(p, q)
+        if (d < gap) {
+          gap = d
+          ends = [p, q]
+        }
+      }
+    bridges.set(k, ends)
+  }
+  return a < b ? ends : [ends[1], ends[0]]
+}
+
+type Step = Point & { into?: number }
+type Track = Point & { path: number[]; region: number; tx?: number; ty?: number; steps: Step[] }
+const tracks = new WeakMap<Entity, Track>()
+function itinerary(e: Entity) {
+  const old = tracks.get(e)
+  if (
+    old &&
+    old.path === e.path &&
+    old.region === e.region &&
+    old.tx === e.tx &&
+    old.ty === e.ty &&
+    old.x === e.x &&
+    old.y === e.y
+  )
+    return old
+  const steps: Step[] = []
+  let from = e.region,
+    p: Point = e
+  for (const to of e.path) {
+    let via: Point
+    if (crossings(from, to).length) {
+      via = gateway(e, from, to)
+      steps.push(...bends(regions[from], p, via))
+    } else {
+      const [start, finish] = ferry(from, to)
+      // Rehydrating halfway across a strait must not send the boat back.
+      if (dist(p, start) + dist(p, finish) > dist(start, finish) + epsilon)
+        steps.push(...bends(regions[from], p, start), start)
+      via = finish
+    }
+    steps.push({ ...via, into: to })
+    from = to
+    p = via
+  }
+  if (e.tx !== undefined && e.ty !== undefined) {
+    const target = { x: e.tx, y: e.ty }
+    steps.push(...bends(regions[from], p, target), target)
+  }
+  const track: Track = { steps, path: e.path, region: e.region, tx: e.tx, ty: e.ty, x: e.x, y: e.y }
+  tracks.set(e, track)
+  return track
+}
+
+export function landWaypoints(entity: Entity): readonly Point[] {
+  return itinerary(entity).steps
+}
+
+export function travelTime(entity: Entity, speed: number): number {
+  if (!entity.path.length && entity.tx === undefined) return 0
+  let from = entity.region,
+    prev: Point = entity,
+    time = 0
+  for (const target of itinerary(entity).steps) {
+    time += dist(prev, target) / friction(from)
+    from = target.into ?? from
+    prev = target
+  }
   return time / speed
 }
 
-/** At most the traveled distance speed × dt on any tick, even when an
- * order changes during a crossing. Region changes only at the shared edge. */
+/** The UI, ETA and simulation consume the same polyline. Turns use the
+ * remainder of the tick; only a completed crossing changes the region. */
 export function march(entity: Entity, dt: number, speed: number) {
-  while (dt > 0 && (entity.path.length || (entity.tx !== undefined && entity.ty !== undefined))) {
-    const target = entity.path.length
-      ? gateway(entity, entity.region, entity.path[0])
-      : { x: entity.tx!, y: entity.ty! }
-    const d = dist(entity, target),
+  const route = itinerary(entity)
+  while (dt > 0 && route.steps.length) {
+    const target = route.steps[0],
+      d = dist(entity, target),
       v = speed * friction(entity.region)
     if (v <= 0) return
     if (v * dt < d) {
       entity.x += ((target.x - entity.x) * v * dt) / d
       entity.y += ((target.y - entity.y) * v * dt) / d
-      return
+      break
     }
     entity.x = target.x
     entity.y = target.y
     dt -= d / v
-    if (entity.path.length) entity.region = entity.path.shift()!
-    else pauseEntity(entity)
+    route.steps.shift()
+    if (target.into !== undefined) entity.region = entity.path.shift()!
+    else if (!route.steps.length) pauseEntity(entity)
   }
+  route.x = entity.x
+  route.y = entity.y
+  route.region = entity.region
 }

@@ -20,6 +20,8 @@ const ids = z
 const target = z.enum(nations.map((n) => n.id))
 const obj = z.strictObject
 export const action = z.discriminatedUnion('type', [
+  obj({ type: z.literal('squad'), ids, name: name.transform(filter) }),
+  obj({ type: z.literal('disband'), id }),
   obj({ type: z.literal('split'), id, percent: z.union([z.literal(25), z.literal(50), z.literal(75)]) }),
   obj({ type: z.literal('embark'), id, region }),
   obj({
@@ -28,6 +30,8 @@ export const action = z.discriminatedUnion('type', [
       .array(id)
       .min(1)
       .refine((a) => new Set(a).size === a.length),
+    members: ids.optional(),
+    merge: z.boolean().optional(),
     order: z.enum(['move', 'attack', 'advance', 'stop', 'defend', 'retreat', 'guard']),
     region: region.optional(),
     border: target.optional(),

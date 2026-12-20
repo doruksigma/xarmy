@@ -16,7 +16,7 @@ export function arrive(g: Game, u: Unit) {
   pending.add(u.region)
 }
 
-function settle(units: Unit[], spot: Point) {
+export function settle(units: Unit[], spot: Point) {
   const key = units[0].id
   for (const u of units) {
     pauseEntity(u)
@@ -79,7 +79,7 @@ export function mergeArrivals(g: Game) {
     )
       continue
     const c = u.commander && leaders.get(u.commander)
-    if (c && (c.voyage || !['move', 'stop', 'defend'].includes(c.order))) continue
+    if (c && (c.voyage || c.regroup || !['move', 'stop', 'defend'].includes(c.order))) continue
     const row = cities.get(u.region)
     if (row) row.push(u)
     else cities.set(u.region, [u])
