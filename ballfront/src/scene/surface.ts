@@ -173,6 +173,20 @@ export const terrainFragment =
     }
     float flecks = dot(grain,vec3(.31,.118,.08)) * (.42 + .58 * detailLevel);
     vec3 col = vTint * (1. + hills + flecks);
+    if (!isOrthographic) {
+      // At ground level there are ribbons of grass and stubble beneath
+      // each country's ink. Keep the same political colours at a distance.
+      vec2 fieldUV = mat2(.91,.41,-.41,.91)*vPoint;
+      float pasture = smoothstep(.27,.72, texture2D(paper, fieldUV/8.).r + grain.r*.24);
+      vec3 earth = mix(vec3(.093,.228,.071), vec3(.59,.465,.136), pasture);
+      float tone = dot(vTint,vec3(.3,.55,.15));
+      earth *= (1.+grain.r*.68+grain.g*.32) * (.55+tone);
+      col = mix(col,earth,nearGround*.40);
+      if(detailLevel>0.) {
+        float blade = texture2D(paper, fieldUV*vec2(.67, .19)).g;
+        col += (.5 - blade) * nearGround * .084;
+      }
+    }
     col += vec3(.078,.052,.017) * shore;
     col += max(0.,hills) * vec3(.125,.109,.072);
     col = daylight(col, vPoint, vClip);

@@ -192,7 +192,8 @@ export function bindControls(
     signal = ev.signal
   const pointers = new Map<number, Point>()
   let start: Point | undefined,
-    tapped = false
+    tapped = false,
+    secondary = false
   function pointer(e: MouseEvent) {
     const r = canvas.getBoundingClientRect()
     return { x: ((e.clientX - r.left) * v.sw) / r.width, y: ((e.clientY - r.top) * v.sh) / r.height }
@@ -224,11 +225,8 @@ export function bindControls(
   canvas.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.button === 2) {
-        cancel()
-        return
-      }
-      if (e.button !== 0 || pointers.size >= 2) return
+      if ((e.button !== 0 && e.button !== 2) || pointers.size >= 2) return
+      secondary = e.button === 2
       canvas.focus({ preventScroll: true })
       canvas.setPointerCapture?.(e.pointerId)
       const p = pointer(e)
@@ -257,6 +255,8 @@ export function bindControls(
         return
       pointers.set(e.pointerId, p)
       tapped = false
+      // A left drag cancels the pending selection without moving the camera.
+      if (e.pointerType === 'mouse' && !secondary) return
       const after = before ? vector() : null
       adjust(
         base,
@@ -270,7 +270,10 @@ export function bindControls(
   const release = (e: PointerEvent) => {
     if (!pointers.delete(e.pointerId)) return
     v.drag = pointers.size > 0
-    if (e.type === 'pointerup' && tapped) click(pointer(e), e.pointerType !== 'mouse')
+    if (e.type === 'pointerup' && tapped) {
+      if (secondary) cancel()
+      else click(pointer(e), e.pointerType !== 'mouse')
+    }
     tapped = false
     start = undefined
   }

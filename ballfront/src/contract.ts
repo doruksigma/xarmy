@@ -108,6 +108,7 @@ export type Shot = { id: number; from: Point; to: Point; damage: number; time: n
 export type Game = {
   elapsed: number
   squadsReady?: true
+  aiNextExpansion?: number
   difficulty: Difficulty
   nextId: number
   players: Record<string, string>

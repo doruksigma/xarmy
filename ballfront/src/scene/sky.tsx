@@ -18,18 +18,22 @@ const fragment = `
   void main() {
     vec3 d = normalize(ray);
     float h = max(0., d.y);
-    float sun = max(0., dot(d, normalize(vec3(.45, .31, -.84))));
-    vec3 blue = mix(vec3(.19,.55,.92), vec3(.043,.275,.70), smoothstep(.01, .32, h));
-    blue += vec3(.48,.27,.07) * pow(sun, 13.);
-    // Project the board's mipmapped weather field onto a high cloud layer.
-    vec2 uv = .097 * d.xz / (h + .12) - vec2(.0016, .0007) * drift;
-    float cloud = texture2D(paper, uv).r;
-    if (detailLevel > 0.) {
-      cloud += .25 * (texture2D(paper, uv.yx * 2.7 + .00075 * drift).r - .5);
-    }
-    float rim = smoothstep(-.07, .12, cloud - texture2D(paper, uv * .948).r);
-    vec3 lit = mix(vec3(.67,.80,.93), vec3(1.,.986,.93), rim);
-    vec3 sky = mix(blue, lit, .84 * smoothstep(.435, .63, cloud));
+    vec3 towardsSun = normalize(vec3(-.425, .15, -1.));
+    float sun = max(0., dot(d, towardsSun));
+    vec3 blue = mix(vec3(.25,.66,.97), vec3(.025,.212,.63), smoothstep(.015, .49, h));
+    blue += vec3(.44,.212,.03) * pow(sun, 14.);
+    // Two independently moving cloud scales share the board's mipmapped noise.
+    vec2 uv = .096 * d.xz / (h + .115) - vec2(.0016, .0007) * drift;
+    float density = texture2D(paper, uv).r;
+    float billows = texture2D(paper, uv.yx * 2.7 + .00075 * drift).r;
+    float cloud = density + .51 * (billows - .5);
+    if (detailLevel > 0.) cloud += .24 * (texture2D(paper, uv * 7.).r - .5);
+    float rim = smoothstep(-.14, .08, density - texture2D(paper, uv * .92).r);
+    vec3 lit = mix(vec3(.51,.69,.91), vec3(1.,.984,.928), rim);
+    float cover = smoothstep(.47, .602, cloud);
+    vec3 sky = mix(blue, lit, .94 * cover);
+    float disk = smoothstep(.99933,.9995,sun);
+    sky += vec3(1.,.80,.48) * (1.5 * disk + .53 * pow(sun, 126.)) * (1.-.75*cover);
     // Match the fog over water, buildings and terrain at the horizon.
     sky = mix(vec3(.584,.761,.847), sky, smoothstep(.0,.069,h));
     gl_FragColor = vec4(sky,1.);

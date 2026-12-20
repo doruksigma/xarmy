@@ -1,5 +1,6 @@
 import type { Unit, Point } from '../contract'
 import { regions } from '../atlas'
+import { groundRegion } from './walkground'
 import { GROUND, locate, type View } from './camera'
 
 export { landBall as isLand } from '../balls-view'
@@ -23,6 +24,9 @@ export function visualStacks(units: Unit[]) {
 export type Pose = Point & {
   height: number
   yaw: number
+  stride: number
+  gait: number
+  parking?: Point
   entity: Unit
   members: Unit[]
   hit: number
@@ -52,11 +56,82 @@ export function poseFor(members: Unit[]): Pose {
     attack: -10,
     aim: 0,
     yaw: 0,
+    stride: 0,
+    gait: 0,
     height: displayHeight(entity),
     size: 0.5,
     radius: 8,
     screen: { x: 0, y: 0 },
     render: { x: entity.x, y: entity.y },
+  }
+}
+
+// Advance steps by the distance actually covered between frames. An order can
+// stay pending while blocked, paused, or waiting for the next network packet.
+function approach(from: number, to: number, k: number) {
+  return Math.abs(to - from) < 0.00005 ? to : from + (to - from) * k
+}
+
+export function advancePose(p: Pose, dt: number, k: number) {
+  const u = p.entity
+  const x = approach(p.x, u.x, k)
+  const y = approach(p.y, u.y, k)
+  if (x !== p.x || y !== p.y || p.gait > 0) {
+    const d = Math.hypot(x - p.x, y - p.y)
+    p.stride += Math.min(d * 8, dt * 8)
+    p.gait = approach(p.gait, Math.min(1, d / Math.max(0.0001, dt * 0.4)), k)
+    p.x = x
+    p.y = y
+  }
+  p.height = approach(p.height, displayHeight(u), Math.min(1, dt * 3.7))
+}
+
+// Apply a visual offset only. Ease out of the parking slot as the march
+// begins so a unit never snaps back to the city center for one frame.
+export function closeFormation(
+  poses: Map<number, Pose>,
+  ids: number[],
+  slots: Map<number, number>,
+  k: number,
+) {
+  slots.clear()
+  for (const id of ids) {
+    const p = poses.get(id)
+    if (!p) continue
+    const u = p.entity
+    const city = regions[u.region]
+    const land = isLand(u)
+    p.size = land ? (p.members.length > 1 ? 0.8 : 0.5) : 0.68
+    let dx = 0,
+      dy = 0
+    if (!u.path.length && u.tx === undefined && !u.mission) {
+      const air = u.kind === 'bomber' || u.kind === 'fighter'
+      if (air || (land && city.city && Math.hypot(u.x - city.x, u.y - city.y) < 0.65)) {
+        const key = air ? city.id : -city.id - 1
+        const slot = slots.get(key) ?? 0
+        slots.set(key, slot + 1)
+        const offset = air
+          ? {
+              x: city.x + 1.21 + (slot % 3) * 0.72,
+              y: city.y + 0.15 - Math.floor(slot / 3) * 0.58,
+            }
+          : {
+              x: city.x - (city.capital ? 1.1 : 0.72) - Math.floor(slot / 3) * 0.88,
+              y: city.y + 0.45 - (slot % 3) * 0.89,
+            }
+        const tile = groundRegion(offset)
+        if (tile !== undefined && regions[tile].home === city.home) {
+          dx = offset.x - u.x
+          dy = offset.y - u.y
+        }
+        if (air) p.size = 0.42
+      }
+    }
+    const offset = (p.parking ??= { x: dx, y: dy })
+    offset.x = approach(offset.x, dx, k)
+    offset.y = approach(offset.y, dy, k)
+    p.render.x = p.x + offset.x
+    p.render.y = p.y + offset.y
   }
 }
 
@@ -106,7 +181,7 @@ export function separate(poses: Map<number, Pose>, v: View, models: Set<number>)
   // positions to avoid cumulative drift as the camera pans and rotates.
   for (let pass = 0; pass < 9; pass++) {
     let changed = false
-    disks.sort((a, b) => a.screen.x - b.screen.x)
+    disks.sort((a, b) => a.screen.x - b.screen.x || a.index - b.index)
     for (let i = 0; i < disks.length; i++) {
       const a = disks[i],
         aa = a.screen

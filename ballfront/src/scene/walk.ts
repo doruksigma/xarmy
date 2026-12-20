@@ -21,8 +21,10 @@ export function newWalk(capital: number) {
     destination: undefined as Point | undefined,
     vertical: 0,
     azimuth: pose.yaw,
-    tilt: 0.38,
-    distance: 4.15,
+    tilt: 0.225,
+    distance: 3.45,
+    // Small, time-based damping keeps the orbit smooth on both touch and mouse.
+    orbit: undefined as { azimuth: number; tilt: number; distance: number } | undefined,
   }
 }
 export type Walk = ReturnType<typeof newWalk>
@@ -32,16 +34,44 @@ export function stopWalk(w: Walk) {
   w.stick.x = w.stick.y = w.pose.speed = 0
   w.sprint = false
   w.destination = undefined
+  w.orbit = undefined
 }
 export function jump(w: Walk) {
   if (!w.vertical && !w.pose.jump) w.vertical = 3.65
+}
+
+function orbitTarget(w: Walk) {
+  return (w.orbit ??= { azimuth: w.azimuth, tilt: w.tilt, distance: w.distance })
+}
+export function zoomWalker(w: Walk, factor: number) {
+  const target = orbitTarget(w)
+  target.distance = clamp(target.distance * factor, 2.4, 9)
+}
+function updateOrbit(w: Walk, dt: number, keyboard: number) {
+  w.azimuth += keyboard
+  const target = w.orbit
+  if (!target) return
+  target.azimuth += keyboard
+  const turn = 1 - Math.exp(-dt * 38)
+  w.azimuth += (target.azimuth - w.azimuth) * turn
+  w.tilt += (target.tilt - w.tilt) * turn
+  w.distance += (target.distance - w.distance) * (1 - Math.exp(-dt * 17))
+  if (
+    Math.abs(target.azimuth - w.azimuth) +
+      Math.abs(target.tilt - w.tilt) +
+      Math.abs(target.distance - w.distance) <
+    1e-5
+  ) {
+    Object.assign(w, target)
+    w.orbit = undefined
+  }
 }
 
 export function stepWalker(w: Walk, delta: number, map?: View) {
   const dt = Math.min(0.1, delta)
   const held = (code: string, alt?: string) => +(w.keys.has(code) || (!!alt && w.keys.has(alt)))
   const p = w.pose
-  if (!map) w.azimuth += (held('KeyQ') - held('KeyE')) * dt * 2.1
+  if (!map) updateOrbit(w, dt, (held('KeyQ') - held('KeyE')) * dt * 2.1)
   const side = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft') + w.stick.x
   const back = held('KeyS', 'ArrowDown') - held('KeyW', 'ArrowUp') + w.stick.y
   // The perspective orbit and strategic map can have different headings.
@@ -107,90 +137,117 @@ export function followWalker(w: Walk, camera: PerspectiveCamera, aspect: number)
     camera.aspect = aspect
     camera.updateProjectionMatrix()
   }
-  const { pose: p, tilt, distance, azimuth } = w
+  const { pose: p, distance, azimuth } = w
+  // Keep the camera above the ground when tilting up or zooming out.
+  const tilt = Math.max(w.tilt, Math.asin(-0.32 / distance))
   const x = Math.sin(azimuth),
     z = Math.cos(azimuth)
-  const h = GROUND + 0.5 + p.elevation * 0.7 + p.jump * 0.35
+  const h = GROUND + 0.5 + p.elevation * 0.86 + p.jump * 0.35
   const reach = distance * Math.cos(tilt)
   camera.position.set(p.x + x * reach, h + distance * Math.sin(tilt), p.y + z * reach)
   camera.lookAt(p.x, h, p.y)
   // Frame the character slightly below center to expose more of the route ahead.
-  camera.rotateX(0.1)
+  camera.rotateX(0.1 - Math.max(0, 3 - distance) * 0.04)
   camera.updateMatrixWorld()
 }
-export function walkTarget(camera: PerspectiveCamera, ndc: Vector2) {
+export function walkPoint(camera: PerspectiveCamera, ndc: Vector2) {
   const caster = new Raycaster()
   caster.setFromCamera(ndc, camera)
   const { origin, direction } = caster.ray
   if (direction.y > -0.01) return
   const d = (GROUND - origin.y) / direction.y
   if (d > 30) return
-  const p = { x: origin.x + d * direction.x, y: origin.z + d * direction.z }
+  return { x: origin.x + d * direction.x, y: origin.z + d * direction.z }
+}
+export function walkTarget(camera: PerspectiveCamera, ndc: Vector2) {
+  const p = walkPoint(camera, ndc)
+  if (!p) return
   const id = groundRegion(p)
   if (id !== undefined && regions[id].terrain !== 'sea') return p
 }
 
-export function bindWalk(canvas: HTMLCanvasElement, w: Walk, camera: PerspectiveCamera) {
+export function bindWalk(
+  canvas: HTMLCanvasElement,
+  w: Walk,
+  camera: PerspectiveCamera,
+  onTap?: (point: Point, touch: boolean) => boolean,
+) {
   const controller = new AbortController()
   const { signal } = controller
-  const fingers = new Map<number, Point>()
+  const pointers = new Map<number, Point>()
   let start: Point | undefined
-  const scale = (factor: number) => {
-    w.distance = clamp(w.distance * factor, 2.4, 9)
-  }
+  let secondary = false
   canvas.tabIndex = 0
   canvas.style.touchAction = 'none'
-  canvas.style.cursor = 'grab'
+  canvas.style.cursor = 'default'
   canvas.addEventListener('contextmenu', (e) => e.preventDefault(), { signal })
   canvas.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.button === 2) w.destination = undefined
-      if (e.button !== 0 || fingers.size >= 2) return
+      if ((e.button !== 0 && e.button !== 2) || pointers.size >= 2) return
       canvas.focus({ preventScroll: true })
       canvas.setPointerCapture(e.pointerId)
       const p = { x: e.clientX, y: e.clientY }
-      fingers.set(e.pointerId, p)
-      start = fingers.size === 1 ? p : undefined
-      canvas.style.cursor = 'grabbing'
+      pointers.set(e.pointerId, p)
+      start = pointers.size === 1 ? p : undefined
+      secondary = e.button === 2
+      if (secondary) canvas.style.cursor = 'grabbing'
     },
     { signal },
   )
   canvas.addEventListener(
     'pointermove',
     (e) => {
-      const prev = fingers.get(e.pointerId)
+      const prev = pointers.get(e.pointerId)
       if (!prev) return
       const x = e.clientX,
         y = e.clientY
-      if (start && Math.hypot(x - start.x, y - start.y) < (e.pointerType === 'mouse' ? 4 : 9)) return
+      const mouse = e.pointerType === 'mouse'
+      if (start && Math.hypot(x - start.x, y - start.y) < (mouse ? 3 : 8)) return
       start = undefined
-      if (fingers.size === 2) {
-        const [a, b] = fingers.values()
+      if (pointers.size === 2) {
+        const [a, b] = pointers.values()
         const other = prev === a ? b : a
-        scale(
-          Math.hypot(prev.x - other.x, prev.y - other.y) / Math.max(1, Math.hypot(x - other.x, y - other.y)),
+        zoomWalker(
+          w,
+          Math.max(1, Math.hypot(prev.x - other.x, prev.y - other.y)) /
+            Math.max(1, Math.hypot(x - other.x, y - other.y)),
         )
-      } else {
-        w.azimuth += ((x - prev.x) * 5) / Math.max(400, canvas.clientWidth)
-        w.tilt = clamp(w.tilt - ((y - prev.y) * 2) / canvas.clientHeight, 0.16, 1.35)
+      } else if (!mouse || secondary) {
+        const target = orbitTarget(w)
+        // Forward is -Z at zero azimuth. Rightward motion turns toward +X.
+        const sensitivity = mouse ? 0.0065 : 5.6 / Math.max(420, canvas.clientWidth)
+        target.azimuth -= (x - prev.x) * sensitivity
+        target.tilt = clamp(
+          target.tilt + (y - prev.y) * (mouse ? 0.0045 : 1.8 / canvas.clientHeight),
+          -0.13,
+          1.22,
+        )
       }
-      fingers.set(e.pointerId, { x, y })
+      prev.x = x
+      prev.y = y
     },
     { signal },
   )
   const release = (e: PointerEvent) => {
-    if (!fingers.delete(e.pointerId)) return
-    if (!fingers.size) canvas.style.cursor = 'grab'
-    if (start && e.type === 'pointerup') {
-      const r = canvas.getBoundingClientRect()
-      const ndc = new Vector2(
-        ((e.clientX - r.left) / r.width) * 2 - 1,
-        1 - ((e.clientY - r.top) / r.height) * 2,
-      )
-      w.destination = walkTarget(camera, ndc)
-    }
+    if (!pointers.delete(e.pointerId)) return
+    if (!pointers.size) canvas.style.cursor = 'default'
+    const tap =
+      start &&
+      !secondary &&
+      e.type === 'pointerup' &&
+      e.button === 0 &&
+      Math.hypot(e.clientX - start.x, e.clientY - start.y) < (e.pointerType === 'mouse' ? 3 : 8)
     start = undefined
+    if (!tap) return
+    const r = canvas.getBoundingClientRect()
+    if (!r.width || !r.height) return
+    const x = (e.clientX - r.left) / r.width,
+      y = (e.clientY - r.top) / r.height
+    if (x < 0 || x > 1 || y < 0 || y > 1) return
+    const local = { x: x * canvas.clientWidth, y: y * canvas.clientHeight }
+    if (onTap?.(local, e.pointerType !== 'mouse')) return
+    w.destination = walkTarget(camera, new Vector2(2 * x - 1, 1 - 2 * y))
   }
   for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
     canvas.addEventListener(event, release, { signal })
@@ -198,14 +255,15 @@ export function bindWalk(canvas: HTMLCanvasElement, w: Walk, camera: Perspective
     'wheel',
     (e) => {
       e.preventDefault()
-      scale(Math.exp(clamp(e.deltaY * (e.deltaMode ? 0.03 : 0.0015), -0.4, 0.4)))
+      zoomWalker(w, Math.exp(clamp(e.deltaY * (e.deltaMode ? 0.03 : 0.0015), -0.4, 0.4)))
     },
     { signal, passive: false },
   )
   const reset = () => {
-    fingers.clear()
+    pointers.clear()
     start = undefined
-    canvas.style.cursor = 'grab'
+    w.orbit = undefined
+    canvas.style.cursor = 'default'
   }
   resetOnInterrupt(reset, signal)
   return () => {
@@ -223,7 +281,7 @@ export function keyOwner(code: string, map?: View, walk?: Walk) {
   if (/^Shift(Left|Right)$|^Space$/.test(code)) return walk
 }
 
-export function bindMovement(map?: View, walk?: Walk) {
+export function bindMovement(map?: View, walk?: Walk, following?: () => boolean) {
   const controller = new AbortController()
   const { signal } = controller
   const reset = () => {
@@ -243,7 +301,7 @@ export function bindMovement(map?: View, walk?: Walk) {
     'keydown',
     (e) => {
       if (e.defaultPrevented || editing(e.target) || e.ctrlKey || e.altKey || e.metaKey) return
-      const owner = keyOwner(e.code, map, walk)
+      const owner = keyOwner(e.code, following?.() ? undefined : map, walk)
       if (!owner) return
       e.preventDefault()
       if (e.repeat) return
@@ -252,7 +310,16 @@ export function bindMovement(map?: View, walk?: Walk) {
     },
     { signal },
   )
-  window.addEventListener('keyup', (e) => keyOwner(e.code, map, walk)?.keys.delete(e.code), { signal })
+  // A camera switch can happen while a key is held. Release the original
+  // owner too, without cancelling WASD when switching to the map.
+  window.addEventListener(
+    'keyup',
+    (e) => {
+      map?.keys.delete(e.code)
+      walk?.keys.delete(e.code)
+    },
+    { signal },
+  )
   resetOnInterrupt(reset, signal)
   return () => {
     controller.abort()

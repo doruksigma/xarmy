@@ -29,10 +29,18 @@ const water =
       col += smoothstep(.7,.99,ripple) * sand * wave.r * detailLevel * .74;
     }
 
+    if(!isOrthographic) {
+      vec3 view = normalize(cameraPosition-vec3(vSea.x,0.,vSea.y));
+      float glancing = pow(1. - clamp(view.y,0.,1.), 3.);
+      col = mix(col,vec3(.25,.66,.97),.54 * glancing);
+      float light = max(0., dot(view.xz, normalize(vec2(.48,1.))));
+      float sparkle = smoothstep(.57,.76,swell.b);
+      col += vec3(.88,.68,.38) * pow(light,46.) * (.22+sparkle) * glancing;
+    }
     vec2 g = abs(fract(vSea/7.5)-.5);
     vec2 scale = max(fwidth(vSea/7.5),vec2(.00001));
     vec2 line = smoothstep(vec2(0.),scale*.73,g);
-    col += .041 * (1. - .7*page) * (1.-min(line.x,line.y));
+    col += float(isOrthographic) * .041 * (1. - .7*page) * (1.-min(line.x,line.y));
     col *= .45 + .55*smoothstep(-3.,0.,edge);
     gl_FragColor = vec4(daylight(col, p, vScreen),1.);
     #include <colorspace_fragment>

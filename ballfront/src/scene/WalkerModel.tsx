@@ -1,9 +1,10 @@
-import { memo, useRef } from 'react'
+import { memo, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
   CircleGeometry,
   Float32BufferAttribute,
   MeshStandardMaterial,
+  Vector2,
   type Group,
   type Mesh,
   type MeshBasicMaterial,
@@ -22,7 +23,7 @@ export type WalkerPose = {
   elevation: number
 }
 
-const porcelain = new MeshStandardMaterial({ vertexColors: true, roughness: 0.62 })
+const porcelain = new MeshStandardMaterial({ vertexColors: true, roughness: 0.49 })
 const white = '#ffffff'
 const ink = '#192337'
 
@@ -41,7 +42,7 @@ function block(w: number, h: number, d: number, radius: number, upperShade = 0) 
 }
 
 function head() {
-  const kit = block(0.33, 0.284, 0.293, 0.055)
+  const kit = block(0.346, 0.298, 0.293, 0.064)
   kit.cord(
     ink,
     [
@@ -66,7 +67,60 @@ function eyes() {
 function torso() {
   const kit = block(0.324, 0.347, 0.193, 0.026, 0.26)
   kit.cylinder(white, [0, 0.179, 0], 0.087, 0.087, 0.063)
+  kit.box('#e3e9f0', [0, -0.136, 0], [0.33, 0.029, 0.201], undefined, 0.009)
+  // Raised chevrons catch the sun as the white tunic turns.
+  for (const side of [-1, 1]) {
+    for (const y of [0.026, 0.063])
+      kit.box('#f8fbff', [side * 0.034, y, 0.099], [0.079, 0.015, 0.009], [0, 0, side * 0.42], 0.003)
+  }
   return kit.finish()
+}
+function glove() {
+  const kit = block(0.145, 0.35, 0.173, 0.031, 0.07)
+  kit.box('#e7edf4', [0, -0.068, 0], [0.151, 0.027, 0.178], undefined, 0.01)
+  return kit.finish()
+}
+function boot() {
+  const kit = block(0.15, 0.339, 0.184, 0.024, 0.23)
+  kit.box('#f7faff', [0, -0.12, -0.02], [0.157, 0.084, 0.225], undefined, 0.02)
+  kit.box('#d5ddea', [0, -0.156, -0.02], [0.157, 0.027, 0.224], undefined, 0.009)
+  return kit.finish()
+}
+
+// Project the articulated model onto a small ground patch with a soft
+// silhouette. Only the ten joint coordinates change as the avatar moves.
+const shadeVertex = `
+  varying vec2 ground;
+  void main() {
+    ground = position.xz;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+  }
+`
+const shadeFragment = `
+  varying vec2 ground;
+  uniform vec2 pin[10];
+  uniform float lift;
+  float limb(vec2 a, vec2 b, float width) {
+    vec2 q = ground-a, line = b-a;
+    float f = clamp(dot(q,line)/max(.0001,dot(line,line)),0.,1.);
+    return length(q-f*line)-width;
+  }
+  void main(){
+    float torso = limb(pin[0],pin[1],.158);
+    torso = min(torso,limb(pin[2],pin[3],.082));
+    torso = min(torso,limb(pin[4],pin[5],.082));
+    torso = min(torso,limb(pin[6],pin[7],.096));
+    torso = min(torso,limb(pin[8],pin[9],.096));
+    float blur = .046 + .092*lift + .065*length(ground);
+    float silhouette = .40 * (1.-smoothstep(-blur,blur,torso));
+    float base = .51 * (1.-smoothstep(.025,.38,length(ground*vec2(1.,1.54))));
+    gl_FragColor=vec4(.008,.018,.044, (silhouette + base*.94)/(1.+1.35*lift));
+    #include <colorspace_fragment>
+  }
+`
+function castPatch() {
+  const disc = new CircleGeometry(1.52, 24).rotateX(-Math.PI / 2)
+  return disc
 }
 
 function shadow() {
@@ -89,8 +143,18 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
   const leftLeg = useRef<Group>(null!)
   const rightLeg = useRef<Group>(null!)
   const shade = useRef<MeshBasicMaterial>(null!)
-  const arm = asset('walker.arm', () => block(0.143, 0.35, 0.173, 0.028).finish())
-  const leg = asset('walker.leg', () => block(0.15, 0.339, 0.184, 0.024, 0.23).finish())
+  const patch = useRef<Mesh>(null!)
+  const contact = useMemo(
+    () => ({
+      uniforms: {
+        pin: { value: Array.from({ length: 10 }, () => new Vector2()) },
+        lift: { value: 0 },
+      },
+    }),
+    [],
+  )
+  const arm = asset('walker.arm', glove)
+  const leg = asset('walker.leg', boot)
 
   useFrame(({ clock }, dt) => {
     const t = clock.elapsedTime
@@ -106,9 +170,10 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
     root.current.rotation.y = map
       ? root.current.rotation.y + Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 16))
       : pose.yaw
-    body.current.position.y = pose.jump + Math.abs(swing) * 0.019
+    body.current.position.y = pose.jump + swing * swing * 0.025 + Math.abs(swing) * 0.013
+    body.current.position.x = -0.014 * swing
     chest.current.position.y = 0.348 + breath * 0.005
-    chest.current.rotation.set(-0.12 * pose.speed, -0.12 * swing, 0.044 * swing)
+    chest.current.rotation.set(-0.12 * pose.speed + air * 0.09, -0.155 * swing, 0.052 * swing)
     face.current.rotation.set(
       (map ? 0.59 : 0.094) + 0.033 * breath,
       0.09 * swing + 0.073 * Math.sin(t * 1.36),
@@ -120,35 +185,80 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
     const spread = 0.055 + 0.024 * breath + 1.96 * air
     leftArm.current.rotation.set(-swing * 0.75, 0, -spread)
     rightArm.current.rotation.set(swing * 0.75, 0, spread)
-    shade.current.opacity = 0.72 / (1 + pose.jump * 3)
+    if (map) {
+      shade.current.opacity = 0.72 / (1 + pose.jump * 3)
+    } else {
+      patch.current.position.copy(root.current.position)
+      patch.current.position.y += 0.011
+      root.current.updateMatrixWorld()
+      const joint = (index: number, part: Group, y: number) => {
+        const m = part.matrixWorld.elements
+        const h = m[13] + y * m[5] - root.current.position.y
+        contact.uniforms.pin.value[index].set(
+          m[12] + y * m[4] - pose.x + h * 0.69,
+          m[14] + y * m[6] - pose.y - h * 0.46,
+        )
+      }
+      joint(0, chest.current, 0.035)
+      joint(1, face.current, 0.004)
+      joint(2, leftArm.current, 0)
+      joint(3, leftArm.current, -0.232)
+      joint(4, rightArm.current, 0)
+      joint(5, rightArm.current, -0.232)
+      joint(6, leftLeg.current, 0)
+      joint(7, leftLeg.current, -0.23)
+      joint(8, rightLeg.current, 0)
+      joint(9, rightLeg.current, -0.23)
+      contact.uniforms.lift.value = pose.jump
+    }
   })
 
   return (
-    <group ref={root}>
-      <mesh geometry={asset('walker.shadow', shadow)} position={[0, 0.009, 0]} scale={[0.86, 1, 0.57]}>
-        <meshBasicMaterial ref={shade} color="#091327" transparent vertexColors depthWrite={false} />
-      </mesh>
-      <group ref={body} dispose={null}>
-        <group ref={chest} position-y={0.348}>
-          <mesh geometry={asset('walker.torso', torso)} material={porcelain} position-y={0.1735} />
-          <group ref={face} position-y={0.51}>
-            <mesh geometry={asset('walker.head', head)} material={porcelain} />
-            <mesh ref={gaze} geometry={asset('walker.eyes', eyes)} material={porcelain} position-y={0.021} />
+    <>
+      {!map && (
+        <mesh ref={patch} geometry={asset('walker.cast', castPatch)}>
+          <shaderMaterial
+            args={[contact]}
+            vertexShader={shadeVertex}
+            fragmentShader={shadeFragment}
+            transparent
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+      <group ref={root}>
+        {map && (
+          <mesh geometry={asset('walker.shadow', shadow)} position={[0, 0.009, 0]} scale={[0.86, 1, 0.57]}>
+            <meshBasicMaterial ref={shade} color="#091327" transparent vertexColors depthWrite={false} />
+          </mesh>
+        )}
+        <group ref={body} dispose={null}>
+          <group ref={chest} position-y={0.348}>
+            <mesh geometry={asset('walker.torso', torso)} material={porcelain} position-y={0.1735} />
+            <group ref={face} position-y={0.51}>
+              <mesh geometry={asset('walker.head', head)} material={porcelain} />
+              <mesh
+                ref={gaze}
+                geometry={asset('walker.eyes', eyes)}
+                material={porcelain}
+                position-y={0.021}
+              />
+            </group>
+            <group ref={leftArm} position={[-0.245, 0.277, 0]}>
+              <mesh geometry={arm} material={porcelain} position-y={-0.111} />
+            </group>
+            <group ref={rightArm} position={[0.245, 0.277, 0]}>
+              <mesh geometry={arm} material={porcelain} position-y={-0.111} />
+            </group>
           </group>
-          <group ref={leftArm} position={[-0.245, 0.277, 0]}>
-            <mesh geometry={arm} material={porcelain} position-y={-0.111} />
+          <group ref={leftLeg} position={[-0.081, 0.289, 0]}>
+            <mesh geometry={leg} material={porcelain} position-y={-0.1195} />
           </group>
-          <group ref={rightArm} position={[0.245, 0.277, 0]}>
-            <mesh geometry={arm} material={porcelain} position-y={-0.111} />
+          <group ref={rightLeg} position={[0.081, 0.289, 0]}>
+            <mesh geometry={leg} material={porcelain} position-y={-0.1195} />
           </group>
-        </group>
-        <group ref={leftLeg} position={[-0.081, 0.289, 0]}>
-          <mesh geometry={leg} material={porcelain} position-y={-0.1195} />
-        </group>
-        <group ref={rightLeg} position={[0.081, 0.289, 0]}>
-          <mesh geometry={leg} material={porcelain} position-y={-0.1195} />
         </group>
       </group>
-    </group>
+    </>
   )
 })

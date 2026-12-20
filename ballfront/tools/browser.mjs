@@ -44,6 +44,28 @@ async function screenshot(p, name) {
   await frames(p)
   await p.screenshot({ path: dir + '/' + name + '.png' })
 }
+async function checkOrbit(p) {
+  const { width, height } = p.viewportSize()
+  const bearing = p.locator('.walkBearing')
+  await bearing.filter({ hasText: /\d+°/ }).waitFor({ state: 'attached' })
+  const before = await bearing.textContent()
+  async function drag(button) {
+    // Keep the entire gesture on the scene, clear of the HUD and the stick.
+    await p.mouse.move(width * 0.29, height * 0.51)
+    await p.mouse.down({ button })
+    await p.mouse.move(width * 0.64, height * 0.51, { steps: 4 })
+    await p.mouse.up({ button })
+  }
+  await drag('left')
+  await frames(p)
+  assert.equal(await bearing.textContent(), before)
+  await drag('right')
+  await p.waitForFunction((initial) => {
+    const next = document.querySelector('.walkBearing')?.textContent
+    return next && /\d+°/.test(next) && next !== initial
+  }, before)
+  await p.locator('.walkExit').waitFor()
+}
 try {
   const p = await page(true)
   if (solo) await button(p, 'Hızlı Oyun').tap()
@@ -58,6 +80,22 @@ try {
   const code = solo ? 'SOLO' : await p.locator('.roomCode').textContent()
   if (!solo) assert.match(code, /^[A-F0-9]{6}$/)
   console.log(solo ? 'Quick play active' : 'Private room with default name created')
+  // The first command in a new match must move the avatar, with no view toggle.
+  const place = p.locator('.walkPlace')
+  await p.locator('.walkExit').waitFor()
+  await place.filter({ hasText: 'Ankara' }).waitFor()
+  // The HUD can mount before the Three canvas has finished binding input.
+  await p.locator('.battle canvas[tabindex="0"]:not(.mini canvas)').first().waitFor()
+  await p.keyboard.down('d')
+  try {
+    await place.filter({ hasNotText: 'Ankara' }).waitFor()
+  } finally {
+    await p.keyboard.up('d')
+  }
+  await p.keyboard.press('f')
+  await place.filter({ hasText: 'Ankara' }).waitFor()
+  await screenshot(p, 'character')
+  console.log('Character camera and immediate WASD movement passed')
   const troops = p.locator('.troopStrip button.soldier')
   const selected = p.locator('.troopStrip button.soldier[aria-pressed="true"]')
   const role = p.locator('.ballLocation')
@@ -83,6 +121,15 @@ try {
   await role.filter({ hasText: '1. Ordu' }).waitFor()
   const active = await dock.boundingBox()
   assert.ok(active.width <= p.viewportSize().width && active.height <= 56, JSON.stringify(active))
+  await checkOrbit(p)
+  await role.filter({ hasText: '1. Ordu' }).waitFor()
+  await p.keyboard.press('f')
+  await p.keyboard.press('m')
+  await p.locator('.mapWalk .walkStick').waitFor()
+  await role.filter({ hasText: '1. Ordu' }).waitFor()
+  await p.keyboard.press('m')
+  await p.locator('.walkExit').waitFor()
+  console.log('Right-button orbit, left drag and map toggle retained army selection')
   await advisor.tap()
   await selected.nth(9).waitFor()
   assert.equal(await selected.count(), 10)
@@ -90,9 +137,8 @@ try {
   await button(p, 'Seçimi kaldır').tap()
   await role.waitFor({ state: 'hidden' })
   console.log('Compact dock and initial commander with ten assigned troops passed')
-  await p.locator('.walkEnter').tap()
   await p.locator('.walkExit').waitFor()
-  await p.locator('.walkPlace').filter({ hasText: 'Ankara' }).waitFor()
+  await place.filter({ hasText: 'Ankara' }).waitFor()
   assert.equal(await troops.count(), 0)
   const stick = await p.locator('.walkStick').boundingBox()
   assert.ok(stick)
@@ -102,14 +148,15 @@ try {
   await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [left] })
   await input.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [right] })
   try {
-    await p.locator('.walkPlace').filter({ hasNotText: 'Ankara' }).waitFor()
+    await place.filter({ hasNotText: 'Ankara' }).waitFor()
   } finally {
     await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await input.detach()
   }
   await p.keyboard.press('f')
-  await p.locator('.walkPlace').filter({ hasText: 'Ankara' }).waitFor()
+  await place.filter({ hasText: 'Ankara' }).waitFor()
   await p.locator('.walkExit').tap()
+  await p.locator('.mapWalk .walkStick').waitFor()
   await advisor.tap()
   await troops.first().waitFor()
   assert.deepEqual(await troops.evaluateAll((nodes) => nodes.map((n) => n.dataset.stack)), starting)
@@ -188,6 +235,12 @@ try {
     await button(p, 'Menü').tap()
     await p.getByText('Oyun duraklatıldı', { exact: true }).waitFor()
     await button(p, 'Devam et').tap()
+    await p.locator('.walkEnter').tap()
+    await p.locator('.walkExit').waitFor()
+    await p.keyboard.press('Escape')
+    await p.getByText('Oyun duraklatıldı', { exact: true }).waitFor()
+    await button(p, 'Devam et').tap()
+    await p.locator('.walkExit').waitFor()
     console.log('Solo pause and resume passed')
   } else {
     await p.reload()
@@ -211,6 +264,8 @@ try {
     await button(guest, 'Start campaign').click()
     await guest.waitForSelector('.hud')
     assert.equal(await guest.locator('.roomCode').textContent(), code)
+    await guest.locator('.walkExit').waitFor()
+    await checkOrbit(guest)
     await button(p, 'Sohbet').tap()
     await button(guest, 'Chat').click()
     await guest.getByPlaceholder('Message').fill('Berlin 1936')

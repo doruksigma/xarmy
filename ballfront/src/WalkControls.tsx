@@ -1,5 +1,5 @@
 import { useEffect, useRef, type PointerEvent } from 'react'
-import { ArrowUp, Footprints, Map as MapIcon, MapPin, Rabbit } from 'lucide-react'
+import { ArrowUp, Footprints, Map as MapIcon, Navigation2, Rabbit } from 'lucide-react'
 import { nation, provinceLabel, regions } from './atlas'
 import type { Lang } from './panels'
 import { tr } from './labels'
@@ -9,20 +9,44 @@ import { groundRegion } from './scene/walkground'
 import type { Game } from './contract'
 import './walk.css'
 
-export function WalkButton({ lang, enter }: { lang: Lang; enter: () => void }) {
+export function WalkButton({ lang, walking, toggle }: { lang: Lang; walking: boolean; toggle: () => void }) {
   const t = tr(lang)
+  const label = walking ? t('Harita', 'Map') : t('Karakter', 'Character')
   return (
     <button
-      className="walkEnter"
-      aria-label={t('Karakter', 'Character')}
-      onClick={enter}
-      aria-keyshortcuts="V"
-      title={t('Karakteri yönet (V)', 'Walk the map (V)')}
+      className={walking ? 'walkExit' : 'walkEnter'}
+      aria-label={label}
+      onClick={toggle}
+      aria-keyshortcuts="M"
+      title={label + ' (M)'}
     >
-      <Footprints />
-      <span>{t('Karakter', 'Character')}</span>
-      <kbd>V</kbd>
+      {walking ? <MapIcon /> : <Footprints />}
+      <span>{label}</span>
+      <kbd>M</kbd>
     </button>
+  )
+}
+
+function Bearing({ walk }: { walk: Walk }) {
+  const text = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    let previous = -1
+    const update = () => {
+      const angle = ((Math.round((-walk.azimuth * 180) / Math.PI) % 360) + 360) % 360
+      if (!text.current || previous === angle) return
+      previous = angle
+      text.current.textContent = String(angle).padStart(3, '0') + '°'
+      text.current.parentElement?.style.setProperty('--north', -angle + 'deg')
+    }
+    update()
+    const timer = window.setInterval(update, 85)
+    return () => window.clearInterval(timer)
+  }, [walk])
+  return (
+    <span className="heading">
+      <Navigation2 />
+      <span className="walkBearing" ref={text} />
+    </span>
   )
 }
 
@@ -78,8 +102,8 @@ function Stick({ walk, label }: { walk: Walk; label: string }) {
   )
 }
 
-type Controls = { map: boolean; walk: Walk; leave: () => void; lang: Lang; game: Game }
-export function WalkControls({ map, walk, leave, lang, game }: Controls) {
+type Controls = { map: boolean; walk: Walk; lang: Lang; game: Game }
+export function WalkControls({ map, walk, lang, game }: Controls) {
   const t = tr(lang)
   const id = map ? undefined : groundRegion(walk.pose)
   const owner = id !== undefined && nation[game.provinces[id].owner]
@@ -92,14 +116,9 @@ export function WalkControls({ map, walk, leave, lang, game }: Controls) {
       {!map && (
         <>
           <div className="walkBar">
-            <button className="walkExit" onClick={leave} aria-keyshortcuts="V Escape">
-              <MapIcon />
-              {t('Haritaya dön', 'Back to map')}
-              <kbd>V</kbd>
-            </button>
+            <Bearing walk={walk} />
             {owner && (
               <span className="walkPlace">
-                <MapPin />
                 {place && place !== owner[lang] ? place + ' · ' : ''}
                 {owner[lang]}
               </span>
@@ -110,12 +129,14 @@ export function WalkControls({ map, walk, leave, lang, game }: Controls) {
               <kbd>WASD</kbd> {t('Yürü', 'Walk')}
             </span>
             <span>
+              <kbd>{t('Sağ tuş', 'RMB')}</kbd> {t('Basılı tut ve sürükle', 'Hold and drag')}
+            </span>
+            <span>
               <kbd>Shift</kbd> {t('Koş', 'Run')}
             </span>
             <span>
               <kbd>{t('Boşluk', 'Space')}</kbd> {t('Zıpla', 'Jump')}
             </span>
-            <span>{t('Sürükle ve bak', 'Drag to look')}</span>
           </div>
         </>
       )}
@@ -146,7 +167,6 @@ export function WalkControls({ map, walk, leave, lang, game }: Controls) {
             <span>{t('Zıpla', 'Jump')}</span>
           </button>
         </div>
-        <span>{t('Bakmak için sürükle', 'Drag to look')}</span>
       </div>
     </section>
   )

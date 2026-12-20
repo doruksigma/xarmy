@@ -9,9 +9,11 @@ import { releaseForAI } from './garrison'
 
 type Action = (cmd: Command) => string | null
 const profiles = {
-  easy: { period: 12, support: 0.72, caution: 1.25, mobilize: 5 },
-  normal: { period: 7, support: 0.86, caution: 1, mobilize: 4 },
-  hard: { period: 4, support: 1, caution: 0.88, mobilize: 3 },
+  // War preparations and cooldowns use simulation seconds. Military and
+  // diplomatic responses still run every period, even during peacetime.
+  easy: { period: 12, support: 0.45, caution: 1.25, mobilize: 5, grace: 120, cooldown: 120, wars: 2 },
+  normal: { period: 7, support: 0.6, caution: 1, mobilize: 4, grace: 75, cooldown: 80, wars: 3 },
+  hard: { period: 4, support: 0.75, caution: 0.88, mobilize: 3, grace: 45, cooldown: 55, wars: 4 },
 }
 const isGround = (u: Unit) => !u.embarked && (land as readonly Kind[]).includes(u.kind)
 const strength = (u: Unit) => ((stats[u.kind].attack * u.hp) / stats[u.kind].hp) * (0.3 + 0.007 * u.morale)
@@ -117,25 +119,49 @@ function relations(g: Game, id: string, intel: Intel, round: number, act: Action
     }
     return
   }
+  const profile = profiles[g.difficulty]
   const plan = g.justifications.find((x) => x.from === id && (peers.has(x.to) || intel.coast.has(x.to)))
-  if (plan) {
-    if (plan.ready <= g.elapsed) act({ type: 'diplomacy', target: plan.to, action: 'war' })
-    return
-  }
+  const seekAlly = !plan && round % 12 === 2 && !g.alliances.some((pair) => pair.includes(id))
+  const mobilize = plan ? plan.ready <= g.elapsed : round % 10 === profile.mobilize
+  // A single shared planning window keeps otherwise independent national
+  // clocks from starting dozens of wars together. Recheck it at declaration
+  // too, including for simultaneous justifications inherited from old saves.
+  const allowed =
+    mobilize &&
+    g.elapsed >= Math.max(profile.grace, g.aiNextExpansion ?? 0) &&
+    g.wars.length < profile.wars &&
+    !g.countries[id].master &&
+    !g.countries[id].surrender &&
+    intel.forces.length >= 6 &&
+    !g.justifications.some((j) => j.to === id) &&
+    // Give the initiator its first turn after readiness. Abandoned plans
+    // from disconnected players or an obsolete frontier cannot freeze play.
+    (plan || !g.justifications.some((j) => !g.players[j.from] && g.elapsed <= j.ready + profile.period))
+  if (!seekAlly && !allowed) return
   const candidates = [...new Set([...peers.keys(), ...intel.coast.keys()])].filter(
     (x) => !allied(g, id, x) && !pairwise(g.pacts, id, x),
   )
-  // Strategic pressure is based on political relations and troops we can
-  // actually see. A larger hidden garrison may surprise a would-be invader.
+  // Fog of war hides reserves. Budget for a modest garrison instead of
+  // treating every unseen capital as completely undefended.
   const score = (x: string) =>
-    (enemyPower.get(x) ?? 0) - 18 * opponents(g, x).length + (peers.has(x) ? 0 : 55)
+    Math.max(enemyPower.get(x) ?? 0, stats.infantry.attack * 8) + (peers.has(x) ? 0 : 55)
   candidates.sort((a, b) => score(a) - score(b))
-  if (!candidates.length) return
-  const profile = profiles[g.difficulty]
-  if (round % 12 === 2 && candidates.length > 1 && !g.alliances.some((pair) => pair.includes(id))) {
+  if (seekAlly && candidates.length > 1) {
     act({ type: 'diplomacy', target: candidates.at(-1)!, action: 'alliance' })
-  } else if (round % 10 === profile.mobilize && power > score(candidates[0]) * profile.caution) {
-    act({ type: 'diplomacy', target: candidates[0], action: 'justify' })
+    return
+  }
+  if (!allowed) return
+  const target = candidates.find(
+    (x) =>
+      (!plan || plan.to === x) &&
+      g.countries[x].master !== id &&
+      !opponents(g, x).length &&
+      !g.justifications.some((j) => j.from !== id && (j.to === x || j.from === x)) &&
+      power > score(x) * profile.caution,
+  )
+  if (!target) return
+  if (act({ type: 'diplomacy', target, action: plan ? 'war' : 'justify' }) === null) {
+    if (plan) g.aiNextExpansion = g.elapsed + profile.cooldown
   }
 }
 
@@ -243,8 +269,11 @@ function deploy(g: Game, id: string, intel: Intel, round: number, act: Action) {
     }
     // Allow a recent landing to establish its beachhead before replanning.
     if (wars.includes(g.provinces[c.region].owner) && c.order === 'attack') continue
+    // Keep part of a multi-army force on guard instead of committing every
+    // available commander to the first opening.
+    const reserveGuard = index >= Math.max(1, Math.floor(own.length * profile.support))
     const launch = () => {
-      if (expedition || !overseas.length || members.length < 4) return false
+      if (reserveGuard || expedition || !overseas.length || members.length < 4) return false
       const score = (r: Region) =>
         Math.hypot(c.x - r.x, c.y - r.y) +
         (strengthByProvince.get(r.id) ?? 0) -
@@ -266,8 +295,9 @@ function deploy(g: Game, id: string, intel: Intel, round: number, act: Action) {
     const target = front.reduce((a, b) => (value(a) <= value(b) ? a : b))
     const defensive =
       !active.length ||
-      intel.power < (enemyPower.get(border) ?? 0) * profile.caution ||
-      (own.length > 1 && index / own.length >= profile.support)
+      reserveGuard ||
+      members.length < 3 ||
+      intel.power < (enemyPower.get(border) ?? 0) * profile.caution
     const order = defensive ? 'guard' : 'attack'
     if (c.border === border && c.order === order) continue
     // A colony can share a frontier the home army cannot reach over land.

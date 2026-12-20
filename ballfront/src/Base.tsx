@@ -128,13 +128,21 @@ export function SettingsView() {
         )}
       </p>
       <p className="note">
-        WASD · {t('Yürü', 'Walk')}　 ←↑↓→ · {t('Kaydır', 'Pan')}　 V · {t('Kamera', 'Camera')}　 Q / E · {t('Döndür', 'Rotate')}　 F · {t('Başkent', 'Capital')}　 Esc ·{' '}
-        {t('Menü', 'Menu')}
+        {t(
+          'WASD ile yürü, Shift ile koş, boşlukla zıpla. Bakışını değiştirmek için sağ fare tuşunu basılı tutup sürükle. Tekerlekle yakınlaş. F başkente götürür, Esc menüyü açar.',
+          'Move with WASD, hold Shift to run and press Space to jump. Hold the right mouse button and drag to look around. Scroll to zoom. F returns to the capital and Esc opens the menu.',
+        )}
       </p>
       <p className="note">
         {t(
-          'Haritayı tek parmakla kaydır. İki parmakla yakınlaştır ve döndür. Seçimi kaldırmak için sağ tıkla veya × düğmesine dokun.',
-          'Drag to pan. Pinch and twist with two fingers. Right-click or tap × to deselect.',
+          'Telefonda sol kolla yürü, sağ tarafta sürükleyerek bak. İki parmakla yakınlaştır. Komutanınla emir vermek için birliğini seçip hedefe dokun.',
+          'On touchscreens use the left stick to walk, swipe on the right to look around and pinch to zoom. Select troops and tap a destination to give orders.',
+        )}
+      </p>
+      <p className="note">
+        {t(
+          'M ile taktik haritayı açıp kapat. Haritayı sağ tuşla sürükle veya ok tuşlarıyla kaydır. Karakterini iki görünümde de yönetebilirsin.',
+          'Press M to toggle the tactical map. Right-drag or use the arrow keys to pan it. You can control your character in both views.',
         )}
       </p>
     </>

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createGame } from '../engine'
 import { locate, viewState } from './camera'
-import { poseFor, separate, visualStacks } from './spacing'
+import { advancePose, closeFormation, poseFor, separate, visualStacks } from './spacing'
 import { nation, regions } from '../atlas'
 
 const g = createGame()
@@ -81,4 +81,42 @@ test('split stacks at the exact same coordinates get distinct touch targets', ()
     separate(army, v, zoom >= 14 ? new Set(army.keys()) : new Set<number>())
     assert.ok(Math.hypot(a.screen.x - b.screen.x, a.screen.y - b.screen.y) >= a.radius + b.radius)
   }
+})
+
+test('a stalled order cannot shake a soldier, and steps stop with actual movement', () => {
+  const p = poseFor([{ ...troops[0], tx: site.x, ty: site.y }])
+  const k = 1 - Math.exp(-12 / 60)
+  for (let i = 0; i < 120; i++) advancePose(p, 1 / 60, k)
+  assert.equal(p.gait, 0)
+  assert.equal(p.stride, 0)
+  p.entity.x += 0.12
+  advancePose(p, 1 / 60, k)
+  assert.ok(p.stride > 0 && p.gait > 0)
+  for (let i = 0; i < 120; i++) advancePose(p, 1 / 60, k)
+  assert.equal(p.gait, 0)
+  assert.equal(p.x, p.entity.x)
+  const end = p.stride
+  for (let i = 0; i < 120; i++) advancePose(p, 1 / 60, k)
+  assert.equal(p.stride, end)
+})
+
+test('garrisons stay still through repeated updates and depart without a one-frame jump', () => {
+  const u = { ...troops[0], x: site.x, y: site.y }
+  const p = poseFor([u])
+  const poses = new Map([[u.id, p]])
+  const slots = new Map<number, number>()
+  const next = () => closeFormation(poses, [u.id], slots, 0.15)
+  next()
+  const start = { ...p.render }
+  const gap = () => Math.hypot(p.render.x - site.x, p.render.y - site.y)
+  const distance = gap()
+  assert.ok(distance > 1)
+  for (let i = 0; i < 180; i++) next()
+  assert.deepEqual(p.render, start)
+  p.entity.tx = site.x + 1
+  next()
+  assert.ok(gap() > distance * 0.8 && gap() < distance)
+  for (let i = 0; i < 120; i++) next()
+  assert.equal(gap(), 0)
+  assert.equal(p.entity.x, site.x)
 })

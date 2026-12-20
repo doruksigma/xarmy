@@ -8,15 +8,17 @@ import {
   Object3D,
   DodecahedronGeometry,
   MeshBasicMaterial,
+  PerspectiveCamera,
+  Matrix4,
 } from 'three'
 import type { Walk } from './walk'
-import { groundRegion } from './walkground'
 import type { Entity, Game, Point, SceneProps, Shot } from '../contract'
 import { stats } from '../balance'
 import { regions } from '../atlas'
-import { displayHeight, separate, poseFor, visualStacks, isLand, type Pose } from './spacing'
+import { advancePose, closeFormation, separate, poseFor, visualStacks, isLand, type Pose } from './spacing'
 import { Model } from '../Models'
 import { GROUND, locate, type View } from './camera'
+import { paintCloseHUD } from './closeLabels'
 import { paintHUD, type Hit } from './labels'
 export type { Hit } from './labels'
 type Props = {
@@ -133,6 +135,7 @@ function Miniature({
         detail={high ? 'high' : 'low'}
         level={level}
         moving={active}
+        march={ground ? pose : undefined}
         firing={firing}
         damaged={damaged}
         aim={firing ? pose.aim - pose.yaw : undefined}
@@ -239,21 +242,19 @@ export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
   const parking = useMemo(() => new Map<number, number>(), [])
   const [roster, setRoster] = useState<number[]>([])
   const models = useMemo(() => new Set(roster), [roster])
+  // Distance ranking changes as the player orbits. Seat by permanent ID.
+  const ordered = useMemo(() => [...roster].sort((a, b) => a - b), [roster])
   const last = useRef({ list: -1, hud: -1, camera: '' })
+  const previousCamera = useMemo(() => new Matrix4(), [])
   const game = props.game
   useMemo(() => {
     updatePoses(game, poses)
   }, [game, poses])
-  useFrame(({ clock }, dt) => {
+  useFrame(({ clock, camera, size }, dt) => {
     const t = clock.elapsedTime,
       tick = last.current
     const k = 1 - Math.exp(-dt * 12)
-    for (const p of poses.values()) {
-      const dest = p.entity
-      p.x += (dest.x - p.x) * k
-      p.y += (dest.y - p.y) * k
-      p.height += (displayHeight(p.entity) - p.height) * Math.min(1, dt * 3.7)
-    }
+    for (const p of poses.values()) advancePose(p, dt, k)
     if (t - tick.list > 0.17) {
       tick.list = t
       const next = walk
@@ -270,33 +271,17 @@ export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
       if (next.length !== models.size || next.some((id) => !models.has(id))) setRoster(next)
     }
     if (walk) {
-      // A garrison shares the city anchor. Offset its miniature on the board
-      // so it does not hide the buildings. This does not move the real army.
-      hits.current.length = 0
-      parking.clear()
-      for (const id of models) {
-        const p = poses.get(id)
-        if (!p) continue
-        p.render.x = p.x
-        p.render.y = p.y
-        const city = regions[p.entity.region]
-        const land = isLand(p.entity)
-        if (land && city.city && !moving(p.entity) && Math.hypot(p.x - city.x, p.y - city.y) < 0.65) {
-          const offset = { x: city.x - (city.capital ? 1.1 : 0.72), y: city.y + 0.45 }
-          const tile = groundRegion(offset)
-          if (tile !== undefined && regions[tile].home === city.home) Object.assign(p.render, offset)
-        }
-        p.size = land ? (p.members.length > 1 ? 0.8 : 0.5) : 0.68
-        // At eye level, park idle planes side by side clear of the town.
-        if (stats[p.entity.kind].tech === 'air' && !p.entity.mission && !moving(p.entity)) {
-          const slot = parking.get(city.id) ?? 0
-          parking.set(city.id, slot + 1)
-          const offset = { x: city.x + 1.21 + (slot % 3) * 0.72, y: city.y + 0.15 - Math.floor(slot / 3) * 0.58 }
-          const tile = groundRegion(offset)
-          if (tile !== undefined && regions[tile].home === city.home) Object.assign(p.render, offset)
-          p.size = 0.42
-        }
-      }
+      closeFormation(poses, ordered, parking, k)
+      if (overlay.current && camera instanceof PerspectiveCamera) {
+        // Track the orbit every frame. With a stationary camera only mobile
+        // units and selections need redrawing, as on the strategic map.
+        const key = 'follow/' + size.width + '/' + size.height + '/' + props.unitIds?.join()
+        if (key === tick.camera && t - tick.hud < 1 / 28 && previousCamera.equals(camera.matrixWorld)) return
+        previousCamera.copy(camera.matrixWorld)
+        tick.camera = key
+        tick.hud = t
+        paintCloseHUD(overlay.current, props, camera, size, hits.current, poses, models, walk.pose)
+      } else hits.current.length = 0
       return
     }
     separate(poses, view, models)

@@ -9,18 +9,22 @@ Avrupa, Türkiye, Kuzey Afrika ve Sovyetler Birliği'nin batısını kapsayan, W
 - En az iki birlik içeren tek bir top seçip **Böl** düğmesine bas. **%25**, **%50** veya **%75** yeni topa geçecek payı belirler. Kesirler aşağı yuvarlanır ve her iki topta en az bir birlik kalır. 10 kişilik topta **%50** ile 5 asker seçili kalır. Şimdi bir bölgeye dokunursan sadece o beşli hareket eder. Aynı dost bölgesindeki birkaç topu seçip **Birleştir** ile yeniden toplayabilirsin.
 - Başlangıçtaki kara askerleri otomatik olarak **1. Ordu**’ya bağlanır. Yeni askerler önce boş yerleri doldurur. Her komutan en fazla 10 kara askerini yönetir. Yer kalmadığında yeni komutan ücretsiz atanır. Denizde taşınan kara askerleri de yer tutar. Uçaklar ve gemiler ayrı yönetilir. Bölme veya birleşme, komutan atamasını değiştirmez. Eski kayıt ilk kez açıldığında komutansız askerler de atanır.
 - **Komutan** kutusunda ordu adına dokunarak orduyu seç. Kalem simgesiyle komutanı ücretsiz yeniden adlandırabilir veya görevden alabilirsin. Yeni gelenler otomatik atanır, görevden aldığın komutanın askerleri serbest kalır. En fazla 10 askeri seçerek 250 karşılığında özel bir grup da oluşturabilirsin. **Sınır** ile haritadaki bir sınıra dokun ya da **Tüm sınırlara** bas. Birlikler ayrı mevzilere gider. **Saldır** savaş hâlindeki cephelerde ilerler. Saldırı için hedef ülkeyle savaşta olmalısın. Diplomasi panelinden gerekçe oluşturup 60 saniye sonra savaş ilan edebilirsin.
-- Kamerayı sürükleyerek veya yön tuşlarıyla kaydır, tekerlekle ya da iki parmakla yakınlaştır. Q ve E kamerayı döndürür, F başkente götürür, Esc menüyü açar.
 
 ## Karakterle gezinti
 
-Beyaz karakter başkentin yakınında başlar. Onu harita açıkken de yönetebilirsin. Karakterin konumu o anki oyun ekranına özeldir. Sefer sürer, ordu emirleri ve görüş alanı değişmez.
+Maç başkentin yanında, beyaz karakterin arkasındaki takip kamerasıyla başlar. Karakteri ve orduları her iki görünümde de yönetebilirsin. Karakterin konumu o anki oyun ekranına özeldir. Sefer sürer, ordu emirleri ve görüş alanı değişmez.
 
 - Her iki görünümde de **WASD** ile yürü, **Shift** ile koş, **Boşluk** ile zıpla. Telefonda sol hareket kolunu kullan. Koşmak için tavşan simgesini basılı tut. Yukarı ok zıplatır.
-- **Karakter** düğmesi veya **V** ile yakından takip kamerasına geç. Sürükleyerek veya **Q/E** ile bakış açısını değiştir. Tekerlekle veya iki parmakla yakınlaş. **Haritaya dön**, **V** veya **Esc** ile ordu yönetimine dön. Asker seçimin korunur.
-- Yakın görünümde karaya dokununca karakter o noktaya yürür. **F** ile karakteri başkente geri getir. Harita görünümünde **F** yalnızca kamerayı başkente götürür.
+- Sağ fare tuşunu basılı tutup sürükleyerek kamerayı karakterin çevresinde döndür. Telefonda bir parmakla sürükle. Tekerlekle veya iki parmakla yakınlaş. **Q/E** ile de kamerayı döndürebilirsin.
+- Birliğe veya şehir etiketine dokunarak seçim yap. Ordu seçiliyken zemine dokunmak emir verir. Seçim yoksa karakter o noktaya yürür.
+- **Harita** veya **M** ile taktik haritayı aç. Sağ tuşla sürükleyerek ya da oklarla kaydır. **M** veya **Karakter** ile takip kamerasına dön. **V** eski kısayol olarak çalışır. Asker seçimi ve basılı hareket tuşları korunur. **F** karakteri başkente getirir, taktik haritada kamerayı başkente götürür. **Esc** menüyü açar.
 - Sitede **Tam ekran** düğmesi ana menüde, oyun çubuğunda ve ayarlarda bulunur. Mobilde maça girerken tarayıcıdan tam ekran ve yatay yön istenir. Tarayıcı izin vermese bile oyun alanı sayfayı kaplar ve telefonu dik tutarken yatay gösterilir. Tarayıcı çubuğu görünür kalabilir. **Tam ekrandan çık** ile site gezinme çubuğuna dönebilirsin.
 
 Yeni coğrafyanın bölge numaraları önceki haritadan farklıdır. Eski haritadaki maçlar bu sürüme taşınmaz. Profil ve sıralama kayıtları aynı anahtarları kullanır.
+
+## Yapay zekânın savaş kararları
+
+Rakipler savaş gerekçesi oluşturmadan önce bekler, hâlihazırda savaşan bir ülkeye yeni cephe açmaktan kaçınır ve saldırıda yedek bırakır. Yapay zekâ yeni bir savaş başlatmadan önce toplam aktif savaş sayısına bakar. Eşik kolayda 2, normalde 3, zorda 4 savaştır. Oyuncuların diplomasi emirleri bu eşikten etkilenmez. Bekleme süreleri ve zorluk değerleri `src/ai.ts` içinde yer alır.
 
 ## xarmygames.online kurulumu
 

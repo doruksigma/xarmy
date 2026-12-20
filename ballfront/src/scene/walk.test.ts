@@ -3,8 +3,19 @@ import assert from 'node:assert/strict'
 import { PerspectiveCamera, Vector2, Vector3 } from 'three'
 import { nation } from '../atlas'
 import { dist } from '../ground-routes'
-import { GROUND, viewState } from './camera'
-import { bindMovement, keyOwner, newWalk, stepWalker, jump, stopWalk, followWalker, walkTarget } from './walk'
+import { bindControls, GROUND, viewState } from './camera'
+import {
+  bindMovement,
+  bindWalk,
+  zoomWalker,
+  keyOwner,
+  newWalk,
+  stepWalker,
+  jump,
+  stopWalk,
+  followWalker,
+  walkTarget,
+} from './walk'
 
 const start = () => newWalk(nation.turkey.capital)
 test('walking follows the direction of the orbit and diagonal speed is bounded', () => {
@@ -181,4 +192,180 @@ test('returning to the map keeps the avatar above a tall army deck, including af
   const y = v.ty
   stepWalker(w, 1 / 60, v)
   assert.equal(v.ty, y)
+})
+
+test('the initial third-person camera sees the horizon and keeps the avatar above mobile controls', () => {
+  const w = start()
+  const camera = new PerspectiveCamera(52, 1, 0.055, 68)
+  for (const scale of [1, 0.05, 20]) {
+    zoomWalker(w, scale)
+    for (let frame = 0; frame < 60; frame++) stepWalker(w, 1 / 60)
+    followWalker(w, camera, 568 / 320)
+    const direction = camera.getWorldDirection(new Vector3())
+    assert.ok(direction.y < 0 && direction.y > -0.22)
+    for (const y of [GROUND, GROUND + 1.04]) {
+      const projected = new Vector3(w.pose.x, y, w.pose.y).project(camera)
+      const screenY = (1 - projected.y) * 160
+      assert.ok(screenY > 52 && screenY < 265, 'avatar at ' + screenY)
+    }
+  }
+})
+
+function inputHarness(run: (win: EventTarget, canvas: HTMLCanvasElement) => void) {
+  const win = Object.assign(new EventTarget(), { screen: {} })
+  const canvas = Object.assign(new EventTarget(), {
+    style: {},
+    clientWidth: 800,
+    clientHeight: 400,
+    focus: () => {},
+    setPointerCapture: () => {},
+    getBoundingClientRect: () => ({ left: 24, top: 20, width: 400, height: 200 }),
+  }) as unknown as HTMLCanvasElement
+  const old = { window: globalThis.window, document: globalThis.document }
+  Object.assign(globalThis, { window: win, document: new EventTarget() })
+  try {
+    run(win, canvas)
+  } finally {
+    Object.assign(globalThis, old)
+  }
+}
+
+function pointer(canvas: HTMLCanvasElement, type: string, x: number, y: number, button = 0, touchId = 0) {
+  canvas.dispatchEvent(
+    Object.assign(new Event('pointer' + type), {
+      button,
+      pointerId: touchId || 1,
+      pointerType: touchId ? 'touch' : 'mouse',
+      clientX: x,
+      clientY: y,
+    }),
+  )
+}
+
+test('right drag looks right and up, left tap reaches troops in local pixels and left drag does not rotate', () => {
+  inputHarness((win, canvas) => {
+    const w = start(),
+      camera = new PerspectiveCamera()
+    const taps: unknown[] = []
+    const off = bindWalk(canvas, w, camera, (point, touch) => {
+      taps.push({ point, touch })
+      return true
+    })
+    const target = (w.destination = { x: w.pose.x + 1, y: w.pose.y })
+    pointer(canvas, 'down', 124, 70, 2)
+    pointer(canvas, 'up', 124, 70, 2)
+    pointer(canvas, 'down', 124, 70)
+    pointer(canvas, 'up', 124, 70)
+    assert.deepEqual(taps, [{ point: { x: 200, y: 100 }, touch: false }])
+    assert.equal(w.destination, target)
+    pointer(canvas, 'down', 124, 70)
+    pointer(canvas, 'move', 224, 50)
+    pointer(canvas, 'up', 224, 50)
+    assert.equal(w.orbit, undefined)
+    pointer(canvas, 'down', 124, 70, 2)
+    pointer(canvas, 'move', 224, 50, 2)
+    pointer(canvas, 'up', 224, 50, 2)
+    assert.equal(taps.length, 1)
+    const angle = w.azimuth,
+      tilt = w.tilt
+    w.keys.add('KeyW')
+    const origin = { ...w.pose }
+    stepWalker(w, 1 / 60)
+    assert.ok(w.azimuth < angle && w.tilt < tilt)
+    assert.ok(w.pose.x > origin.x && w.pose.y < origin.y)
+    assert.equal(canvas.dispatchEvent(new Event('contextmenu', { cancelable: true })), false)
+    pointer(canvas, 'down', 120, 85, 2)
+    win.dispatchEvent(new Event('blur'))
+    pointer(canvas, 'move', 320, 90, 2)
+    assert.equal(w.orbit, undefined)
+    off()
+    assert.equal(canvas.dispatchEvent(new Event('contextmenu', { cancelable: true })), true)
+  })
+})
+
+test('a walking joystick, one-finger orbit and pinch zoom are independent of orders', () => {
+  inputHarness((_, canvas) => {
+    const w = start()
+    let taps = 0
+    const off = bindWalk(canvas, w, new PerspectiveCamera(), () => {
+      taps++
+      return true
+    })
+    const origin = { ...w.pose }
+    const angle = w.azimuth,
+      distance = w.distance
+    w.stick.y = -1
+    pointer(canvas, 'down', 170, 120, 0, 3)
+    pointer(canvas, 'move', 270, 120, 0, 3)
+    pointer(canvas, 'down', 140, 120, 0, 4)
+    pointer(canvas, 'move', 70, 120, 0, 4)
+    pointer(canvas, 'up', 70, 120, 0, 4)
+    pointer(canvas, 'up', 270, 120, 0, 3)
+    stepWalker(w, 1 / 30)
+    assert.ok(w.azimuth < angle && w.distance < distance)
+    assert.ok(dist(w.pose, origin) > 0)
+    assert.equal(taps, 0)
+    off()
+  })
+})
+
+test('a view switch keeps WASD held and keyup clears the original arrow-key owner', () => {
+  inputHarness((win) => {
+    const w = start(),
+      map = viewState()
+    let following = true
+    const off = bindMovement(map, w, () => following)
+    const key = (type: string, code: string) => win.dispatchEvent(Object.assign(new Event(type), { code }))
+    key('keydown', 'KeyW')
+    key('keydown', 'ArrowRight')
+    assert.ok(w.keys.has('KeyW') && w.keys.has('ArrowRight'))
+    following = false
+    key('keyup', 'ArrowRight')
+    key('keydown', 'ArrowLeft')
+    assert.ok(w.keys.has('KeyW') && !w.keys.has('ArrowRight') && map.keys.has('ArrowLeft'))
+    following = true
+    key('keyup', 'ArrowLeft')
+    key('keyup', 'KeyW')
+    assert.equal(w.keys.size + map.keys.size, 0)
+    off()
+  })
+})
+
+test('only right mouse drag or touch pans the strategy map, while stationary clicks select or cancel', () => {
+  inputHarness((_, canvas) => {
+    const map = { ...viewState(), sw: 800, sh: 400 }
+    const origin = map.x
+    let taps = 0,
+      cancels = 0
+    const off = bindControls(
+      canvas,
+      map,
+      () => taps++,
+      () => cancels++,
+      () => {},
+    )
+    pointer(canvas, 'down', 120, 120)
+    pointer(canvas, 'move', 170, 120)
+    pointer(canvas, 'up', 170, 120)
+    assert.equal(map.x, origin)
+    assert.equal(taps, 0)
+    pointer(canvas, 'down', 120, 120)
+    pointer(canvas, 'up', 120, 120)
+    assert.equal(taps, 1)
+    pointer(canvas, 'down', 120, 120, 2)
+    pointer(canvas, 'move', 170, 120, 2)
+    pointer(canvas, 'up', 170, 120, 2)
+    assert.ok(map.x < origin && !map.drag)
+    assert.equal(cancels, 0)
+    pointer(canvas, 'down', 140, 120, 2)
+    pointer(canvas, 'up', 140, 120, 2)
+    assert.equal(cancels, 1)
+    const before = map.x
+    pointer(canvas, 'down', 120, 120, 0, 3)
+    pointer(canvas, 'move', 170, 120, 0, 3)
+    pointer(canvas, 'up', 170, 120, 0, 3)
+    assert.ok(map.x < before && !map.drag)
+    assert.equal(taps, 1)
+    off()
+  })
 })

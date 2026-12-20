@@ -62,6 +62,8 @@ async function check(fallback) {
       [width, height],
     )
     await point('.walkStick')
+    await point('.walkActions button:first-child')
+    await point('.walkActions button:last-child')
     await point('.hud .displayToggle')
     await point('.commandDock .advisor')
     const dock = await frame.locator('.commandDock').evaluate((element) => {
@@ -76,9 +78,16 @@ async function check(fallback) {
     if (dock.active) await point('.commandDock .extraOrders')
   }
   await tap('.home .secondary button:first-child:not(:disabled)')
-  await frame.locator('.mapWalk .walkStick').waitFor()
+  await frame.locator('.walkExit').waitFor()
+  await frame.locator('.walkPlace').filter({ hasText: 'Ankara' }).waitFor()
   await checkSize(390, 844)
   assert.equal(await screen.evaluate((stage) => stage === document.fullscreenElement), !fallback)
+  // Exercise the stick under both cameras and the rotated parent. The map
+  // is an optional overview, not a prerequisite for character movement.
+  if (fallback) {
+    await tap('.walkExit')
+    await frame.locator('.mapWalk .walkStick').waitFor()
+  }
   const stick = await point('.walkStick')
   const right = await point('.walkStick', 0.36)
   await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick] })
@@ -94,9 +103,8 @@ async function check(fallback) {
     }
   })
   await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  await tap('.walkEnter')
+  if (fallback) await tap('.walkEnter')
   await frame.locator('.walkPlace').filter({ hasNotText: 'Ankara' }).waitFor()
-  await tap('.walkExit')
   await tap('.commandDock .advisor')
   const firstArmy = frame.locator('.squadPick').first()
   await firstArmy.waitFor()
@@ -111,8 +119,11 @@ async function check(fallback) {
   assert.equal(count, 10)
   await tap('.commandDock .advisor')
   await checkSize(844, 390)
-  await tap('.walkEnter')
   await tap('.walkExit')
+  await frame.locator('.mapWalk .walkStick').waitFor()
+  await checkSize(844, 390)
+  await tap('.walkEnter')
+  await frame.locator('.walkExit').waitFor()
   await tap('.commandDock .advisor')
   await selected.first().waitFor()
   assert.equal(await selected.count(), count)

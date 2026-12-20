@@ -1,21 +1,11 @@
-.walkEnter,
-.walkExit,
-.walkPlace,
-.walkActions button {
-  background: #0b2135f2;
-  border: 1px solid #fad58d96;
-  box-shadow: 0 3px 12px #03132238;
-  font-weight: 700;
-}
 .walkEnter svg,
 .walkExit svg,
-.walkPlace svg,
 .walkActions svg {
   color: var(--gold);
   width: 19px;
   flex: none;
 }
-.walkEnter kbd,
+.viewButtons kbd,
 .walkControls kbd {
   font:
     600 13px Barlow,
@@ -40,180 +30,213 @@
   display: flex;
   position: absolute;
   top: var(--top);
-  left: var(--gap);
-  right: var(--gap);
+  left: 50%;
+  transform: translateX(-50%);
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.walkPlace {
-  display: block;
-  font-size: 14px;
-  line-height: 24px;
-  padding: 6px 12px;
-  border-radius: 8px;
-  border-color: var(--line);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.2;
+  font-weight: 600;
+  padding: 6px 11px;
+  border: 1px solid #fff3ce47;
+  border-radius: 16px;
+  background: linear-gradient(150deg, #15314beb, #0a1629d9);
+  box-shadow: 0 2px 9px #13243226;
+  max-width: 45%;
   white-space: nowrap;
 }
-.walkPlace svg {
-  vertical-align: middle;
-  margin-right: 6px;
+.heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #ffdb92;
+  font-variant-numeric: tabular-nums;
 }
-.walkExit {
-  flex: none;
+.heading svg {
+  width: 15px;
+  height: 15px;
+  fill: currentColor;
+  transform: rotate(var(--north, 0deg));
+}
+.walkPlace {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 9px;
+  border-left: 1px solid #c8deef50;
+}
+.following:has(.ticker:not(:empty)) .walkBar,
+.hasPanel .walkBar {
+  visibility: hidden;
 }
 .walkHelp {
-  display: flex;
-  gap: 20px;
-  padding: 12px 19px;
+  display: grid;
+  grid-template-columns: max-content max-content;
+  gap: 6px 12px;
+  padding: 9px 12px;
   position: absolute;
-  width: max-content;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  font-size: 14px;
+  left: calc(var(--rail) + 2 * var(--gap));
+  bottom: var(--gap);
+  font-size: 13px;
 }
 .walkHelp span {
   display: flex;
   gap: 6px;
   align-items: center;
 }
+.hasPanel .walkHelp,
 .walkTouch {
   display: none;
 }
-@media (any-pointer: coarse), (max-width: 720px) {
-  .walkEnter kbd,
-  .walkControls kbd,
+.following .mapTools {
+  right: calc(var(--gap) * 2 + var(--tools));
+}
+@media (max-width: 1230px), (max-height: 560px) {
   .walkHelp {
     display: none;
   }
-  .walkTouch {
-    position: absolute;
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    bottom: max(18px, env(safe-area-inset-bottom));
-    left: 5%;
-    right: 5%;
+}
+@media (any-pointer: coarse), (max-width: 720px) {
+  .viewButtons kbd,
+  .walkHelp,
+  .following .mapTools {
+    display: none;
   }
-  .walkTouch > span {
+  .walkTouch {
+    --stick-size: clamp(76px, 22dvh, 116px);
+    display: flex;
     position: absolute;
-    bottom: 0;
-    left: 50%;
-    transform: translateX(-50%);
-    text-shadow:
-      0 1px 4px #000,
-      1px 1px 2px #000;
-    white-space: nowrap;
-    font-size: 14px;
+    justify-content: space-between;
+    align-items: center;
+    bottom: max(18px, env(safe-area-inset-bottom));
+    left: calc(var(--rail) + var(--gap) + 15px);
+    right: calc(var(--tools) + var(--gap) + 15px);
+    gap: 10px;
   }
   .walkStick {
-    width: clamp(98px, 26vmin, 136px);
+    width: var(--stick-size);
     aspect-ratio: 1;
-    border: 2px solid #ffffffbf;
+    border: 2px solid #ffffffbc;
     border-radius: 100%;
     display: grid;
     place-items: center;
-    background: #14253670;
-    box-shadow: inset 0 0 22px #10233e7a;
+    background: #132b4878;
+    box-shadow:
+      inset 0 0 19px #10233e6e,
+      0 2px 9px #10233538;
   }
   .walkStick span {
     width: 42%;
     aspect-ratio: 1;
     border-radius: 100%;
-    background: #fffdf4e8;
+    background: #fffdf4f5;
     box-shadow: 0 2px 6px #0005;
     pointer-events: none;
   }
   .walkActions {
     display: flex;
-    gap: 10px;
+    align-items: flex-end;
+    gap: 9px;
   }
   .walkActions button {
     border-radius: 50%;
-    width: 60px;
-    height: 60px;
+    width: clamp(46px, 13dvh, 62px);
+    height: auto;
+    aspect-ratio: 1;
+    min-height: 0;
+    padding: 2px;
+    font-size: 12px;
+    font-weight: 700;
     flex-direction: column;
-    font-size: 13px;
     gap: 0;
+    background: #0b2135df;
+    border: 1px solid #fad58d96;
+    box-shadow: 0 3px 12px #03132238;
+  }
+  .walkActions button:last-child {
+    width: clamp(53px, 15dvh, 70px);
   }
   .walkActions button:active {
-    background: #2c4761;
+    background: #336087;
+  }
+  .mapWalk .walkTouch {
+    right: auto;
+  }
+  .mapWalk .walkActions,
+  .hasPanel .walkActions {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .mapWalk .walkActions button,
+  .hasPanel .walkActions button {
+    width: clamp(32px, 9dvh, 42px);
+  }
+  .hasPanel .walkActions span,
+  .mapWalk .walkActions span {
+    display: none;
+  }
+  .hasPanel:not(.rightPanel) .walkTouch {
+    left: auto;
+    right: calc(var(--tools) + 2 * var(--gap));
+  }
+  .hasPanel:not(.rightPanel) .mapWalk .walkTouch {
+    bottom: calc(var(--map) * 0.67 + 60px);
+  }
+  .rightPanel .walkTouch {
+    right: auto;
+  }
+  .hasDeck .mapWalk .walkTouch,
+  .hasDeck:has(.hasSelection) .walkTouch {
+    bottom: calc(var(--deck-height, 46px) + 2 * var(--gap) + 6px);
   }
 }
-@media (max-width: 520px) {
+@media (max-width: 735px) {
+  .walkTouch {
+    --stick-size: clamp(66px, 21dvh, 96px);
+    left: calc(var(--rail) + var(--gap) + 8px);
+    right: calc(var(--tools) + var(--gap) + 8px);
+  }
+  .walkActions {
+    gap: 5px;
+  }
+  .walkActions span {
+    display: none;
+  }
+  .walkActions button {
+    width: 42px;
+  }
+  .walkActions button:last-child {
+    width: 48px;
+  }
+  .walkBar {
+    font-size: 12px;
+    gap: 5px;
+    padding: 4px 8px;
+  }
+}
+@media (max-width: 545px) {
+  .hasDeck .walkTouch {
+    bottom: calc(var(--deck-height, 46px) + 2 * var(--gap) + 6px);
+  }
+  .walkTouch:not(.mapWalk .walkTouch) {
+    left: 18px;
+    right: 18px;
+  }
   .walkActions {
     flex-direction: column;
   }
-  .walkTouch > span {
-    bottom: 4px;
-    font-size: 12px;
+  .hasPanel .walkTouch {
+    visibility: hidden;
   }
-  .walkBar {
-    font-size: 14px;
-  }
-  .walkPlace {
-    padding: 5px 7px;
-  }
-}
-@media (max-width: 380px), (max-height: 385px) {
-  .walkTouch > span {
-    display: none;
-  }
-}
-
-/* A compact stick above the command deck stays available during orders. */
-.mapWalk .walkTouch > span,
-.mapWalk .walkActions span {
-  display: none;
-}
-.mapWalk .walkTouch {
-  --stick-size: clamp(66px, 20dvh, 104px);
-  left: calc(var(--gap) + var(--rail) + 15px);
-  bottom: calc(var(--gap) + 14px);
-  right: auto;
-  gap: 9px;
-  align-items: center;
-}
-.hasDeck .mapWalk .walkTouch {
-  bottom: calc(var(--deck-height, 46px) + 2 * var(--gap) + 6px);
-}
-.mapWalk .walkStick {
-  width: var(--stick-size);
-  border-color: #ffffffac;
-}
-.mapWalk .walkActions {
-  flex-direction: column;
-  gap: 4px;
-}
-.mapWalk .walkActions button {
-  width: clamp(32px, 9dvh, 42px);
-  height: clamp(32px, 9dvh, 42px);
-  min-height: 0;
-  padding: 2px;
-}
-.mapWalk .walkActions button svg {
-  height: 18px;
-}
-.hasPanel:not(.rightPanel) .mapWalk .walkTouch {
-  left: auto;
-  right: calc(var(--map) + 2 * var(--gap) + 12px);
 }
 @media (max-height: 520px) {
   .hasPanel:not(.rightPanel) .mapWalk .walkTouch {
-    right: calc(var(--tools) + 2 * var(--gap));
     bottom: 50px;
   }
   .mapWalk .walkTouch {
     left: calc(var(--rail) + var(--gap) + 10px);
   }
-  .walkBar {
-    top: calc(var(--top) + 3px);
-  }
-  .walkTouch {
-    bottom: 12px;
+  .hasDeck .rail {
+    max-height: calc(100dvh - var(--top) - 7px);
   }
 }
 @media (max-height: 294px) {
@@ -224,5 +247,45 @@
   }
   .mapWalk .walkActions {
     flex-direction: row;
+  }
+}
+
+/* On short phones, leave room alongside a drawer for walking. */
+@media (max-width: 620px) and (orientation: landscape) {
+  .battle .panel,
+  .battle .panel.right {
+    top: var(--top);
+    bottom: auto;
+    max-height: calc(100dvh - var(--top) - var(--gap));
+    width: min(322px, calc(100vw - 234px));
+    left: calc(var(--rail) + var(--gap) + 6px);
+    right: auto;
+  }
+  .battle .panel.right {
+    left: auto;
+    right: calc(var(--tools) + var(--gap) + 6px);
+  }
+  .battle.hasPanel .walkTouch {
+    right: calc(var(--tools) + var(--gap) + 10px);
+    left: auto;
+    bottom: 12px;
+    --stick-size: 68px;
+  }
+  .battle.rightPanel .walkTouch {
+    left: calc(var(--rail) + var(--gap) + 10px);
+    right: auto;
+  }
+}
+@media (max-width: 620px) and (orientation: portrait) {
+  .battle.hasPanel .walkTouch {
+    left: calc(var(--rail) + 12px);
+    right: auto;
+    bottom: calc(57dvh + 18px);
+    --stick-size: 70px;
+  }
+}
+@media (min-width: 1231px) and (max-width: 1360px) {
+  .hasDeck:has(.hasSelection) .walkHelp {
+    display: none;
   }
 }

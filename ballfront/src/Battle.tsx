@@ -36,7 +36,7 @@ import {
 import Scene from './Scene'
 import { DisplayButton } from './Display'
 import { WalkButton, WalkControls } from './WalkControls'
-import { newWalk, stopWalk } from './scene/walk'
+import { newWalk, zoomWalker } from './scene/walk'
 import CountrySwitch from './CountrySwitch'
 import { Icon, Dialog, Flag, SettingsView } from './Base'
 import { Army, CommandDeck } from './Command'
@@ -160,7 +160,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     [guide, teach] = useState(tutorial),
     [settings, setup] = useState(false)
   const walker = useMemo(() => newWalk(capital), [capital])
-  const [walking, setWalking] = useState(false)
+  const [walking, setWalking] = useState(true)
   const finished = !!g.winners?.length || (me.fallen && !g.settlements.some(s => s.loser === country))
   const blocked = !!(menu || paused || finished || !connected)
   const groups = useMemo(() => stacks(g, country), [g.units, country])
@@ -174,7 +174,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
   const selectedGroups =
     squad === undefined ? markers : markers.map((row) => row.filter((u) => u.squad === squad))
   const allIds = selectedGroups.flatMap((row) => row.map((u) => u.id))
-  const showDeck = !walking && groups.length > 0 && !panel && !target
+  const showDeck = groups.length > 0 && !panel && !target
   const hasTroops = troopIds.length > 0 && showDeck
   // Keep the real IDs selected during a frontier deployment, even while
   // awaiting the frame in which one city marker becomes several soldiers.
@@ -191,8 +191,23 @@ export default function Battle({ game: g, country, room }: Campaign) {
   }, [g.units, chosen, squad])
   const place = regions[selected],
     p = g.provinces[selected]
-  const focusRegion = (id: number) =>
+  function focusRegion(id: number) {
+    if (walking) {
+      // Keep the avatar's position and heading controls when looking at an army.
+      const dx = walker.pose.x - regions[id].x
+      const dy = walker.pose.y - regions[id].y
+      if (Math.hypot(dx, dy) > 0.05) {
+        const turn = Math.atan2(dx, dy) - walker.azimuth
+        walker.orbit = {
+          azimuth: walker.azimuth + Math.atan2(Math.sin(turn), Math.cos(turn)),
+          tilt: 0.225,
+          distance: walker.distance,
+        }
+      }
+      return
+    }
     go({ ...regions[id], zoom: Math.min(72, Math.max(27, innerWidth / 19)), key: performance.now() })
+  }
   const common: Common = { game: g, country, lang, selected, select, focus: focusRegion }
   const offers = g.offers.filter((o) => o.to === country),
     war = g.wars.filter((pair) => pair.includes(country))
@@ -223,21 +238,13 @@ export default function Battle({ game: g, country, room }: Campaign) {
   }
   function toggleWalk() {
     if (blocked) return
+    // The map is only a camera toggle. Preserve the joystick, keys and active orders.
     if (walking) {
-      stopWalk(walker)
-      walker.vertical = walker.pose.jump = 0
+      go({x:walker.pose.x, y:walker.pose.y, key:performance.now()})
       walker.recenter = true
-    } else {
-      // Changing the camera never changes which soldiers the player controls.
-      open(undefined)
-      setLandingId(undefined)
-      setMultiple(false)
-      setIds([])
-      setAim(undefined)
-      setTarget(undefined)
-      pop(false)
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     }
+    pop(false)
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     setWalking(!walking)
   }
   function homeView() {
@@ -246,7 +253,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
       const reset = newWalk(capital)
       // The WebGL model holds the same mutable pose across renders.
       Object.assign(walker.pose, reset.pose)
-      Object.assign(walker, reset, {pose: walker.pose})
+      Object.assign(walker, reset, {pose: walker.pose, deckHeight: walker.deckHeight})
     }
   }
   function choose(selection: number[]) {
@@ -286,15 +293,11 @@ export default function Battle({ game: g, country, room }: Campaign) {
       if (e.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName))
         return
       if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return
-      if (e.code === 'KeyV' && !document.querySelector('.shade')) {
+      if ((e.code === 'KeyM' || e.code === 'KeyV') && !document.querySelector('.shade')) {
         toggleWalk()
         return
       }
       if (e.key === 'Escape') {
-        if (walking && !blocked) {
-          toggleWalk()
-          return
-        }
         if (document.querySelector('.deck ~ .shade')) {
           ;(document.querySelector('.deck ~ .shade header button') as HTMLButtonElement)?.click()
           return
@@ -398,7 +401,15 @@ export default function Battle({ game: g, country, room }: Campaign) {
     open(mode)
     setIds([u.id])
   }
-  const focusPoint = (pt: Point) => go({ ...pt, key: performance.now() })
+  function focusPoint(pt: Point) {
+    walker.recenter = false
+    setWalking(false)
+    go({ ...pt, key: performance.now() })
+  }
+  function magnify(by: number) {
+    if (walking) zoomWalker(walker, 1 / by)
+    else scale({key: performance.now(), by})
+  }
   const exit = () => socket.emit('leave')
   const info = () => {
     const code = room.code
@@ -450,7 +461,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     if (tutorial && lesson < training.length && training[lesson][0]) learn(lesson + 1)
   }, [lesson, g, chosen])
   return (
-    <main className={'battle ' + (panel ? (right ? 'hasPanel rightPanel ' : 'hasPanel ') : '') + (showDeck ? 'hasDeck ' : '')}>
+    <main className={'battle ' + (walking ? 'following ' : '') + (panel ? (right ? 'hasPanel rightPanel ' : 'hasPanel ') : '') + (showDeck ? 'hasDeck ' : '')}>
       <Scene
         game={g}
         mode="play"
@@ -474,7 +485,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
         onCamera={(v) => locate((old) => (old && Math.hypot(old.x - v.x, old.y - v.y) < 0.02 ? old : v))}
       />
       <header className="glass hud">
-        <button onClick={homeView}>
+        <button onClick={homeView} title={t('Başkente dön (F)', 'Return to capital (F)')}>
           <Flag id={country} />
           <span>{home[lang]}</span>
         </button>
@@ -506,7 +517,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
           </button>
         )}
         <div className="viewButtons">
-          {!walking && <WalkButton lang={lang} enter={toggleWalk} />}
+          <WalkButton lang={lang} walking={walking} toggle={toggleWalk} />
           <DisplayButton lang={lang} />
           <Icon click={() => dialog(true)} label={t('Menü', 'Menu')}>
             <Menu />
@@ -514,15 +525,15 @@ export default function Battle({ game: g, country, room }: Campaign) {
         </div>
       </header>
       {!blocked && (
-        <WalkControls key={walking ? 'close' : 'map'} walk={walker} map={!walking} leave={toggleWalk} lang={lang} game={g} />
+        <WalkControls walk={walker} map={!walking} lang={lang} game={g} />
       )}
-      {!walking && <>
       <nav className="rail glass">
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map((k) => {
           const Glyph = tabs[k]
           return (
             <button
               aria-label={names[k]}
+              title={names[k]}
               key={k}
               onClick={() => tab(k)}
               className={panel === k ? 'active' : ''}
@@ -558,22 +569,22 @@ export default function Battle({ game: g, country, room }: Campaign) {
       </nav>
       <div className="mapTools">
         <div className="line">
-          <Icon label={t('Başkent', 'Capital')} click={() => focusRegion(capital)}>
+          <Icon label={t('Başkent', 'Capital')} click={homeView}>
             <LocateFixed />
           </Icon>
           <Icon label={t('Görünümler', 'Map views')} click={() => pop(!layers)}>
             <Layers />
           </Icon>
-          <Icon label={t('Uzaklaştır', 'Zoom out')} click={() => scale({ key: performance.now(), by: 0.76 })}>
+          <Icon label={t('Uzaklaştır', 'Zoom out')} click={() => magnify(0.76)}>
             <Minus />
           </Icon>
-          <Icon label={t('Yakınlaştır', 'Zoom in')} click={() => scale({ key: performance.now(), by: 1.32 })}>
+          <Icon label={t('Yakınlaştır', 'Zoom in')} click={() => magnify(1.32)}>
             <Plus />
           </Icon>
         </div>
-        <div className="mini glass">
+        {!walking && <div className="mini glass">
           <Minimap game={g} country={country} center={center} onFocus={focusPoint} />
-        </div>
+        </div>}
         {layers && (
           <div className="modes glass stack">
             {views.map((v) => (
@@ -614,6 +625,9 @@ export default function Battle({ game: g, country, room }: Campaign) {
                 {instruction}
                 <X />
               </button>
+              {walking && (aim || target) && (
+                <button onClick={toggleWalk}>{t('Haritada seç', 'Pick on map')}</button>
+              )}
               {aim === 'guard' && (
                 <button className="success" onClick={() => deploy()}>
                   {t('Tüm sınırlara', 'All borders')}
@@ -812,7 +826,6 @@ export default function Battle({ game: g, country, room }: Campaign) {
           all={() => choose(groups.map((row) => row[0].id))}
         />
       )}
-      </>}
       {(menu || paused) && !g.winners && (
         <Dialog title={settings ? t('Ayarlar', 'Settings') : room.name} close={() => dialog(false)}>
           {settings ? (

@@ -23,6 +23,7 @@ export type ModelProps = ThreeElements['group'] & {
   kind: Kind | 'commander'
   country: string
   moving?: boolean
+  march?: { stride: number; gait: number }
   firing?: boolean
   damaged?: boolean
   aim?: number
@@ -123,6 +124,7 @@ export const Model = memo(function Model({
   kind,
   country,
   moving = false,
+  march,
   firing = false,
   damaged = false,
   aim,
@@ -151,19 +153,21 @@ export const Model = memo(function Model({
   const needsReset = useRef(false)
   useFrame(({ clock }, dt) => {
     if (!body.current) return
-    const active = full || moving || damaged || firing || ship || Boolean(aim)
+    const active = full || (march ? march.gait > 0 : moving) || damaged || firing || ship || Boolean(aim)
     if (!active && !needsReset.current) return
     needsReset.current = active
     const t = clock.elapsedTime + phase,
       step = Math.sin(t * 11),
       slow = Math.sin(t * 2.2)
+    const gait = march?.gait ?? (moving ? 1 : 0)
+    const sway = march ? Math.sin(march.stride) * gait : step * gait
     if (sentry.current) {
       sentry.current.rotation.y = hero ? Math.sin(t * 0.83) * 0.135 : 0
-      sentry.current.rotation.z = moving ? step * 0.058 : slow * 0.019
+      sentry.current.rotation.z = hero && !moving ? slow * 0.019 : sway * 0.025
       sentry.current.rotation.x = hero ? (tank ? -0.28 : -0.135) + slow * 0.035 : -0.105
       if (gaze.current) {
         gaze.current.scale.y = 0.075 + 0.925 * Math.min(1, Math.abs((t % 4.7) - 2) * 16)
-        gaze.current.rotation.y = 0.06 * Math.sin(t * 1.51)
+        gaze.current.rotation.y = hero ? 0.06 * Math.sin(t * 1.51) : 0
       }
     }
     if (turret.current) {
@@ -177,11 +181,9 @@ export const Model = memo(function Model({
     if (wake.current) wake.current.scale.x = 1 + 0.047 * Math.sin(t * 5)
     if (hit.current) hit.current.visible = damaged && Math.sin(t * 24) > 0.1
     const bob = troop
-      ? moving
-        ? 0.091 * Math.abs(step)
-        : full
-          ? 0.009 * slow
-          : 0
+      ? hero && !moving
+        ? 0.009 * slow
+        : 0.019 * Math.abs(sway)
       : flying
         ? moving
           ? 0.05 * slow

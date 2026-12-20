@@ -194,13 +194,18 @@ export function frontiers(props: SceneProps, reachable: Set<number>) {
   return out
 }
 export function nearestBorder(v: View, p: Point, visible: Frontier[], radius: number) {
+  return closestEdge(p, visible, radius, v)
+}
+
+// The tactical map measures in pixels. A perspective ray picks on the ground plane.
+export function closestEdge(p: Point, visible: Frontier[], radius: number, v?: View) {
   let nearest: Frontier | undefined,
     best = radius ** 2
   for (const f of visible) {
     const line = f.e.points
     for (let i = 1; i < line.length; i++) {
-      const a = locate(line[i - 1].x, line[i - 1].y, v),
-        b = locate(line[i].x, line[i].y, v)
+      const a = v ? locate(line[i - 1].x, line[i - 1].y, v) : line[i - 1],
+        b = v ? locate(line[i].x, line[i].y, v) : line[i]
       const dx = b.x - a.x,
         dy = b.y - a.y
       const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
