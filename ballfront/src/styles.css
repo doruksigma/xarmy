@@ -737,3 +737,13 @@ button.gold:enabled:hover {
     padding: 9px;
   }
 }
+
+.utils button.displayToggle {
+  color: var(--gold);
+}
+@media (max-width: 900px), (max-height: 520px) {
+  .utils { gap: 5px; }
+  .utils button { min-width: 36px; width: 36px; }
+  .utils .ident { font-size: 0; padding: 0; gap: 0; }
+  .utils button svg { width: 18px; }
+}

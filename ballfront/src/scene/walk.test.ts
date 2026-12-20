@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { PerspectiveCamera, Vector2, Vector3 } from 'three'
 import { nation } from '../atlas'
 import { dist } from '../ground-routes'
-import { GROUND } from './camera'
-import { newWalk, stepWalker, jump, stopWalk, followWalker, walkTarget } from './walk'
+import { GROUND, viewState } from './camera'
+import { bindMovement, keyOwner, newWalk, stepWalker, jump, stopWalk, followWalker, walkTarget } from './walk'
 
 const start = () => newWalk(nation.turkey.capital)
 test('walking follows the direction of the orbit and diagonal speed is bounded', () => {
@@ -79,4 +79,106 @@ test('perspective picking and follow stay aligned after changing aspect, zoom an
     const center = new Vector3(w.pose.x, GROUND + 0.5, w.pose.y).project(camera)
     assert.ok(Math.abs(center.x) < 1e-6 && center.y < 0 && center.y > -0.4)
   }
+})
+
+test('WASD always controls the walker while map arrows and orbit remain independent', () => {
+  const w = start()
+  const v = viewState()
+  assert.equal(keyOwner('KeyW', v, w), w)
+  assert.equal(keyOwner('ShiftRight', v, w), w)
+  assert.equal(keyOwner('Space', v, w), w)
+  assert.equal(keyOwner('ArrowLeft', v, w), v)
+  assert.equal(keyOwner('KeyE', v, w), v)
+  assert.equal(keyOwner('ArrowRight', undefined, w), w)
+  assert.equal(keyOwner('KeyQ', undefined, w), w)
+  assert.equal(keyOwner('KeyW', v), v)
+  assert.equal(keyOwner('KeyV', v, w), undefined)
+})
+
+test('map stick and keyboard share the current map heading and track only active movement', () => {
+  const w = start()
+  const k = start()
+  const v = { ...viewState(), sh: 390, sw: 844, angle: Math.PI / 2, zoom: 8, tz: 8 }
+  const x = w.pose.x,
+    y = w.pose.y
+  w.stick.x = 1
+  k.keys.add('KeyD')
+  stepWalker(k, 1 / 60, v)
+  stepWalker(w, 1 / 60, v)
+  assert.equal(dist(w.pose, k.pose), 0)
+  assert.ok(Math.abs(w.pose.x - x) < 1e-6 && w.pose.y < y)
+  assert.equal(v.tx, w.pose.x)
+  assert.equal(v.ty, w.pose.y)
+  assert.ok(v.tz > 14)
+  assert.equal(w.azimuth, 0)
+  const still = { tx: v.tx, ty: v.ty }
+  v.drag = true
+  stepWalker(w, 1 / 30, v)
+  assert.ok(w.pose.y < still.ty)
+  assert.equal(v.ty, still.ty)
+  v.drag = false
+  v.keys.add('ArrowLeft')
+  stepWalker(w, 1 / 30, v)
+  assert.equal(v.tx, still.tx)
+  assert.equal(v.ty, still.ty)
+  v.keys.clear()
+  w.stick.x = 0
+  stepWalker(w, 1 / 30, v)
+  assert.equal(v.ty, still.ty)
+  jump(w)
+  stepWalker(w, 1 / 30, v)
+  assert.ok(w.pose.jump > 0)
+  assert.equal(v.ty, w.pose.y)
+})
+
+test('orientation, page visibility, focus loss and unmount cancel held input and stale key repeats', () => {
+  const win = Object.assign(new EventTarget(), { screen: { orientation: new EventTarget() } })
+  const doc = new EventTarget()
+  const previous = { window: globalThis.window, document: globalThis.document }
+  const key = (code: string, repeat = false) =>
+    win.dispatchEvent(Object.assign(new Event('keydown'), { code, repeat }))
+  Object.assign(globalThis, { window: win, document: doc })
+  try {
+    const w = start(),
+      v = viewState()
+    const detach = bindMovement(v, w)
+    for (const [target, name] of [
+      [win, 'blur'],
+      [doc, 'visibilitychange'],
+      [win, 'orientationchange'],
+      [win.screen.orientation, 'change'],
+    ] as const) {
+      w.stick.x = 1
+      w.sprint = true
+      key('KeyD')
+      key('ArrowLeft')
+      assert.ok(w.keys.has('KeyD') && v.keys.has('ArrowLeft'))
+      target.dispatchEvent(new Event(name))
+      key('KeyD', true)
+      assert.equal(v.keys.size + w.keys.size, 0)
+      assert.equal(w.stick.x, 0)
+      assert.ok(!w.sprint)
+    }
+    key('Space')
+    assert.ok(w.vertical > 0)
+    detach()
+    key('KeyD')
+    assert.equal(w.keys.size, 0)
+  } finally {
+    Object.assign(globalThis, previous)
+  }
+})
+
+test('returning to the map keeps the avatar above a tall army deck, including after rotation', () => {
+  const w = start()
+  w.deckHeight = 155
+  const v = { ...viewState(), sh: 320, sw: 568, angle: Math.PI / 2, zoom: 40, tz: 40 }
+  w.recenter = true
+  stepWalker(w, 1 / 60, v)
+  assert.ok(Math.abs(v.sh / 2 + (w.pose.x - v.tx) * v.tz * v.elevation - (320 - 155 - 28)) < 1e-6)
+  assert.equal(w.recenter, false)
+  v.ty += 1
+  const y = v.ty
+  stepWalker(w, 1 / 60, v)
+  assert.equal(v.ty, y)
 })

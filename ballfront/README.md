@@ -8,15 +8,16 @@ Avrupa, Türkiye, Kuzey Afrika ve Sovyetler Birliği'nin batısını kapsayan, W
 - **Şehre gönder** ile kendi şehrini hedefle. Varışta şehirde bekleyen dost kara birlikleri tek topta birleşir. Şehirden geçmek birleşme başlatmaz. Birleşen birlikler kendi canlarını korur ve en yavaş birliğin hızında hareket eder.
 - En az iki birlik içeren tek bir top seçip **Böl** düğmesine bas. **%25**, **%50** veya **%75** yeni topa geçecek payı belirler. Kesirler aşağı yuvarlanır ve her iki topta en az bir birlik kalır. 10 kişilik topta **%50** ile 5 asker seçili kalır. Şimdi bir bölgeye dokunursan sadece o beşli hareket eder. Aynı dost bölgesindeki birkaç topu seçip **Birleştir** ile yeniden toplayabilirsin.
 - **Komutan** kutusunu açarak en fazla 10 seçili askere 250 karşılığında isimli bir komutan atayabilirsin. Aynı asker yalnızca bir komutana bağlıdır. Komutanı seçerek askerlerini tekrar çağırabilirsin. **Sınıra dağıt** ile haritadaki bir sınıra dokun ya da **Tüm sınırlara** bas. Birlikler ayrı mevzilere gider. **Otomatik saldır** savaş hâlindeki cephelerde ilerler. Saldırı için hedef ülkeyle savaşta olmalısın. Diplomasi panelinden gerekçe oluşturup 60 saniye sonra savaş ilan edebilirsin.
-- Kamerayı sürükleyerek veya WASD ile kaydır, tekerlekle ya da iki parmakla yakınlaştır. Q ve E kamerayı döndürür, F başkente götürür, Esc menüyü açar.
+- Kamerayı sürükleyerek veya yön tuşlarıyla kaydır, tekerlekle ya da iki parmakla yakınlaştır. Q ve E kamerayı döndürür, F başkente götürür, Esc menüyü açar.
 
 ## Karakterle gezinti
 
-Başkent yakınındaki beyaz karaktere veya **Karakter** düğmesine dokun. **V** ile de görünümler arasında geçiş yapabilirsin. Karakter, kişisel bir harita gezgini olarak çalışır. Sefer sürer, birliklerin emirleri ve görüş alanı değişmez. Konumu yalnızca o anki oyun ekranında tutulur.
+Beyaz karakter başkentin yakınında başlar. Onu harita açıkken de yönetebilirsin. Karakterin konumu o anki oyun ekranına özeldir. Sefer sürer, ordu emirleri ve görüş alanı değişmez.
 
-- **WASD** veya ok tuşlarıyla yürü, **Shift** ile koş, **Boşluk** ile zıpla. **Q/E** veya sürükleme ile bakış açısını değiştir, tekerlekle yaklaş. **F** başkent yakınındaki başlangıç konumuna döndürür.
-- Telefonda sol hareket kolunu kullan. Diğer parmakla sürükleyerek kamerayı çevirebilir veya iki parmakla yakınlaşabilirsin. **Koş** düğmesini basılı tut veya **Zıpla** düğmesine dokun.
-- Yakındaki karaya tıkladığında karakter o noktaya yürür. Denizden geçemez. **Haritaya dön**, **V** veya **Esc** ile ordu yönetimine dön.
+- Her iki görünümde de **WASD** ile yürü, **Shift** ile koş, **Boşluk** ile zıpla. Telefonda sol hareket kolunu kullan. Koşmak için tavşan simgesini basılı tut. Yukarı ok zıplatır.
+- **Karakter** düğmesi veya **V** ile yakından takip kamerasına geç. Sürükleyerek veya **Q/E** ile bakış açısını değiştir. Tekerlekle veya iki parmakla yakınlaş. **Haritaya dön**, **V** veya **Esc** ile ordu yönetimine dön. Asker seçimin korunur.
+- Yakın görünümde karaya dokununca karakter o noktaya yürür. **F** ile karakteri başkente geri getir. Harita görünümünde **F** yalnızca kamerayı başkente götürür.
+- Sitede **Tam ekran** düğmesi ana menüde, oyun çubuğunda ve ayarlarda bulunur. Mobilde maça girerken tarayıcıdan tam ekran ve yatay yön istenir. Tarayıcı izin vermese bile oyun alanı sayfayı kaplar ve telefonu dik tutarken yatay gösterilir. Tarayıcı çubuğu görünür kalabilir. **Tam ekrandan çık** ile site gezinme çubuğuna dönebilirsin.
 
 Yeni coğrafyanın bölge numaraları önceki haritadan farklıdır. Eski haritadaki maçlar bu sürüme taşınmaz. Profil ve sıralama kayıtları aynı anahtarları kullanır.
 
@@ -56,3 +57,5 @@ Bu sürüm sürekli çalışan bir Node.js süreci gerektirir. Canlı odalar ve 
 `ballfront/` içinde `npm test` birim testlerini, `npm run load` 30 istemcili yük testini çalıştırır. Tarayıcı testi için `CHROME` ile Chromium yolunu ve `BF_URL` ile çalışan sunucuyu belirleyip `npm run test:browser` çalıştır.
 
 [Harita verileri ve kaynaklar](tools/MAP-SOURCES.md)
+
+Sitedeki yatay ekranı, tam ekran reddedildiğinde sayfa görünümünü, dokunmatik hareketi ve kamera dönüşünde seçimi Next.js çalışırken `BF_SITE=http://127.0.0.1:3000 node tools/landscape.mjs` ile doğrulayabilirsin.

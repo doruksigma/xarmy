@@ -18,7 +18,8 @@ import {
 } from 'lucide-react'
 import Scene from './Scene'
 import { Brand, Dialog, Flag, Icon, Leaderboard, Profile, SettingsView, Utilities } from './Base'
-import { join, socket, toast, useStore } from './store'
+import { expandForPlay } from './Display'
+import { join as joinMatch, socket, toast, useStore } from './store'
 import { nation, nations, regions } from './atlas'
 import { label, tr } from './labels'
 import { date } from './protocol'
@@ -70,6 +71,10 @@ export default function Menu() {
     scale(undefined)
     if (dest === 'rooms') socket.emit('rooms')
     show(dest)
+  }
+  function join(input: Parameters<typeof joinMatch>[0]) {
+    expandForPlay(lang)
+    joinMatch(input)
   }
   function enter() {
     join({

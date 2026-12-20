@@ -293,37 +293,27 @@ export function bindControls(
     },
     { signal, passive: false },
   )
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      if (
-        (e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]') ||
-        e.ctrlKey ||
-        e.altKey ||
-        e.metaKey
-      )
-        return
-      if (/^Key[WASDQE]$|^Arrow/.test(e.code)) {
-        v.keys.add(e.code)
-        e.preventDefault()
-      }
-    },
-    { signal },
-  )
-  window.addEventListener('keyup', (e) => v.keys.delete(e.code), { signal })
-  window.addEventListener(
-    'blur',
-    () => {
-      v.keys.clear()
-      pointers.clear()
-      v.drag = false
-    },
-    { signal },
-  )
+  const reset = () => {
+    pointers.clear()
+    start = undefined
+    tapped = v.drag = false
+  }
+  resetOnInterrupt(reset, signal)
   return () => {
     ev.abort()
-    v.keys.clear()
-    pointers.clear()
-    v.drag = false
+    reset()
   }
+}
+
+// Leave no held keys or pending tap after a rotation or tab switch.
+export function resetOnInterrupt(reset: () => void, signal: AbortSignal) {
+  window.addEventListener('blur', reset, { signal })
+  window.addEventListener('orientationchange', reset, { signal })
+  window.addEventListener('resize', reset, { signal })
+  // The iframe can stay 844×390 when its parent stops rotating it.
+  const page = window.frameElement?.ownerDocument
+  page?.defaultView?.matchMedia('(orientation: portrait)').addEventListener?.('change', reset, { signal })
+  page?.addEventListener('fullscreenchange', reset, { signal })
+  window.screen.orientation?.addEventListener?.('change', reset, { signal })
+  document.addEventListener('visibilitychange', reset, { signal })
 }

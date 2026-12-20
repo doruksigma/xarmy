@@ -1,31 +1,63 @@
-.frame {
-  /* Match the site's closed header, allowing the mobile menu to open over the map. */
+.stage {
   --header-height: 69px;
   position: fixed;
-  inset: var(--header-height) 0 0;
-  z-index: 40;
-  display: block;
+  top: var(--header-height);
+  left: 0;
   width: 100%;
   height: calc(100vh - var(--header-height));
   height: calc(100dvh - var(--header-height));
-  border: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
   background: #0b1827;
+  z-index: 40;
+}
+.frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
 }
 
 @media (min-width: 1024px) {
-  .frame {
+  .stage {
     --header-height: 61px;
   }
 }
 
-/* Preserve room for the in-game controls on short landscape phones. */
+/* Keep the site navigation available when the player explicitly shrinks the game. */
 @media (orientation: landscape) and (max-height: 520px) {
-  .frame {
+  .stage:not([data-windowed]) {
     --header-height: 0px;
     z-index: 60;
   }
 }
-
-.frame:fullscreen {
+.stage[data-expanded] {
   --header-height: 0px;
+  z-index: 60;
+}
+.stage:-webkit-full-screen {
+  --header-height: 0px;
+  z-index: 60;
+}
+body:has(.stage[data-expanded]) {
+  overflow: hidden;
+}
+
+/* Rotate the whole browsing context. WebGL, CSS, hit tests and the joystick
+   all keep the same landscape coordinate system, even without an OS lock. */
+@media (orientation: portrait) and (pointer: coarse), (orientation: portrait) and (max-width: 620px) {
+  .stage {
+    --header-height: min(69px, max(0px, 100dvh - 100vw - 1px));
+  }
+  .frame {
+    left: 100%;
+    width: calc(100vh - var(--header-height));
+    width: calc(100dvh - var(--header-height));
+    height: 100vw;
+    transform-origin: 0 0;
+    transform: rotate(90deg);
+  }
 }

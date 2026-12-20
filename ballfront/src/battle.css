@@ -1169,3 +1169,67 @@ button.advisor > div {
     min-height: 30px;
   }
 }
+
+/* Keep the camera, fullscreen and menu buttons together in both views. */
+.hud .viewButtons {
+  display: flex;
+  gap: 5px;
+  flex: none;
+}
+.hud .viewButtons button {
+  border-radius: 7px;
+  background: #213c54;
+  border: 1px solid #acc9e638;
+  height: 36px;
+  min-height: 36px;
+  flex: none;
+}
+.hud .viewButtons .ico {
+  position: static;
+  width: 36px;
+}
+.hud .viewButtons .walkEnter {
+  padding: 0 9px;
+  gap: 6px;
+  border-color: #fad58d91;
+}
+.hud > button:first-child > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 1360px) {
+  .hud { gap: clamp(6px, 1.2vw, 16px); }
+  .hud > button:first-child {max-width: 18%;}
+}
+@media (max-width: 950px) {
+  .hud > .day {margin-left: auto;}
+  .hud > button:first-child {max-width: 16%;}
+  .hud > div { gap: 4px; }
+  .hud .viewButtons .walkEnter kbd { display: none; }
+}
+@media (max-width: 750px) {
+  .hud .viewButtons .walkEnter span {display: none;}
+  .hud .viewButtons .walkEnter {width: 36px; padding: 0;}
+  .hud > div { font-size: 13px; }
+  .hud .viewButtons { gap: 3px; }
+}
+@media (max-height: 520px) and (min-width: 500px) {
+  .hud { gap: 7px; min-height: 42px; padding: 2px 5px; }
+  .hud .viewButtons button { min-height: 34px; height: 34px; }
+}
+@media (max-width: 665px) and (orientation: landscape) {
+  .hud > button:first-child { padding: 0; }
+  .hud > button:first-child > span, .hud .day svg {display:none;}
+  .hud > div { gap: 3px; }
+  .hud { gap: 5px; }
+  .hud svg.lucide {width:15px;}
+  .hud small {display:none;}
+}
+@media (max-width: 620px) and (orientation: portrait), (max-width: 499px) {
+  .hud .viewButtons { position: absolute; right: 4px; top: 3px; }
+  .hud > button:first-child { max-width: 100%; }
+  .hud > .day { margin: 0 118px 0 auto; }
+  .hud > .day svg { display: none; }
+  .hud .day { font-size: 12px; }
+}

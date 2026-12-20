@@ -10,10 +10,10 @@ import {
   X,
   Volume2,
   VolumeX,
-  Maximize,
   UserRound,
 } from 'lucide-react'
-import { get, prefs, socket, toast, useStore } from './store'
+import { get, prefs, socket, useStore } from './store'
+import { DisplayButton } from './Display'
 import { flagURL } from './Models'
 import { tr } from './labels'
 import type { SceneProps } from './contract'
@@ -114,20 +114,7 @@ export function SettingsView() {
           onChange={(e) => prefs({ volume: +e.target.value / 100 })}
         />
       </label>
-      {document.fullscreenEnabled && (
-        <button
-          onClick={() => {
-            void (
-              document.fullscreenElement
-                ? document.exitFullscreen()
-                : document.documentElement.requestFullscreen()
-            ).catch(() => toast(t('Tam ekran desteklenmiyor', 'Fullscreen unavailable')))
-          }}
-        >
-          <Maximize />
-          {t('Tam ekran', 'Fullscreen')}
-        </button>
-      )}
+      <DisplayButton lang={lang} text />
       <p className="note">
         {t(
           'Turkuaz sınırlar ulaşılabilir, sarı sınır ordunun hedefidir. Çapraz kılıçların yanındaki yüzde, o bölgedeki iki tarafın kalan kara gücünde senin payını gösterir.',
@@ -141,7 +128,7 @@ export function SettingsView() {
         )}
       </p>
       <p className="note">
-        WASD · {t('Kaydır', 'Pan')}　 Q / E · {t('Döndür', 'Rotate')}　 F · {t('Başkent', 'Capital')}　 Esc ·{' '}
+        WASD · {t('Yürü', 'Walk')}　 ←↑↓→ · {t('Kaydır', 'Pan')}　 V · {t('Kamera', 'Camera')}　 Q / E · {t('Döndür', 'Rotate')}　 F · {t('Başkent', 'Capital')}　 Esc ·{' '}
         {t('Menü', 'Menu')}
       </p>
       <p className="note">
@@ -248,6 +235,7 @@ export function Utilities({ show }: { show: (name: 'profile' | 'rank' | 'setting
       <Icon click={() => prefs({ volume: volume ? 0 : 0.32 })} label={t('Ses', 'Sound')}>
         {volume ? <Volume2 /> : <VolumeX />}
       </Icon>
+      <DisplayButton lang={lang} />
       <Icon click={() => show('settings')} label={t('Ayarlar', 'Settings')}>
         <Settings />
       </Icon>

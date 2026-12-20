@@ -12,20 +12,20 @@ export const metadata: Metadata = {
 
 export default function BallfrontPage() {
   return (
-    <section aria-labelledby="ballfront-title">
+    <section className={styles.stage} data-ballfront-stage="" aria-labelledby="ballfront-title">
       <h1 className="sr-only" id="ballfront-title">{title}</h1>
       <p className="sr-only" id="ballfront-controls">
-        Haritayı WASD tuşlarıyla veya sürükleyerek kaydır. Fare tekerleğiyle
-        ya da iki parmakla yakınlaştır. Birliğini seç ve hareket edeceği yere dokun.
-        Karakter düğmesi veya V ile yürüyüşe geç. WASD veya hareket koluyla
-        yürü, kamerayı sürükleyerek döndür. Esc ile haritaya dön.
+        Karakteri WASD veya hareket koluyla yürüt. V ile kamerayı değiştir.
+        Haritayı ok tuşlarıyla veya sürükleyerek kaydır. Birliğini seç ve
+        hareket edeceği yere dokun. Mobilde yatay oyna. Tam ekran düğmesi
+        oyun çubuğunda ve ana menüde bulunur.
       </p>
       <iframe
         className={styles.frame}
         title={title}
         src="/ballfront/index.html"
         aria-describedby="ballfront-controls"
-        allow="autoplay; clipboard-write"
+        allow="autoplay; clipboard-write; fullscreen"
         allowFullScreen
       />
     </section>

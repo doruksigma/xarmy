@@ -1,8 +1,9 @@
-import { useRef, type PointerEvent } from 'react'
+import { useEffect, useRef, type PointerEvent } from 'react'
 import { ArrowUp, Footprints, Map as MapIcon, MapPin, Rabbit } from 'lucide-react'
 import { nation, provinceLabel, regions } from './atlas'
 import type { Lang } from './panels'
 import { tr } from './labels'
+import { resetOnInterrupt } from './scene/camera'
 import { jump, type Walk } from './scene/walk'
 import { groundRegion } from './scene/walkground'
 import type { Game } from './contract'
@@ -13,12 +14,13 @@ export function WalkButton({ lang, enter }: { lang: Lang; enter: () => void }) {
   return (
     <button
       className="walkEnter"
+      aria-label={t('Karakter', 'Character')}
       onClick={enter}
       aria-keyshortcuts="V"
       title={t('Karakteri yönet (V)', 'Walk the map (V)')}
     >
       <Footprints />
-      {t('Karakter', 'Character')}
+      <span>{t('Karakter', 'Character')}</span>
       <kbd>V</kbd>
     </button>
   )
@@ -39,12 +41,22 @@ function Stick({ walk, label }: { walk: Walk; label: string }) {
     walk.stick.y = dy * factor
     nub.current.style.transform = `translate(${radius * walk.stick.x}px,${radius * walk.stick.y}px)`
   }
-  function release(e: PointerEvent<HTMLDivElement>) {
-    if (active.current !== e.pointerId) return
+  function reset() {
     active.current = undefined
     walk.stick.x = walk.stick.y = 0
     if (nub.current) nub.current.style.transform = ''
   }
+  function release(e: PointerEvent<HTMLDivElement>) {
+    if (active.current === e.pointerId) reset()
+  }
+  useEffect(() => {
+    const controller = new AbortController()
+    resetOnInterrupt(reset, controller.signal)
+    return () => {
+      controller.abort()
+      reset()
+    }
+  }, [walk])
   return (
     <div
       className="walkStick"
@@ -66,44 +78,52 @@ function Stick({ walk, label }: { walk: Walk; label: string }) {
   )
 }
 
-type Controls = { walk: Walk; leave: () => void; lang: Lang; game: Game }
-export function WalkControls({ walk, leave, lang, game }: Controls) {
+type Controls = { map: boolean; walk: Walk; leave: () => void; lang: Lang; game: Game }
+export function WalkControls({ map, walk, leave, lang, game }: Controls) {
   const t = tr(lang)
-  const id = groundRegion(walk.pose)
+  const id = map ? undefined : groundRegion(walk.pose)
   const owner = id !== undefined && nation[game.provinces[id].owner]
   const place = id !== undefined && (provinceLabel(id) || regions[id].province)
   return (
-    <section className="walkControls" aria-label={t('Karakter kontrolleri', 'Character controls')}>
-      <div className="walkBar">
-        <button className="walkExit" onClick={leave} aria-keyshortcuts="V Escape">
-          <MapIcon />
-          {t('Haritaya dön', 'Back to map')}
-          <kbd>V</kbd>
-        </button>
-        {owner && (
-          <span className="walkPlace">
-            <MapPin />
-            {place && place !== owner[lang] ? place + ' · ' : ''}
-            {owner[lang]}
-          </span>
-        )}
-      </div>
-      <div className="walkHelp glass">
-        <span>
-          <kbd>WASD</kbd> {t('Yürü', 'Walk')}
-        </span>
-        <span>
-          <kbd>Shift</kbd> {t('Koş', 'Run')}
-        </span>
-        <span>
-          <kbd>{t('Boşluk', 'Space')}</kbd> {t('Zıpla', 'Jump')}
-        </span>
-        <span>{t('Sürükle ve bak', 'Drag to look')}</span>
-      </div>
+    <section
+      className={map ? 'walkControls mapWalk' : 'walkControls'}
+      aria-label={t('Karakter kontrolleri', 'Character controls')}
+    >
+      {!map && (
+        <>
+          <div className="walkBar">
+            <button className="walkExit" onClick={leave} aria-keyshortcuts="V Escape">
+              <MapIcon />
+              {t('Haritaya dön', 'Back to map')}
+              <kbd>V</kbd>
+            </button>
+            {owner && (
+              <span className="walkPlace">
+                <MapPin />
+                {place && place !== owner[lang] ? place + ' · ' : ''}
+                {owner[lang]}
+              </span>
+            )}
+          </div>
+          <div className="walkHelp glass">
+            <span>
+              <kbd>WASD</kbd> {t('Yürü', 'Walk')}
+            </span>
+            <span>
+              <kbd>Shift</kbd> {t('Koş', 'Run')}
+            </span>
+            <span>
+              <kbd>{t('Boşluk', 'Space')}</kbd> {t('Zıpla', 'Jump')}
+            </span>
+            <span>{t('Sürükle ve bak', 'Drag to look')}</span>
+          </div>
+        </>
+      )}
       <div className="walkTouch">
         <Stick walk={walk} label={t('Hareket kolu', 'Movement stick')} />
         <div className="walkActions">
           <button
+            aria-label={t('Koş', 'Run')}
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId)
               walk.sprint = true
@@ -119,11 +139,11 @@ export function WalkControls({ walk, leave, lang, game }: Controls) {
             }}
           >
             <Rabbit />
-            {t('Koş', 'Run')}
+            <span>{t('Koş', 'Run')}</span>
           </button>
-          <button onClick={() => jump(walk)}>
+          <button aria-label={t('Zıpla', 'Jump')} onClick={() => jump(walk)}>
             <ArrowUp />
-            {t('Zıpla', 'Jump')}
+            <span>{t('Zıpla', 'Jump')}</span>
           </button>
         </div>
         <span>{t('Bakmak için sürükle', 'Drag to look')}</span>

@@ -34,6 +34,7 @@ import {
   X,
 } from 'lucide-react'
 import Scene from './Scene'
+import { DisplayButton } from './Display'
 import { WalkButton, WalkControls } from './WalkControls'
 import { newWalk, stopWalk } from './scene/walk'
 import CountrySwitch from './CountrySwitch'
@@ -225,9 +226,16 @@ export default function Battle({ game: g, country, room }: Campaign) {
     if (walking) {
       stopWalk(walker)
       walker.vertical = walker.pose.jump = 0
-      go({x: walker.pose.x, y: walker.pose.y, key: performance.now()})
+      walker.recenter = true
     } else {
-      clear()
+      // Changing the camera never changes which soldiers the player controls.
+      open(undefined)
+      setLandingId(undefined)
+      setMultiple(false)
+      setIds([])
+      setAim(undefined)
+      setTarget(undefined)
+      pop(false)
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     }
     setWalking(!walking)
@@ -442,7 +450,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     if (tutorial && lesson < training.length && training[lesson][0]) learn(lesson + 1)
   }, [lesson, g, chosen])
   return (
-    <main className={'battle ' + (panel ? 'hasPanel ' : '') + (showDeck ? 'hasDeck ' : '')}>
+    <main className={'battle ' + (panel ? (right ? 'hasPanel rightPanel ' : 'hasPanel ') : '') + (showDeck ? 'hasDeck ' : '')}>
       <Scene
         game={g}
         mode="play"
@@ -468,7 +476,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
       <header className="glass hud">
         <button onClick={homeView}>
           <Flag id={country} />
-          {home[lang]}
+          <span>{home[lang]}</span>
         </button>
         <div title={t('Para ve günlük gelir', 'Treasury and daily income')}>
           <Coins />
@@ -497,11 +505,17 @@ export default function Battle({ game: g, country, room }: Campaign) {
             <Copy />
           </button>
         )}
-        <Icon click={() => dialog(true)} label={t('Menü', 'Menu')}>
-          <Menu />
-        </Icon>
+        <div className="viewButtons">
+          {!walking && <WalkButton lang={lang} enter={toggleWalk} />}
+          <DisplayButton lang={lang} />
+          <Icon click={() => dialog(true)} label={t('Menü', 'Menu')}>
+            <Menu />
+          </Icon>
+        </div>
       </header>
-      {walking && !blocked && <WalkControls walk={walker} leave={toggleWalk} lang={lang} game={g} />}
+      {!blocked && (
+        <WalkControls key={walking ? 'close' : 'map'} walk={walker} map={!walking} leave={toggleWalk} lang={lang} game={g} />
+      )}
       {!walking && <>
       <nav className="rail glass">
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map((k) => {
@@ -579,7 +593,6 @@ export default function Battle({ game: g, country, room }: Campaign) {
       </div>
       {!panel && !menu && (
         <div className="ticker">
-          {!instruction && !hasTroops && !guide && <WalkButton lang={lang} enter={toggleWalk} />}
           {guide && (
             <button onClick={() => teach(false)}>
               <GraduationCap />
@@ -758,6 +771,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
       {showDeck && (
         <CommandDeck
           {...common}
+          framing={walker}
           groups={groups}
           selectedGroups={selectedGroups}
           pickBall={pickBall}

@@ -1,7 +1,7 @@
 import { PerspectiveCamera, Raycaster, Vector2 } from 'three'
 import { regions } from '../atlas'
 import type { Point } from '../contract'
-import { GROUND } from './camera'
+import { GROUND, resetOnInterrupt, type View } from './camera'
 import { groundRegion, spawnWalker, walkStep } from './walkground'
 import type { WalkerPose } from './WalkerModel'
 
@@ -16,6 +16,8 @@ export function newWalk(capital: number) {
     keys: new Set<string>(),
     stick: { x: 0, y: 0 },
     sprint: false,
+    deckHeight: 0,
+    recenter: false,
     destination: undefined as Point | undefined,
     vertical: 0,
     azimuth: pose.yaw,
@@ -35,15 +37,17 @@ export function jump(w: Walk) {
   if (!w.vertical && !w.pose.jump) w.vertical = 3.65
 }
 
-export function stepWalker(w: Walk, delta: number) {
+export function stepWalker(w: Walk, delta: number, map?: View) {
   const dt = Math.min(0.1, delta)
   const held = (code: string, alt?: string) => +(w.keys.has(code) || (!!alt && w.keys.has(alt)))
   const p = w.pose
-  w.azimuth += (held('KeyQ') - held('KeyE')) * dt * 2.1
+  if (!map) w.azimuth += (held('KeyQ') - held('KeyE')) * dt * 2.1
   const side = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft') + w.stick.x
   const back = held('KeyS', 'ArrowDown') - held('KeyW', 'ArrowUp') + w.stick.y
-  const sin = Math.sin(w.azimuth),
-    cos = Math.cos(w.azimuth)
+  // The perspective orbit and strategic map can have different headings.
+  const bearing = map?.angle ?? w.azimuth
+  const sin = Math.sin(bearing),
+    cos = Math.cos(bearing)
   let dx = side * cos + back * sin,
     dy = back * cos - side * sin
   let distance = Math.hypot(dx, dy)
@@ -72,6 +76,22 @@ export function stepWalker(w: Walk, delta: number) {
       p.y = next.y
       motion = Math.min(1, moved / (dt * 2.15))
     }
+  }
+  // Follow only direct movement. A map drag, a pending tap or deliberate
+  // arrow-key pan takes priority so the ground cannot shift under an order.
+  if (
+    map &&
+    (distance || p.jump || w.vertical || w.recenter) &&
+    !map.drag &&
+    !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => map.keys.has(k))
+  ) {
+    map.tz = Math.max(map.tz, clamp(map.sh * 0.11, 32, 62))
+    w.recenter = false
+    // Project the feet above the army tray on short landscape screens.
+    const clearance = clamp(w.deckHeight + 28 - map.sh / 2, 0, Math.max(0, map.sh / 2 - 92))
+    const rise = (p.elevation * map.lift - clearance / map.tz) / map.elevation
+    map.tx = p.x - rise * sin
+    map.ty = p.y - rise * cos
   }
   p.speed += (motion - p.speed) * (1 - Math.exp(-dt * 17))
   if (w.vertical || p.jump) {
@@ -182,35 +202,60 @@ export function bindWalk(canvas: HTMLCanvasElement, w: Walk, camera: Perspective
     },
     { signal, passive: false },
   )
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      if (
-        (e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true]') ||
-        e.ctrlKey ||
-        e.altKey ||
-        e.metaKey
-      )
-        return
-      if (!/^Key[WASDQE]$|^Arrow|^Shift|^Space$/.test(e.code)) return
-      e.preventDefault()
-      if (e.code === 'Space' && !e.repeat) jump(w)
-      w.keys.add(e.code)
-    },
-    { signal },
-  )
-  window.addEventListener('keyup', (e) => w.keys.delete(e.code), { signal })
   const reset = () => {
     fingers.clear()
     start = undefined
     canvas.style.cursor = 'grab'
-    stopWalk(w)
   }
-  window.addEventListener('blur', reset, { signal })
-  document.addEventListener('visibilitychange', reset, { signal })
+  resetOnInterrupt(reset, signal)
   return () => {
     controller.abort()
     reset()
     canvas.style.cursor = ''
+  }
+}
+
+// Give each key exactly one owner. In the country picker both sets of
+// movement keys pan. In a match WASD always belongs to the character.
+export function keyOwner(code: string, map?: View, walk?: Walk) {
+  if (/^Key[WASD]$/.test(code)) return walk ?? map
+  if (/^Key[QE]$|^Arrow(Up|Down|Left|Right)$/.test(code)) return map ?? walk
+  if (/^Shift(Left|Right)$|^Space$/.test(code)) return walk
+}
+
+export function bindMovement(map?: View, walk?: Walk) {
+  const controller = new AbortController()
+  const { signal } = controller
+  const reset = () => {
+    map?.keys.clear()
+    if (walk) stopWalk(walk)
+  }
+  const editing = (target: EventTarget | null) =>
+    (target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true],[aria-modal=true]')
+  window.addEventListener(
+    'focusin',
+    (e) => {
+      if (editing(e.target)) reset()
+    },
+    { signal },
+  )
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.defaultPrevented || editing(e.target) || e.ctrlKey || e.altKey || e.metaKey) return
+      const owner = keyOwner(e.code, map, walk)
+      if (!owner) return
+      e.preventDefault()
+      if (e.repeat) return
+      if (e.code === 'Space' && walk) jump(walk)
+      owner.keys.add(e.code)
+    },
+    { signal },
+  )
+  window.addEventListener('keyup', (e) => keyOwner(e.code, map, walk)?.keys.delete(e.code), { signal })
+  resetOnInterrupt(reset, signal)
+  return () => {
+    controller.abort()
+    reset()
   }
 }

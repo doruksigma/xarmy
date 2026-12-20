@@ -13,7 +13,7 @@ import { Ocean } from './scene/ocean'
 import { useSurface } from './scene/surface'
 import { Forces, type Hit } from './scene/forces'
 import { WalkerModel } from './scene/WalkerModel'
-import { bindWalk, followWalker, stepWalker, type Walk } from './scene/walk'
+import { bindMovement, bindWalk, followWalker, stepWalker, type Walk } from './scene/walk'
 import { groundRegion as tile } from './scene/walkground'
 
 type MapProps = SceneProps & {
@@ -76,6 +76,10 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
   hot.current = { props, frontier }
   useEffect(() => {
     if (props.mode === 'menu' || blocked) return
+    return bindMovement(walking ? undefined : view, walker)
+  }, [props.mode, view, walker, walking, blocked])
+  useEffect(() => {
+    if (props.mode === 'menu' || blocked) return
     if (walking && walker) {
       setHover(undefined)
       return bindWalk(canvas, walker, follow)
@@ -93,11 +97,23 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
             hit = candidate
           }
         }
-        if (!hit && state.walker && !state.pickingRegion && !state.unitIds?.length && view.zoom >= 14) {
+        if (
+          !hit &&
+          state.walker &&
+          state.onWalk &&
+          !state.pickingRegion &&
+          !state.unitIds?.length &&
+          view.zoom >= 14
+        ) {
           const { x, y } = state.walker.pose
-          const projected = locate(x, y, view, GROUND + state.walker.pose.elevation + 0.5)
+          const projected = locate(
+            x,
+            y,
+            view,
+            GROUND + state.walker.pose.elevation + state.walker.pose.jump + 0.5,
+          )
           if (Math.hypot(projected.x - p.x, projected.y - p.y) < Math.max(touch ? 20 : 11, view.zoom * 0.4)) {
-            state.onWalk?.()
+            state.onWalk()
             return
           }
         }
@@ -148,7 +164,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
     )
   }, [props.mode, view, canvas, walker, walking, blocked, follow])
   useFrame((_, dt) => {
-    if (walking && walker && !blocked) stepWalker(walker, dt)
+    if (walker && !blocked) stepWalker(walker, dt, walking ? undefined : view)
   }, -5)
   useFrame(({ camera, size, clock }, dt) => {
     if (walking && walker) {

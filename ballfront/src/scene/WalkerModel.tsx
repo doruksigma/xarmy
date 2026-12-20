@@ -92,7 +92,7 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
   const arm = asset('walker.arm', () => block(0.143, 0.35, 0.173, 0.028).finish())
   const leg = asset('walker.leg', () => block(0.15, 0.339, 0.184, 0.024, 0.23).finish())
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, dt) => {
     const t = clock.elapsedTime
     const air = Math.min(1, pose.jump * 4)
     const walk = pose.speed * (1 - air)
@@ -100,7 +100,12 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
     const breath = Math.sin(t * 2.4) * (1 - pose.speed)
     root.current.position.set(pose.x, GROUND + pose.elevation, pose.y)
     root.current.visible = !map || map.zoom >= 14
-    root.current.rotation.y = map ? map.angle + Math.PI : pose.yaw
+    // Face the actual route on the map, then ease back to the idle portrait.
+    const heading = map && pose.speed < 0.035 && !pose.jump ? map.angle + Math.PI : pose.yaw
+    const turn = heading - root.current.rotation.y
+    root.current.rotation.y = map
+      ? root.current.rotation.y + Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 16))
+      : pose.yaw
     body.current.position.y = pose.jump + Math.abs(swing) * 0.019
     chest.current.position.y = 0.348 + breath * 0.005
     chest.current.rotation.set(-0.12 * pose.speed, -0.12 * swing, 0.044 * swing)

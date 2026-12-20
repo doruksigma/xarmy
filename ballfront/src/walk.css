@@ -163,3 +163,66 @@
     display: none;
   }
 }
+
+/* A compact stick above the command deck stays available during orders. */
+.mapWalk .walkTouch > span,
+.mapWalk .walkActions span {
+  display: none;
+}
+.mapWalk .walkTouch {
+  --stick-size: clamp(66px, 20dvh, 104px);
+  left: calc(var(--gap) + var(--rail) + 15px);
+  bottom: calc(var(--gap) + 14px);
+  right: auto;
+  gap: 9px;
+  align-items: center;
+}
+.hasDeck .mapWalk .walkTouch {
+  bottom: calc(var(--deck-height, 150px) + 2 * var(--gap) + 6px);
+}
+.mapWalk .walkStick {
+  width: var(--stick-size);
+  border-color: #ffffffac;
+}
+.mapWalk .walkActions {
+  flex-direction: column;
+  gap: 4px;
+}
+.mapWalk .walkActions button {
+  width: clamp(32px, 9dvh, 42px);
+  height: clamp(32px, 9dvh, 42px);
+  min-height: 0;
+  padding: 2px;
+}
+.mapWalk .walkActions button svg {
+  height: 18px;
+}
+.hasPanel:not(.rightPanel) .mapWalk .walkTouch {
+  left: auto;
+  right: calc(var(--map) + 2 * var(--gap) + 12px);
+}
+@media (max-height: 520px) {
+  .hasPanel:not(.rightPanel) .mapWalk .walkTouch {
+    right: calc(var(--tools) + 2 * var(--gap));
+    bottom: 50px;
+  }
+  .mapWalk .walkTouch {
+    left: calc(var(--rail) + var(--gap) + 10px);
+  }
+  .walkBar {
+    top: calc(var(--top) + 3px);
+  }
+  .walkTouch {
+    bottom: 12px;
+  }
+}
+@media (max-height: 294px) {
+  .hasDeck .mapWalk .walkTouch {
+    top: var(--top);
+    bottom: auto;
+    --stick-size: 50px;
+  }
+  .mapWalk .walkActions {
+    flex-direction: row;
+  }
+}
