@@ -213,6 +213,7 @@ export function paintHUD(
   poses: Map<number, Pose>,
   models: Set<number>,
   clock: number,
+  avatar?: Point,
 ) {
   const dpr = Math.min(window.devicePixelRatio || 1, props.quality === 0 ? 1 : 1.5)
   const w = Math.round(v.sw * dpr),
@@ -233,6 +234,8 @@ export function paintHUD(
     z = v.zoom
   const drawProvinces = z >= 32 && props.mode === 'play'
   const blocked: number[] = []
+  const actor = avatar && z >= 14 ? locate(avatar.x, avatar.y, v, GROUND + 0.5) : undefined
+  if (actor) blocked.push(actor.x, actor.y, z * 0.36 + 4, z * 0.58 + 4)
   const shown = new Set<string>()
   const occupiedCities = new Map<number, number>()
   for (const p of poses.values()) {
@@ -279,10 +282,14 @@ export function paintHUD(
       }
       if (occupied) {
         const below = Math.max(p.y + z * 0.62, occupied) + 12
-        drawFlag(c, country, p.x - 43, below - 5, 14)
-        title(c, p.x + 10, below, (r.capital ? '★ ' : '') + (r.city || ''), '#fff4b6', 13)
+        const half = Math.max(48, (r.city?.length || 0) * 4 + 24)
+        let x = p.x
+        if (actor && Math.abs(below - actor.y) < z * 0.57 + 10 && Math.abs(x - actor.x) < half + z * 0.36)
+          x = actor.x + (actor.x >= x ? -1 : 1) * (half + z * 0.36)
+        drawFlag(c, country, x - 43, below - 5, 14)
+        title(c, x + 10, below, (r.capital ? '★ ' : '') + (r.city || ''), '#fff4b6', 13)
         if (drawProvinces)
-          blocked.push(p.x, below, Math.max(48, c.measureText(r.city || '').width / 2 + 24), 12)
+          blocked.push(x, below, Math.max(48, c.measureText(r.city || '').width / 2 + 24), 12)
         continue
       }
       const y = p.y - (r.capital ? 0.77 : 0.4) * z * v.lift

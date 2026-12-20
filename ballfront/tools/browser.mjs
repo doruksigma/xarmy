@@ -67,6 +67,29 @@ try {
   const starting = await troops.evaluateAll((nodes) => nodes.map((n) => n.dataset.stack))
   assert.ok(starting[0])
   assert.equal(new Set(starting).size, 1)
+  await p.locator('.walkEnter').tap()
+  await p.locator('.walkExit').waitFor()
+  await p.locator('.walkPlace').filter({ hasText: 'Ankara' }).waitFor()
+  assert.equal(await troops.count(), 0)
+  const stick = await p.locator('.walkStick').boundingBox()
+  assert.ok(stick)
+  const input = await p.context().newCDPSession(p)
+  const left = { x: stick.x + stick.width / 2, y: stick.y + stick.height / 2, id: 0 }
+  const right = { ...left, x: left.x + stick.width * 0.4 }
+  await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [left] })
+  await input.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [right] })
+  try {
+    await p.locator('.walkPlace').filter({ hasNotText: 'Ankara' }).waitFor()
+  } finally {
+    await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await input.detach()
+  }
+  await p.keyboard.press('f')
+  await p.locator('.walkPlace').filter({ hasText: 'Ankara' }).waitFor()
+  await p.locator('.walkExit').tap()
+  await troops.first().waitFor()
+  assert.deepEqual(await troops.evaluateAll((nodes) => nodes.map((n) => n.dataset.stack)), starting)
+  console.log('Touch walk, capital return and original stack passed')
   await button(p, 'Ordu').tap()
   const armies = p.locator('.armyRow')
   await armies.first().waitFor()

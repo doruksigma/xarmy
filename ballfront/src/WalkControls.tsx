@@ -1,0 +1,133 @@
+import { useRef, type PointerEvent } from 'react'
+import { ArrowUp, Footprints, Map as MapIcon, MapPin, Rabbit } from 'lucide-react'
+import { nation, provinceLabel, regions } from './atlas'
+import type { Lang } from './panels'
+import { tr } from './labels'
+import { jump, type Walk } from './scene/walk'
+import { groundRegion } from './scene/walkground'
+import type { Game } from './contract'
+import './walk.css'
+
+export function WalkButton({ lang, enter }: { lang: Lang; enter: () => void }) {
+  const t = tr(lang)
+  return (
+    <button
+      className="walkEnter"
+      onClick={enter}
+      aria-keyshortcuts="V"
+      title={t('Karakteri yönet (V)', 'Walk the map (V)')}
+    >
+      <Footprints />
+      {t('Karakter', 'Character')}
+      <kbd>V</kbd>
+    </button>
+  )
+}
+
+function Stick({ walk, label }: { walk: Walk; label: string }) {
+  const active = useRef<number | undefined>(undefined)
+  const nub = useRef<HTMLSpanElement>(null)
+  function move(e: PointerEvent<HTMLDivElement>) {
+    if (active.current !== e.pointerId || !nub.current) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const dx = e.clientX - rect.left - rect.width / 2
+    const dy = e.clientY - rect.top - rect.height / 2
+    const radius = rect.width * 0.32
+    const len = Math.hypot(dx, dy)
+    const factor = len < 5 ? 0 : 1 / Math.max(radius, len)
+    walk.stick.x = dx * factor
+    walk.stick.y = dy * factor
+    nub.current.style.transform = `translate(${radius * walk.stick.x}px,${radius * walk.stick.y}px)`
+  }
+  function release(e: PointerEvent<HTMLDivElement>) {
+    if (active.current !== e.pointerId) return
+    active.current = undefined
+    walk.stick.x = walk.stick.y = 0
+    if (nub.current) nub.current.style.transform = ''
+  }
+  return (
+    <div
+      className="walkStick"
+      role="group"
+      aria-label={label}
+      onPointerDown={(e) => {
+        if (active.current !== undefined || e.button !== 0) return
+        active.current = e.pointerId
+        e.currentTarget.setPointerCapture(e.pointerId)
+        move(e)
+      }}
+      onPointerMove={move}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
+    >
+      <span ref={nub} />
+    </div>
+  )
+}
+
+type Controls = { walk: Walk; leave: () => void; lang: Lang; game: Game }
+export function WalkControls({ walk, leave, lang, game }: Controls) {
+  const t = tr(lang)
+  const id = groundRegion(walk.pose)
+  const owner = id !== undefined && nation[game.provinces[id].owner]
+  const place = id !== undefined && (provinceLabel(id) || regions[id].province)
+  return (
+    <section className="walkControls" aria-label={t('Karakter kontrolleri', 'Character controls')}>
+      <div className="walkBar">
+        <button className="walkExit" onClick={leave} aria-keyshortcuts="V Escape">
+          <MapIcon />
+          {t('Haritaya dön', 'Back to map')}
+          <kbd>V</kbd>
+        </button>
+        {owner && (
+          <span className="walkPlace">
+            <MapPin />
+            {place && place !== owner[lang] ? place + ' · ' : ''}
+            {owner[lang]}
+          </span>
+        )}
+      </div>
+      <div className="walkHelp glass">
+        <span>
+          <kbd>WASD</kbd> {t('Yürü', 'Walk')}
+        </span>
+        <span>
+          <kbd>Shift</kbd> {t('Koş', 'Run')}
+        </span>
+        <span>
+          <kbd>{t('Boşluk', 'Space')}</kbd> {t('Zıpla', 'Jump')}
+        </span>
+        <span>{t('Sürükle ve bak', 'Drag to look')}</span>
+      </div>
+      <div className="walkTouch">
+        <Stick walk={walk} label={t('Hareket kolu', 'Movement stick')} />
+        <div className="walkActions">
+          <button
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              walk.sprint = true
+            }}
+            onPointerCancel={() => {
+              walk.sprint = false
+            }}
+            onLostPointerCapture={() => {
+              walk.sprint = false
+            }}
+            onPointerUp={() => {
+              walk.sprint = false
+            }}
+          >
+            <Rabbit />
+            {t('Koş', 'Run')}
+          </button>
+          <button onClick={() => jump(walk)}>
+            <ArrowUp />
+            {t('Zıpla', 'Jump')}
+          </button>
+        </div>
+        <span>{t('Bakmak için sürükle', 'Drag to look')}</span>
+      </div>
+    </section>
+  )
+}

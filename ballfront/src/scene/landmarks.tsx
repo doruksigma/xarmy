@@ -11,22 +11,16 @@ import {
   MeshBasicMaterial,
   MeshLambertMaterial,
   Object3D,
+  PerspectiveCamera,
   BufferGeometry,
   Float32BufferAttribute,
 } from 'three'
 import { regions, rivers } from '../atlas'
 import type { Game, Point, Region } from '../contract'
 import { GROUND } from './camera'
+import { contains } from '../ground-routes'
+import type { WalkerPose } from './WalkerModel'
 
-function inside(p: Point, ring: Point[]) {
-  let ok = false
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[i],
-      b = ring[j]
-    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) ok = !ok
-  }
-  return ok
-}
 // One object per tile would make even a zoomed-out view prohibitively
 // expensive. Shared meshes batch every seed, with an extra detail pass
 // reserved for close views. Instances don't participate in pointer picking.
@@ -148,6 +142,23 @@ function free(group: Group) {
 }
 
 function decorate(quality: number) {
+  // Store a compact walking surface for the same mountains we draw.
+  // Sample nearby peaks instead of raycasting against the entire atlas.
+  const peaks = new Map<number, { x: number; z: number; h: number; w: number }[]>()
+  function elevation(p: Point) {
+    const cell = Math.floor(p.x) + Math.floor(p.y) * 512
+    let highest = 0
+    for (let j = -1; j <= 1; j++)
+      for (let i = -1; i <= 1; i++) {
+        const group = peaks.get(cell + i + j * 512)
+        if (!group) continue
+        for (const peak of group) {
+          const d = Math.hypot(peak.x - p.x, (peak.z - p.y) / 0.88)
+          highest = Math.max(highest, peak.h * (1 - Math.max(0, d - 0.09) / (peak.w * 0.55)))
+        }
+      }
+    return highest
+  }
   const main = kit(),
     fine = kit(),
     hi = quality > 0
@@ -164,13 +175,17 @@ function decorate(quality: number) {
     for (let i = 0; i < n; i++) {
       const x = r.x + (rand() - 0.5) * extent * 2,
         z = r.y + (rand() - 0.5) * extent * 2
-      if (((r.city || r.capital) && Math.hypot(x - r.x, z - r.y) < 0.76) || !inside({ x, y: z }, r.polygon))
+      if (((r.city || r.capital) && Math.hypot(x - r.x, z - r.y) < 0.76) || !contains(r, { x, y: z }))
         continue
       const yaw = rand() * Math.PI
       const k = i >= 2 && (!forest || i > 3) ? fine : main
       if (mountain) {
         const h = 0.43 + 0.91 * rand(),
           w = h * (1.19 + 0.51 * rand())
+        const cell = Math.floor(x) + Math.floor(z) * 512
+        const group = peaks.get(cell) ?? []
+        group.push({ x, z, h, w })
+        peaks.set(cell, group)
         k.shade(x, z, w * 1.1)
         k.part(
           h > 0.72 ? 'snow' : 'peak',
@@ -229,7 +244,7 @@ function decorate(quality: number) {
       fine.part('cube', p.x, 0.099, p.y, 0.38, 0.023, 0.12, '#fee9bd', a)
     }
   }
-  return { main: main.done(), fine: fine.done() }
+  return { main: main.done(), fine: fine.done(), elevation }
 }
 
 const eligible = regions.filter((r) => r.city || r.capital || r.port)
@@ -303,13 +318,16 @@ function shoreline(a: Region, b: Region) {
     high = 1
   for (let i = 0; i < 12; i++) {
     const t = (low + high) / 2
-    if (inside({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, a.polygon)) low = t
+    if (contains(a, { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })) low = t
     else high = t
   }
   return { x: a.x + (b.x - a.x) * low, y: a.y + (b.y - a.y) * low }
 }
-export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
+export function Landmarks({ quality, game, avatar }: { quality: number; game?: Game; avatar?: WalkerPose }) {
   const scenery = useMemo(() => decorate(quality), [quality])
+  useFrame(() => {
+    if (avatar) avatar.elevation = scenery.elevation(avatar)
+  }, -4)
   const key = facilityRows(game)
   const buildings = useMemo(() => facilities(key), [key])
   const smoke = useMemo(() => {
@@ -339,10 +357,11 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
   )
   const basis = useMemo(() => new Object3D(), [])
   useFrame(({ clock, camera }) => {
-    scenery.fine.visible = quality > 0 && camera.zoom > 15
-    scenery.main.visible = camera.zoom > 6
-    buildings.group.visible = camera.zoom > 11
-    smoke.visible = quality > 0 && camera.zoom > 20
+    const zoom = camera instanceof PerspectiveCamera ? 120 : camera.zoom
+    scenery.fine.visible = quality > 0 && zoom > 15
+    scenery.main.visible = zoom > 6
+    buildings.group.visible = zoom > 11
+    smoke.visible = quality > 0 && zoom > 20
     if (!smoke.visible) return
     let n = 0
     for (const p of buildings.chimneys)
@@ -365,4 +384,3 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
     </>
   )
 }
-export { inside }

@@ -10,6 +10,14 @@ Avrupa, Türkiye, Kuzey Afrika ve Sovyetler Birliği'nin batısını kapsayan, W
 - **Komutan** kutusunu açarak en fazla 10 seçili askere 250 karşılığında isimli bir komutan atayabilirsin. Aynı asker yalnızca bir komutana bağlıdır. Komutanı seçerek askerlerini tekrar çağırabilirsin. **Sınıra dağıt** ile haritadaki bir sınıra dokun ya da **Tüm sınırlara** bas. Birlikler ayrı mevzilere gider. **Otomatik saldır** savaş hâlindeki cephelerde ilerler. Saldırı için hedef ülkeyle savaşta olmalısın. Diplomasi panelinden gerekçe oluşturup 60 saniye sonra savaş ilan edebilirsin.
 - Kamerayı sürükleyerek veya WASD ile kaydır, tekerlekle ya da iki parmakla yakınlaştır. Q ve E kamerayı döndürür, F başkente götürür, Esc menüyü açar.
 
+## Karakterle gezinti
+
+Başkent yakınındaki beyaz karaktere veya **Karakter** düğmesine dokun. **V** ile de görünümler arasında geçiş yapabilirsin. Karakter, kişisel bir harita gezgini olarak çalışır. Sefer sürer, birliklerin emirleri ve görüş alanı değişmez. Konumu yalnızca o anki oyun ekranında tutulur.
+
+- **WASD** veya ok tuşlarıyla yürü, **Shift** ile koş, **Boşluk** ile zıpla. **Q/E** veya sürükleme ile bakış açısını değiştir, tekerlekle yaklaş. **F** başkent yakınındaki başlangıç konumuna döndürür.
+- Telefonda sol hareket kolunu kullan. Diğer parmakla sürükleyerek kamerayı çevirebilir veya iki parmakla yakınlaşabilirsin. **Koş** düğmesini basılı tut veya **Zıpla** düğmesine dokun.
+- Yakındaki karaya tıkladığında karakter o noktaya yürür. Denizden geçemez. **Haritaya dön**, **V** veya **Esc** ile ordu yönetimine dön.
+
 Yeni coğrafyanın bölge numaraları önceki haritadan farklıdır. Eski haritadaki maçlar bu sürüme taşınmaz. Profil ve sıralama kayıtları aynı anahtarları kullanır.
 
 ## xarmygames.online kurulumu

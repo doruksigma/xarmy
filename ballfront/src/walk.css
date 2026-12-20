@@ -1,0 +1,165 @@
+.walkEnter,
+.walkExit,
+.walkPlace,
+.walkActions button {
+  background: #0b2135f2;
+  border: 1px solid #fad58d96;
+  box-shadow: 0 3px 12px #03132238;
+  font-weight: 700;
+}
+.walkEnter svg,
+.walkExit svg,
+.walkPlace svg,
+.walkActions svg {
+  color: var(--gold);
+  width: 19px;
+  flex: none;
+}
+.walkEnter kbd,
+.walkControls kbd {
+  font:
+    600 13px Barlow,
+    sans-serif;
+  color: #ffdc90;
+  border: 1px solid #edd6a052;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.walkControls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+.walkControls button,
+.walkStick {
+  touch-action: none;
+  pointer-events: auto;
+}
+.walkBar {
+  display: flex;
+  position: absolute;
+  top: var(--top);
+  left: var(--gap);
+  right: var(--gap);
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.walkPlace {
+  display: block;
+  font-size: 14px;
+  line-height: 24px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border-color: var(--line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.walkPlace svg {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.walkExit {
+  flex: none;
+}
+.walkHelp {
+  display: flex;
+  gap: 20px;
+  padding: 12px 19px;
+  position: absolute;
+  width: max-content;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  font-size: 14px;
+}
+.walkHelp span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.walkTouch {
+  display: none;
+}
+@media (any-pointer: coarse), (max-width: 720px) {
+  .walkEnter kbd,
+  .walkControls kbd,
+  .walkHelp {
+    display: none;
+  }
+  .walkTouch {
+    position: absolute;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    bottom: max(18px, env(safe-area-inset-bottom));
+    left: 5%;
+    right: 5%;
+  }
+  .walkTouch > span {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    text-shadow:
+      0 1px 4px #000,
+      1px 1px 2px #000;
+    white-space: nowrap;
+    font-size: 14px;
+  }
+  .walkStick {
+    width: clamp(98px, 26vmin, 136px);
+    aspect-ratio: 1;
+    border: 2px solid #ffffffbf;
+    border-radius: 100%;
+    display: grid;
+    place-items: center;
+    background: #14253670;
+    box-shadow: inset 0 0 22px #10233e7a;
+  }
+  .walkStick span {
+    width: 42%;
+    aspect-ratio: 1;
+    border-radius: 100%;
+    background: #fffdf4e8;
+    box-shadow: 0 2px 6px #0005;
+    pointer-events: none;
+  }
+  .walkActions {
+    display: flex;
+    gap: 10px;
+  }
+  .walkActions button {
+    border-radius: 50%;
+    width: 60px;
+    height: 60px;
+    flex-direction: column;
+    font-size: 13px;
+    gap: 0;
+  }
+  .walkActions button:active {
+    background: #2c4761;
+  }
+}
+@media (max-width: 520px) {
+  .walkActions {
+    flex-direction: column;
+  }
+  .walkTouch > span {
+    bottom: 4px;
+    font-size: 12px;
+  }
+  .walkBar {
+    font-size: 14px;
+  }
+  .walkPlace {
+    padding: 5px 7px;
+  }
+}
+@media (max-width: 380px), (max-height: 385px) {
+  .walkTouch > span {
+    display: none;
+  }
+}

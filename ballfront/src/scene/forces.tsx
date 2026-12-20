@@ -9,7 +9,9 @@ import {
   DodecahedronGeometry,
   MeshBasicMaterial,
 } from 'three'
-import type { Entity, Game, SceneProps, Shot } from '../contract'
+import type { Walk } from './walk'
+import { groundRegion } from './walkground'
+import type { Entity, Game, Point, SceneProps, Shot } from '../contract'
 import { stats } from '../balance'
 import { regions } from '../atlas'
 import { displayHeight, separate, poseFor, visualStacks, isLand, type Pose } from './spacing'
@@ -18,6 +20,8 @@ import { GROUND, locate, type View } from './camera'
 import { paintHUD, type Hit } from './labels'
 export type { Hit } from './labels'
 type Props = {
+  walk?: Walk
+  avatar?: Point
   view: View
   props: SceneProps
   hits: RefObject<Hit[]>
@@ -228,7 +232,7 @@ function Salvos({ game }: { game?: Game }) {
   })
   return <primitive object={particles} />
 }
-export function Forces({ view, props, hits, overlay }: Props) {
+export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
   const poses = useMemo(() => new Map<number, Pose>(), [])
   const [roster, setRoster] = useState<number[]>([])
   const models = useMemo(() => new Set(roster), [roster])
@@ -249,8 +253,38 @@ export function Forces({ view, props, hits, overlay }: Props) {
     }
     if (t - tick.list > 0.17) {
       tick.list = t
-      const next = vignetteCandidates(view, props, poses)
+      const next = walk
+        ? Array.from(poses.values())
+            .map((p) => ({
+              id: p.entity.id,
+              distance: Math.hypot(p.x - walk.pose.x, p.y - walk.pose.y),
+            }))
+            .filter((p) => p.distance < 21)
+            .sort((a, b) => a.distance - b.distance)
+            .slice(0, [10, 18, 28, 42][props.quality])
+            .map((p) => p.id)
+        : vignetteCandidates(view, props, poses)
       if (next.length !== models.size || next.some((id) => !models.has(id))) setRoster(next)
+    }
+    if (walk) {
+      // A garrison shares the city anchor. Offset its miniature on the board
+      // so it does not hide the buildings. This does not move the real army.
+      hits.current.length = 0
+      for (const id of models) {
+        const p = poses.get(id)
+        if (!p) continue
+        p.render.x = p.x
+        p.render.y = p.y
+        const city = regions[p.entity.region]
+        const land = isLand(p.entity)
+        if (land && city.city && !moving(p.entity) && Math.hypot(p.x - city.x, p.y - city.y) < 0.65) {
+          const offset = { x: city.x - (city.capital ? 1.1 : 0.72), y: city.y + 0.45 }
+          const tile = groundRegion(offset)
+          if (tile !== undefined && regions[tile].home === city.home) Object.assign(p.render, offset)
+        }
+        p.size = land ? (p.members.length > 1 ? 0.8 : 0.5) : 0.68
+      }
+      return
     }
     separate(poses, view, models)
     if (!overlay.current) return
@@ -269,7 +303,7 @@ export function Forces({ view, props, hits, overlay }: Props) {
     if (key === tick.camera && t - tick.hud < 1 / rate) return
     tick.hud = t
     tick.camera = key
-    paintHUD(overlay.current, props, view, hits.current, poses, models, t)
+    paintHUD(overlay.current, props, view, hits.current, poses, models, t, avatar)
   }, -1)
   return (
     <>
@@ -286,7 +320,7 @@ export function Forces({ view, props, hits, overlay }: Props) {
               view={view}
               g={game}
               level={level}
-              high={props.quality > 0 && view.zoom > 39}
+              high={props.quality > 0 && (!!walk || view.zoom > 39)}
             />
           )
         })}

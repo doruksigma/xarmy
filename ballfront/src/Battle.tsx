@@ -34,6 +34,8 @@ import {
   X,
 } from 'lucide-react'
 import Scene from './Scene'
+import { WalkButton, WalkControls } from './WalkControls'
+import { newWalk, stopWalk } from './scene/walk'
 import CountrySwitch from './CountrySwitch'
 import { Icon, Dialog, Flag, SettingsView } from './Base'
 import { Army, CommandDeck } from './Command'
@@ -156,6 +158,10 @@ export default function Battle({ game: g, country, room }: Campaign) {
   const [read, seen] = useState(0),
     [guide, teach] = useState(tutorial),
     [settings, setup] = useState(false)
+  const walker = useMemo(() => newWalk(capital), [capital])
+  const [walking, setWalking] = useState(false)
+  const finished = !!g.winners?.length || (me.fallen && !g.settlements.some(s => s.loser === country))
+  const blocked = !!(menu || paused || finished || !connected)
   const groups = useMemo(() => stacks(g, country), [g.units, country])
   const membership = new Set(chosen)
   // A named command may cover only part of a city's visible stack. Keep the
@@ -167,7 +173,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
   const selectedGroups =
     squad === undefined ? markers : markers.map((row) => row.filter((u) => u.squad === squad))
   const allIds = selectedGroups.flatMap((row) => row.map((u) => u.id))
-  const showDeck = groups.length > 0 && !panel && !target
+  const showDeck = !walking && groups.length > 0 && !panel && !target
   const hasTroops = troopIds.length > 0 && showDeck
   // Keep the real IDs selected during a frontier deployment, even while
   // awaiting the frame in which one city marker becomes several soldiers.
@@ -214,6 +220,27 @@ export default function Battle({ game: g, country, room }: Campaign) {
     setTarget(undefined)
     pop(false)
   }
+  function toggleWalk() {
+    if (blocked) return
+    if (walking) {
+      stopWalk(walker)
+      walker.vertical = walker.pose.jump = 0
+      go({x: walker.pose.x, y: walker.pose.y, key: performance.now()})
+    } else {
+      clear()
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    }
+    setWalking(!walking)
+  }
+  function homeView() {
+    if (!walking) focusRegion(capital)
+    else {
+      const reset = newWalk(capital)
+      // The WebGL model holds the same mutable pose across renders.
+      Object.assign(walker.pose, reset.pose)
+      Object.assign(walker, reset, {pose: walker.pose})
+    }
+  }
   function choose(selection: number[]) {
     clear()
     const x = g.units.find((u) => u.id === selection[0])
@@ -250,18 +277,27 @@ export default function Battle({ game: g, country, room }: Campaign) {
     function key(e: KeyboardEvent) {
       if (e.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName))
         return
+      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return
+      if (e.code === 'KeyV' && !document.querySelector('.shade')) {
+        toggleWalk()
+        return
+      }
       if (e.key === 'Escape') {
+        if (walking && !blocked) {
+          toggleWalk()
+          return
+        }
         if (document.querySelector('.deck ~ .shade')) {
           ;(document.querySelector('.deck ~ .shade header button') as HTMLButtonElement)?.click()
           return
         }
         dialog(!(menu || paused))
       }
-      if (e.code === 'KeyF') focusRegion(capital)
+      if (e.code === 'KeyF' && !blocked) homeView()
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [menu, paused, capital])
+  }, [menu, paused, capital, walking, blocked])
   const members = squad === undefined ? undefined : allIds
   function deploy(region?: number, border?: string) {
     if (!hasTroops) return
@@ -410,13 +446,17 @@ export default function Battle({ game: g, country, room }: Campaign) {
       <Scene
         game={g}
         mode="play"
+        walker={walker}
+        walking={walking}
+        blocked={blocked}
+        onWalk={toggleWalk}
         lang={lang}
         quality={quality}
         country={country}
         layer={layer}
         pickingRegion={aim === 'move' || !!target}
         unitIds={hasTroops ? allIds : ids}
-        selected={selected}
+        selected={walking ? undefined : selected}
         onRegion={point}
         onUnit={unit}
         onCommander={() => {}}
@@ -426,7 +466,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
         onCamera={(v) => locate((old) => (old && Math.hypot(old.x - v.x, old.y - v.y) < 0.02 ? old : v))}
       />
       <header className="glass hud">
-        <button onClick={() => focusRegion(capital)}>
+        <button onClick={homeView}>
           <Flag id={country} />
           {home[lang]}
         </button>
@@ -461,6 +501,8 @@ export default function Battle({ game: g, country, room }: Campaign) {
           <Menu />
         </Icon>
       </header>
+      {walking && !blocked && <WalkControls walk={walker} leave={toggleWalk} lang={lang} game={g} />}
+      {!walking && <>
       <nav className="rail glass">
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map((k) => {
           const Glyph = tabs[k]
@@ -537,6 +579,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
       </div>
       {!panel && !menu && (
         <div className="ticker">
+          {!instruction && !hasTroops && !guide && <WalkButton lang={lang} enter={toggleWalk} />}
           {guide && (
             <button onClick={() => teach(false)}>
               <GraduationCap />
@@ -755,6 +798,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
           all={() => choose(groups.map((row) => row[0].id))}
         />
       )}
+      </>}
       {(menu || paused) && !g.winners && (
         <Dialog title={settings ? t('Ayarlar', 'Settings') : room.name} close={() => dialog(false)}>
           {settings ? (
@@ -800,7 +844,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
           )}
         </Dialog>
       )}
-      {(!!g.winners?.length || (me.fallen && !g.settlements.some((s) => s.loser === country))) && (
+      {finished && (
         <Report game={g} country={country} lang={lang} exit={exit} />
       )}
       {!connected && <div className="shade">{t('Yeniden bağlanılıyor…', 'Reconnecting…')}</div>}

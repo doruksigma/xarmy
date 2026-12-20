@@ -1,36 +1,58 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { NoToneMapping, type OrthographicCamera } from 'three'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { NoToneMapping, PerspectiveCamera, type Mesh, type OrthographicCamera } from 'three'
 import { regions } from './atlas'
 import type { Point, SceneProps } from './contract'
 import { reachable } from './ground-routes'
 import { isLand } from './scene/spacing'
 import { Board, frontiers, nearestBorder } from './scene/board'
-import { bindControls, cameraTick, unproject, viewState } from './scene/camera'
+import { bindControls, cameraTick, GROUND, locate, unproject, viewState } from './scene/camera'
 import { Parade } from './scene/hero'
-import { inside, Landmarks } from './scene/landmarks'
+import { Landmarks } from './scene/landmarks'
 import { Ocean } from './scene/ocean'
 import { useSurface } from './scene/surface'
 import { Forces, type Hit } from './scene/forces'
+import { WalkerModel } from './scene/WalkerModel'
+import { bindWalk, followWalker, stepWalker, type Walk } from './scene/walk'
+import { groundRegion as tile } from './scene/walkground'
 
-const bounds = regions.map((r) => ({
-  x0: Math.min(...r.polygon.map((p) => p.x)),
-  x1: Math.max(...r.polygon.map((p) => p.x)),
-  y0: Math.min(...r.polygon.map((p) => p.y)),
-  y1: Math.max(...r.polygon.map((p) => p.y)),
-}))
-function tile(p: Point) {
-  for (let i = 0; i < bounds.length; i++) {
-    const b = bounds[i]
-    if (p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1 && inside(p, regions[i].polygon)) return i
-  }
-  return undefined
+type MapProps = SceneProps & {
+  walker?: Walk
+  walking?: boolean
+  blocked?: boolean
+  onWalk?: () => void
 }
-function BoardGame({ props, overlay }: { props: SceneProps; overlay: RefObject<HTMLCanvasElement | null> }) {
+function Destination({ walker }: { walker: Walk }) {
+  const ring = useRef<Mesh>(null!)
+  useFrame(({ clock }) => {
+    const goal = walker.destination
+    ring.current.visible = !!goal
+    if (!goal) return
+    ring.current.position.set(goal.x, GROUND + 0.026, goal.y)
+    ring.current.scale.setScalar(1 + 0.09 * Math.sin(7 * clock.elapsedTime))
+  })
+  return (
+    <mesh ref={ring} rotation-x={-Math.PI / 2}>
+      <ringGeometry args={[0.16, 0.21, 36]} />
+      <meshBasicMaterial color="#ffec95" />
+    </mesh>
+  )
+}
+function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTMLCanvasElement | null> }) {
   const view = useMemo(viewState, [])
   const surface = useSurface(props.quality, props.mode === 'menu')
   const canvas = useThree((s) => s.gl.domElement)
   const g = props.game
+  const { walker, walking, blocked } = props
+  const set = useThree((s) => s.set)
+  const get = useThree((s) => s.get)
+  const follow = useMemo(() => new PerspectiveCamera(52, 1, 0.055, 68), [])
+  useLayoutEffect(() => {
+    if (!walking) return
+    const previous = get().camera
+    set({ camera: follow })
+    return () => set({ camera: previous })
+  }, [walking, follow, set, get])
   const frontier = useMemo(() => {
     if (!g || !props.unitIds?.length || props.pickingRegion) return []
     const selected = new Set(props.unitIds)
@@ -53,7 +75,11 @@ function BoardGame({ props, overlay }: { props: SceneProps; overlay: RefObject<H
   const hot = useRef({ props, frontier })
   hot.current = { props, frontier }
   useEffect(() => {
-    if (props.mode === 'menu') return
+    if (props.mode === 'menu' || blocked) return
+    if (walking && walker) {
+      setHover(undefined)
+      return bindWalk(canvas, walker, follow)
+    }
     function click(p: Point, touch: boolean) {
       const { props: state, frontier: edges } = hot.current
       if (state.mode === 'play') {
@@ -65,6 +91,14 @@ function BoardGame({ props, overlay }: { props: SceneProps; overlay: RefObject<H
           if (d < Math.max(candidate.radius, touch ? 19 : 9) && d < best) {
             best = d
             hit = candidate
+          }
+        }
+        if (!hit && state.walker && !state.pickingRegion && !state.unitIds?.length && view.zoom >= 14) {
+          const { x, y } = state.walker.pose
+          const projected = locate(x, y, view, GROUND + state.walker.pose.elevation + 0.5)
+          if (Math.hypot(projected.x - p.x, projected.y - p.y) < Math.max(touch ? 20 : 11, view.zoom * 0.4)) {
+            state.onWalk?.()
+            return
           }
         }
         const id = tile(unproject(p, view))
@@ -112,8 +146,19 @@ function BoardGame({ props, overlay }: { props: SceneProps; overlay: RefObject<H
         canvas.style.cursor = id !== undefined ? 'pointer' : 'grab'
       },
     )
-  }, [props.mode, view, canvas])
+  }, [props.mode, view, canvas, walker, walking, blocked, follow])
+  useFrame((_, dt) => {
+    if (walking && walker && !blocked) stepWalker(walker, dt)
+  }, -5)
   useFrame(({ camera, size, clock }, dt) => {
+    if (walking && walker) {
+      followWalker(walker, follow, size.width / size.height)
+      if (clock.elapsedTime - view.reported > 0.1) {
+        view.reported = clock.elapsedTime
+        props.onCamera?.({ x: walker.pose.x, y: walker.pose.y })
+      }
+      return
+    }
     cameraTick(
       view,
       props,
@@ -126,22 +171,32 @@ function BoardGame({ props, overlay }: { props: SceneProps; overlay: RefObject<H
   }, -3)
   return (
     <>
-      <color attach="background" args={['#287e9b']} />
+      <color attach="background" args={[walking ? '#c9e2ed' : '#287e9b']} />
+      {walking && <fog attach="fog" args={['#c9e2ed', 7, 35]} />}
+      {walker && <WalkerModel pose={walker.pose} map={walking ? undefined : view} />}
+      {walker && walking && <Destination walker={walker} />}
       <hemisphereLight args={['#e3f2ff', '#939dc1', 1.65]} />
       <directionalLight position={[-6, 8, 4]} color="#ffebc8" intensity={2.55} />
       <directionalLight position={[4, 3, -5]} color="#ffe6a8" intensity={1.88} />
       <Ocean surface={surface} />
       <Board surface={surface} props={props} front={frontier} hovered={hover} />
-      <Landmarks quality={props.quality} game={g} />
+      <Landmarks avatar={walker?.pose} quality={props.quality} game={g} />
       {props.mode === 'menu' ? (
         <Parade v={view} country={props.country} />
       ) : (
-        <Forces view={view} props={props} hits={hits} overlay={overlay} />
+        <Forces
+          avatar={walker?.pose}
+          walk={walking ? walker : undefined}
+          view={view}
+          props={props}
+          hits={hits}
+          overlay={overlay}
+        />
       )}
     </>
   )
 }
-export default function Scene(props: SceneProps) {
+export default function Scene(props: MapProps) {
   const overlay = useRef<HTMLCanvasElement>(null)
   return (
     <div
@@ -170,7 +225,7 @@ export default function Scene(props: SceneProps) {
       >
         <BoardGame props={props} overlay={overlay} />
       </Canvas>
-      {props.mode !== 'menu' && (
+      {props.mode !== 'menu' && !props.walking && (
         <canvas
           aria-hidden
           ref={overlay}

@@ -5,6 +5,7 @@ import {
   LinearFilter,
   LinearMipmapLinearFilter,
   RepeatWrapping,
+  PerspectiveCamera,
   TextureLoader,
   Vector2,
   type Texture,
@@ -105,7 +106,12 @@ export function useSurface(quality: number, menu: boolean) {
   const still = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), [])
   useFrame(({ clock, camera }) => {
     uniforms.drift.value = still.matches ? 0 : clock.elapsedTime
-    uniforms.detailLevel.value = quality === 0 ? 0 : Math.min(1, Math.max(0, (camera.zoom - 9) / 16))
+    uniforms.detailLevel.value =
+      quality === 0
+        ? 0
+        : camera instanceof PerspectiveCamera
+          ? 1
+          : Math.min(1, Math.max(0, (camera.zoom - 9) / 16))
     uniforms.page.value = +menu
   })
   return uniforms
@@ -119,7 +125,7 @@ export const terrainVertex = `
     vPoint = position.xz;
     vTint = color;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
-    vClip = gl_Position.xy;
+    vClip = gl_Position.xy / gl_Position.w;
   }
 `
 
@@ -142,7 +148,9 @@ export const surfaceCommon = `
     col *= mix(shade, light, sun);
     // Small shafts of warm, raking light and a cool horizon on the title.
     float haze = page * smoothstep(.12,1.,clip.y);
-    return mix(col,vec3(.78,.846,.9),haze * .24);
+    col = mix(col,vec3(.78,.846,.9),haze * .24);
+    // Orthographic clip w is 1. In perspective, soften the map into the horizon.
+    return mix(col, vec3(.584,.761,.847), smoothstep(7.,35.,1. / gl_FragCoord.w));
   }
 `
 

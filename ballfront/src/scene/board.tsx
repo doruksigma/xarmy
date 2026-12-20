@@ -1,6 +1,14 @@
 import { useMemo, useLayoutEffect, useEffect } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, ShapeUtils, Vector2 } from 'three'
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DoubleSide,
+  PerspectiveCamera,
+  ShapeUtils,
+  Vector2,
+} from 'three'
 import { regions, nation, borders, rivers } from '../atlas'
 import type { Border, Point, SceneProps } from '../contract'
 import { boardVisibility } from './culling'
@@ -123,7 +131,7 @@ const strokeFragment = `
 varying vec3 vColor;
 uniform float opacity;
 void main(){
-  gl_FragColor=vec4(vColor,opacity);
+  gl_FragColor=vec4(vColor,opacity * (1. - smoothstep(7., 32., 1. / gl_FragCoord.w)));
   #include <colorspace_fragment>
 }
 `
@@ -134,7 +142,7 @@ function Ink({ stroke, opacity, order }: { stroke: Stroke; opacity: number; orde
   )
   const shader = useMemo(() => ({ uniforms }), [uniforms])
   useFrame(({ camera, clock }) => {
-    uniforms.pixel.value = 0.77 / camera.zoom + 0.023
+    uniforms.pixel.value = camera instanceof PerspectiveCamera ? 0.023 : 0.77 / camera.zoom + 0.023
     uniforms.time.value = clock.elapsedTime
   })
   return (
