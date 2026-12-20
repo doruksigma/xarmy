@@ -547,6 +547,18 @@ button.gold:enabled:hover {
   padding: 17px;
   gap: 14px;
 }
+.countrySearch {
+  display: flex;
+  gap: 6px;
+}
+.countrySearch input {
+  flex: 1;
+  min-width: 0;
+}
+.countrySearch select {
+  padding-inline: 6px;
+  max-width: 48%;
+}
 .nations {
   overflow: auto;
   flex: auto;

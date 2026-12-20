@@ -59,9 +59,11 @@ export function menuComposition(v: View) {
   }
 }
 function minZoom(v: View) {
+  if (v.mode === 'play') return Math.min(v.sw, v.sh) * 0.72 / Math.hypot(width, height)
   return Math.max(2.35, Math.min(v.sw / (width * 0.84), v.sh / (height * 0.72)))
 }
 function maxZoom(v: View) {
+  if (v.mode === 'play') return Math.max(150, v.sh * 0.8)
   return Math.max(115, v.sh / 4.5)
 }
 function confine(v: View) {

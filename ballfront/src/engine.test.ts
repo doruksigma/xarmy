@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { nation, nations, regions } from './atlas'
-import { config, stats } from './balance'
+import { aiProfiles, config, stats } from './balance'
 import type { Command, Deal, Game, Treaty } from './contract'
 import { command, createGame, step } from './engine'
 import { allied, atWar, canPass, checkVictory, conquer, stepDiplomacy } from './diplomacy'
@@ -263,6 +263,7 @@ test('an unoccupied seat spends real funds, assigns troops, initiates diplomacy 
     c = g.countries[tr]
   delete g.players[tr]
   const issued: Command[] = [],
+    opening = c.money,
     human = g.countries[de].money
   const run = () =>
     aiStep(g, 0.2, (game, id, cmd) => {
@@ -280,7 +281,7 @@ test('an unoccupied seat spends real funds, assigns troops, initiates diplomacy 
       issued.some((c) => c.type === type),
       type,
     )
-  assert.ok(c.money < 2500 && c.money >= 0)
+  assert.ok(c.money < opening && c.money >= 0)
   assert.equal(g.countries[de].money, human)
   assert.ok(g.commanders.every((c) => g.units.filter((u) => u.commander === c.id).length <= config.capacity))
   g.players[tr] = 'test'
@@ -300,8 +301,8 @@ test('an island AI launches a real port-to-coast expedition against an opponent 
   const commander = g.commanders.find((c) => c.owner === owner)!
   const start = commander.region
   g.wars.push([owner, enemy])
-  g.elapsed = 7
-  aiStep(g, 7, command)
+  g.elapsed = aiProfiles[g.difficulty].period
+  aiStep(g, g.elapsed, command)
   const trip = commander.voyage
   assert.ok(trip && !trip.embarked)
   assert.equal(commander.region, start)
@@ -320,8 +321,8 @@ test('the AI repairs an airfield and resumes a paid batch after a bombing', () =
   stepEconomy(g, 1)
   assert.equal(job.remaining, job.duration)
   assert.equal(jobState(g, tr, job), 'blocked')
-  g.elapsed = 7
-  aiStep(g, 7, command)
+  g.elapsed = aiProfiles[g.difficulty].period
+  aiStep(g, g.elapsed, command)
   assert.equal(g.provinces[city].build.airfield, 1)
   stepEconomy(g, 1)
   assert.equal(job.remaining, job.duration - 1)

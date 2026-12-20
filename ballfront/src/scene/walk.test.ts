@@ -1,13 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { PerspectiveCamera, Vector2, Vector3 } from 'three'
-import { nation, regions } from '../atlas'
+import { height, nation, regions, width } from '../atlas'
 import { dist } from '../ground-routes'
 import { bindControls, GROUND, viewState } from './camera'
 import {
   RUN_SPEED,
   WALKER_SIZE,
   WALK_SPEED,
+  firstPerson,
+  viewDepth,
   bindMovement,
   bindWalk,
   zoomWalker,
@@ -123,7 +125,7 @@ test('map stick and keyboard share the current map heading and track only active
   assert.ok(Math.abs(w.pose.x - x) < 1e-6 && w.pose.y < y)
   assert.equal(v.tx, w.pose.x)
   assert.equal(v.ty, w.pose.y)
-  assert.ok(v.tz > 14)
+  assert.equal(v.tz, 8, 'movement must preserve the chosen map zoom')
   assert.equal(w.azimuth, 0)
   const still = { tx: v.tx, ty: v.ty }
   v.drag = true
@@ -200,7 +202,7 @@ test('returning to the map keeps the avatar above a tall army deck, including af
 test('the initial third-person camera sees the horizon and keeps the avatar above mobile controls', () => {
   const w = start()
   const camera = new PerspectiveCamera(52, 1, 0.055, 68)
-  for (const scale of [1, 0.05, 20]) {
+  for (const scale of [1, 1.5, 0.7]) {
     zoomWalker(w, scale)
     for (let frame = 0; frame < 60; frame++) stepWalker(w, 1 / 60)
     followWalker(w, camera, 568 / 320)
@@ -429,4 +431,61 @@ test('tap to walk on water intersects the sea surface below the shore', () => {
   camera.updateMatrixWorld()
   const point = walkTarget(camera, new Vector2(0, 0))
   assert.ok(point && dist(point, sea) < 1e-5)
+})
+
+test('zoom runs from the eyes to a selectable whole map and back without moving the avatar', () => {
+  const w = start()
+  const origin = { ...w.pose }
+  const camera = new PerspectiveCamera(52, 1, 0.055, 68)
+  function settle(factor: number) {
+    zoomWalker(w, factor)
+    for (let frame = 0; frame < 90; frame++) stepWalker(w, 1 / 60)
+    followWalker(w, camera, 844 / 390)
+  }
+  settle(0.0001)
+  assert.ok(firstPerson(camera))
+  assert.ok(camera.zoom > 2)
+  assert.ok(camera.position.y > GROUND + WALKER_SIZE * 0.8)
+  assert.ok(Math.abs(camera.position.x - origin.x) < 1e-6)
+  assert.ok(Math.abs(camera.position.z - origin.y) < 1e-6)
+  settle(1e4)
+  assert.ok(!firstPerson(camera) && viewDepth(camera) > 200)
+  assert.ok(camera.far > viewDepth(camera) + width)
+  for (const angle of [0, 1.24, -Math.PI / 2]) {
+    w.azimuth = angle
+    followWalker(w, camera, 844 / 390)
+    for (const x of [0, width])
+      for (const y of [0, height]) {
+        const ndc = new Vector3(x, 0, y).project(camera)
+        assert.ok(Math.abs(ndc.x) < 1 && Math.abs(ndc.y) < 1 && Math.abs(ndc.z) < 1)
+      }
+    for (const id of [nation.turkey.capital, nation.germany.capital, nation.france.capital]) {
+      const region = regions[id]
+      const projected = new Vector3(region.x, GROUND, region.y).project(camera)
+      const target = walkTarget(camera, new Vector2(projected.x, projected.y))
+      assert.ok(target && dist(target, region) < 1e-5)
+    }
+  }
+  settle(start().distance / w.distance)
+  assert.ok(!firstPerson(camera))
+  assert.ok(Math.abs(w.distance - start().distance) < 1e-6)
+  assert.deepEqual(w.pose, origin)
+})
+
+test('sprinting covers the map quickly without sailing past taps or crossing the atlas edge', () => {
+  const w = start()
+  w.sprint = true
+  w.keys.add('KeyA')
+  const from = w.pose.x
+  for (let i = 0; i < 30; i++) stepWalker(w, 1 / 30)
+  assert.ok(from - w.pose.x > 30)
+  for (let i = 0; i < 90; i++) stepWalker(w, 0.1)
+  assert.ok(w.pose.x >= 0 && w.pose.x < 0.1)
+  w.keys.clear()
+  const point = { x: 3.26, y: w.pose.y }
+  w.destination = point
+  stepWalker(w, 0.1)
+  stepWalker(w, 0.1)
+  assert.equal(dist(w.pose, point), 0)
+  assert.equal(w.destination, undefined)
 })

@@ -23,6 +23,7 @@ import { GROUND } from './camera'
 import { contains } from '../ground-routes'
 import { groundRegion } from './walkground'
 import { overWater } from './walk'
+import { pixelsPerUnit } from './surface'
 import type { WalkerPose } from './WalkerModel'
 
 // One object per tile would make even a zoomed-out view prohibitively
@@ -486,9 +487,9 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
     [buildings, smoke],
   )
   const basis = useMemo(() => new Object3D(), [])
-  useFrame(({ clock, camera }) => {
-    const zoom = camera instanceof PerspectiveCamera ? 120 : camera.zoom
-    if (scenery.streets) scenery.streets.visible = camera instanceof PerspectiveCamera
+  useFrame(({ clock, camera, size }) => {
+    const zoom = pixelsPerUnit(camera, size.height)
+    if (scenery.streets) scenery.streets.visible = camera instanceof PerspectiveCamera && zoom > 25
     scenery.fine.visible = quality > 0 && zoom > 15
     scenery.main.visible = zoom > 6
     buildings.group.visible = zoom > 11

@@ -1,6 +1,6 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { NoToneMapping, PerspectiveCamera, Vector2, type Mesh, type OrthographicCamera } from 'three'
+import { Fog, NoToneMapping, PerspectiveCamera, Vector2, type Mesh, type OrthographicCamera } from 'three'
 import { regions } from './atlas'
 import type { Point, SceneProps } from './contract'
 import { reachable } from './ground-routes'
@@ -15,7 +15,8 @@ import { useSurface } from './scene/surface'
 import { Forces, type Hit } from './scene/forces'
 import { WalkerModel } from './scene/WalkerModel'
 import {
-  WALKER_SIZE,
+  mapWalkerSize,
+  viewDepth,
   overWater,
   bindMovement,
   bindWalk,
@@ -56,6 +57,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
   const { walker, walking, blocked } = props
   const set = useThree((s) => s.set)
   const get = useThree((s) => s.get)
+  const fog = useMemo(() => new Fog('#c9e2ed', 7, 35), [])
   const follow = useMemo(() => new PerspectiveCamera(52, 1, 0.055, 68), [])
   useLayoutEffect(() => {
     if (!walking) return
@@ -121,8 +123,12 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
         if (!ground) return true
         const id = tile(ground)
         if (id === undefined) return true
-        const distance = Math.hypot(ground.x - follow.position.x, ground.y - follow.position.z)
-        const radius = Math.min(0.45, ((touch ? 20 : 10) * distance) / canvas.clientHeight)
+        const distance = Math.hypot(
+          ground.x - follow.position.x,
+          ground.y - follow.position.z,
+          follow.position.y - GROUND,
+        )
+        const radius = Math.min(1.6, ((touch ? 20 : 10) * distance) / (canvas.clientHeight * follow.zoom))
         const border = closestEdge(ground, edges, radius)
         if (border) state.onRegion(border.region, border.country)
         else state.onRegion(id)
@@ -155,11 +161,11 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
             x,
             y,
             view,
-            GROUND + state.walker.pose.elevation + state.walker.pose.jump + WALKER_SIZE * 0.5,
+            GROUND + state.walker.pose.elevation + state.walker.pose.jump + mapWalkerSize(view) * 0.5,
           )
           if (
             Math.hypot(projected.x - p.x, projected.y - p.y) <
-            Math.max(touch ? 20 : 11, view.zoom * WALKER_SIZE * 0.4)
+            Math.max(touch ? 20 : 11, view.zoom * mapWalkerSize(view) * 0.4)
           ) {
             state.onWalk()
             return
@@ -217,6 +223,9 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
   useFrame(({ camera, size, clock }, dt) => {
     if (walking && walker) {
       followWalker(walker, follow, size.width / size.height)
+      const depth = viewDepth(follow)
+      fog.near = Math.max(7, depth * 1.48)
+      fog.far = Math.max(35, depth * 2.5 + 15)
       return
     }
     cameraTick(
@@ -232,7 +241,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
   return (
     <>
       <color attach="background" args={[walking ? '#c9e2ed' : '#287e9b']} />
-      {walking && <fog attach="fog" args={['#c9e2ed', 7, 35]} />}
+      {walking && <primitive attach="fog" object={fog} />}
       {walking && <Sky surface={surface} />}
       {walker && <WalkerModel pose={walker.pose} map={walking ? undefined : view} />}
       {walker && walking && <Destination walker={walker} />}

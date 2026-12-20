@@ -31,6 +31,7 @@ export const action = z.discriminatedUnion('type', [
       .min(1)
       .refine((a) => new Set(a).size === a.length),
     members: ids.optional(),
+    squad: id.optional(),
     merge: z.boolean().optional(),
     order: z.enum(['move', 'attack', 'advance', 'stop', 'defend', 'retreat', 'guard']),
     region: region.optional(),

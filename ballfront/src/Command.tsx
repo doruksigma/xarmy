@@ -8,7 +8,6 @@ import {
   CheckCheck,
   Crosshair,
   Footprints,
-  ChevronUp,
   Pencil,
   Plus,
   Ellipsis,
@@ -27,7 +26,7 @@ import {
 } from 'lucide-react'
 import { Portrait, flagURL } from './Models'
 import { Icon } from './Base'
-import { regions, provinceLabel } from './atlas'
+import { nation, regions, provinceLabel } from './atlas'
 import { stats, config } from './balance'
 import { send } from './store'
 import { land, type Order, type Unit, type Game } from './contract'
@@ -134,6 +133,7 @@ type DeckProps = Common &
     selectedGroups: Unit[][]
     pickBall: (head: number) => void
     chooseSquad: (id: number, region: number) => void
+    squadOrder: (id: number, action: 'guard' | 'attack', border?: string) => void
     squad?: number
     merge?: () => void
     fullStack: boolean
@@ -480,6 +480,121 @@ function SquadPanel({
     </section>
   )
 }
+type CardsProps = Pick<DeckProps, 'game' | 'country' | 'lang' | 'squad' | 'chooseSquad' | 'squadOrder'> & {
+  squads: Map<number, Squad>
+  done: () => void
+}
+
+function CommanderCards({ game, country, lang, squad, chooseSquad, squadOrder, squads, done }: CardsProps) {
+  const t = tr(lang)
+  const strip = useRef<HTMLDivElement>(null)
+  const leaders = useMemo(() => new Map(game.commanders.map((c) => [c.id, c])), [game.commanders])
+  const orders = game.countries[country].squadOrders
+  useLayoutEffect(() => {
+    const container = strip.current
+    const current = container?.querySelector<HTMLElement>('.squadTile[data-selected]')
+    if (!container || !current) return
+    const left = current.offsetLeft - container.scrollLeft
+    if (left < 0) container.scrollLeft += left
+    else if (left + current.offsetWidth > container.clientWidth) {
+      container.scrollLeft += left + current.offsetWidth - container.clientWidth
+    }
+  }, [squad, squads.size])
+  return (
+    <div
+      className="squadStrip"
+      ref={strip}
+      role="group"
+      aria-label={t('Komutan emirleri', 'Commander orders')}
+      onWheel={(event) => {
+        if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY
+      }}
+    >
+      {Array.from(squads, ([id, row]) => {
+        // A squad may be spread across several borders. Only pin a specific
+        // flag when a single frontier is assigned. Older matches have only
+        // the temporary formation orders, not a standing squad directive.
+        const plan = orders?.[id]
+        const lead = leaders.get(row.units[0]?.commander ?? -1)
+        const shared =
+          lead &&
+          row.units.every((u) => {
+            const c = leaders.get(u.commander ?? -1)
+            return c?.order === lead.order && c.border === lead.border
+          })
+            ? lead
+            : undefined
+        const current = plan ?? shared
+        const guarded = current?.order === 'guard' || current?.order === 'defend'
+        const attacking = current?.order === 'attack' || current?.order === 'advance'
+        const border =
+          (guarded || attacking) && current?.border && nation[current.border] ? current.border : undefined
+        const flag = border ?? country
+        const target = border ? nation[border][lang] : t('Sınır seç', 'Choose border')
+        const number = row.name.match(/^(\d+)\. Ordu$/)?.[1]
+        const short = number ? number.padStart(2, '0') : row.name.slice(0, 2).toLocaleUpperCase(lang)
+        const name = number && lang === 'en' ? 'Army ' + number : row.name
+        const title = name + ' · ' + row.size + '/' + config.capacity + ' · ' + nation[flag][lang]
+        const defend = name + ' · ' + label('defend', lang) + ' · ' + target
+        const attack = name + ' · ' + label('attack', lang) + ' · ' + target
+        const disabled = !row.units.length
+        const dispatch = (action: 'attack' | 'guard') => {
+          done()
+          squadOrder(id, action, border)
+        }
+        return (
+          <div
+            key={id}
+            className="squadTile"
+            data-squad={id}
+            data-selected={id === squad || undefined}
+            data-border={border}
+            data-order={current?.order}
+            role="group"
+            aria-label={title}
+          >
+            <button
+              className="squadSelect"
+              aria-pressed={squad === id}
+              disabled={disabled}
+              aria-label={title}
+              title={title}
+              onClick={() => {
+                done()
+                chooseSquad(id, row.units[0].region)
+              }}
+            >
+              <b>{short}</b>
+              <img className="flag" src={flagURL(flag)} alt={nation[flag][lang]} draggable={false} />
+              <strong>{row.size}</strong>
+            </button>
+            <button
+              className="squadGuard"
+              disabled={disabled}
+              title={defend}
+              aria-label={defend}
+              aria-pressed={guarded}
+              onClick={() => dispatch('guard')}
+            >
+              <ShieldCheck />
+            </button>
+            <button
+              className="squadAttack"
+              disabled={disabled}
+              title={attack}
+              aria-label={attack}
+              aria-pressed={attacking}
+              onClick={() => dispatch('attack')}
+            >
+              <Swords />
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function CommandDeck({
   framing,
   game,
@@ -489,6 +604,7 @@ export function CommandDeck({
   selectedGroups,
   pickBall,
   chooseSquad,
+  squadOrder,
   squad,
   fullStack,
   merge,
@@ -566,7 +682,6 @@ export function CommandDeck({
   const occupied = new Map<number, number>()
   if (open === 'orders')
     for (const row of groups) occupied.set(row[0].region, (occupied.get(row[0].region) ?? 0) + row.length)
-  const first = squad === undefined ? squads.values().next().value : squads.get(squad)
   const cities =
     n && open === 'orders' ? regions.filter((r) => r.city && game.provinces[r.id].owner === country) : []
   const canSplit = fullStack && n > 1
@@ -588,16 +703,11 @@ export function CommandDeck({
         <div className="miniPortrait">
           <Portrait country={country} />
         </div>
-        <span>
-          {title}
-          <small>
-            {(squads.size === 1 || squad !== undefined) && first
-              ? first.size + '/' + config.capacity
-              : squads.size + t(' ordu', ' armies')}
-          </small>
-        </span>
-        <ChevronUp />
+        <span>{title}</span>
       </button>
+      {!!squads.size && (
+        <CommanderCards {...{ game, country, lang, squad, chooseSquad, squadOrder, squads, done }} />
+      )}
       {n > 0 && (
         <>
           <button

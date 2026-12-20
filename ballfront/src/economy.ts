@@ -6,7 +6,7 @@ import { seaSpawn } from './navy'
 import { notify } from './diplomacy'
 import { arrive } from './stack-physics'
 import { offset } from './ground-front'
-import { assignSquads } from './squads'
+import { assignSquads, retryRecruits } from './squads'
 
 const basicCost: Record<Building, number> = {
   barracks: 160,
@@ -217,6 +217,8 @@ export function stepEconomy(g: Game, dt: number) {
         notify(g, 'Araştırma tamamlandı.', 'Research completed.', id)
       }
     }
+    if (c.waitingRecruits && Math.floor((g.elapsed + 1e-7) / 5) !== Math.floor((g.elapsed - dt + 1e-7) / 5))
+      retryRecruits(g, id)
     if (c.queue.length) production(g, id, c, dt)
   }
   if (g.units.length > firstRecruit) assignSquads(g, firstRecruit)

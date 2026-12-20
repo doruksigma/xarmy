@@ -1,20 +1,14 @@
 import { nation, nations, regions } from './atlas'
-import { config, stats } from './balance'
+import { aiProfiles as profiles, config, stats } from './balance'
 import { land, skills, techs } from './contract'
 import type { Building, Command, Game, Kind, Region, Unit } from './contract'
 import { allied, atWar, opponents } from './diplomacy'
 import { aiNavy } from './navy'
 import { sight } from './vision'
 import { releaseForAI } from './garrison'
+import { reachable } from './ground-routes'
 
 type Action = (cmd: Command) => string | null
-const profiles = {
-  // War preparations and cooldowns use simulation seconds. Military and
-  // diplomatic responses still run every period, even during peacetime.
-  easy: { period: 12, support: 0.45, caution: 1.25, mobilize: 5, grace: 120, cooldown: 120, wars: 2 },
-  normal: { period: 7, support: 0.6, caution: 1, mobilize: 4, grace: 75, cooldown: 80, wars: 3 },
-  hard: { period: 4, support: 0.75, caution: 0.88, mobilize: 3, grace: 45, cooldown: 55, wars: 4 },
-}
 const isGround = (u: Unit) => !u.embarked && (land as readonly Kind[]).includes(u.kind)
 const strength = (u: Unit) => ((stats[u.kind].attack * u.hp) / stats[u.kind].hp) * (0.3 + 0.007 * u.morale)
 const pairwise = (pairs: Game['pacts'], a: string, b: string) =>
@@ -167,11 +161,19 @@ function relations(g: Game, id: string, intel: Intel, round: number, act: Action
 
 function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
   const c = g.countries[id]
+  const profile = profiles[g.difficulty]
   const { home, own, forces } = intel
   const secure = home.filter((r) => !g.provinces[r.id].attacker)
   const center = secure.find((r) => r.capital && r.home === id) ?? secure.find((r) => r.city) ?? secure[0]
   if (!center) return
-  const site = (building: Building) => secure.find((r) => g.provinces[r.id].build[building])
+  const mainland = reachable(g, id, center.id)
+  // Array order is not a supply route: Germany's first barracks is in East
+  // Prussia, behind neutral Poland. Recruit land reserves beside the capital
+  // or in its connected territory; build a missing local facility there.
+  const site = (building: Building) =>
+    (g.provinces[center.id].build[building] ? center : undefined) ??
+    secure.find((r) => mainland.has(r.id) && g.provinces[r.id].build[building]) ??
+    (building === 'port' ? secure.find((r) => g.provinces[r.id].build.port) : undefined)
   const fortify = (region: number, building: Building) => act({ type: 'build', region, building })
   // Restore damaged assembly lines before buying more queued orders.
   for (const job of c.queue) {
@@ -181,11 +183,14 @@ function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
   }
   if (!site('barracks')) fortify(center.id, 'barracks')
   if (!site('factory') || (round % 8 === 1 && c.money > 850)) {
-    fortify(secure.find((r) => r.city && !g.provinces[r.id].build.factory)?.id ?? center.id, 'factory')
+    fortify(
+      secure.find((r) => mainland.has(r.id) && r.city && !g.provinces[r.id].build.factory)?.id ?? center.id,
+      'factory',
+    )
   }
-  if (!c.research && c.money > 550) {
+  if (!c.research && c.money > 550 && round % profile.researchEvery === 0) {
     const tech = [...techs].sort((a, b) => c.tech[a] - c.tech[b])[0]
-    if (c.tech[tech] < 5) act({ type: 'research', tech })
+    if (c.tech[tech] < profile.researchMax) act({ type: 'research', tech })
   }
   if (intel.peers.size && round % 8 === 5 && c.money > 800) {
     const key = secure.find((r) => r.city && r.neighbors.some((n) => atWar(g, id, g.provinces[n].owner)))
@@ -193,8 +198,13 @@ function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
   }
   // This strategic target limits peacetime overproduction. It is not a
   // server-imposed army cap, and the AI pays all costs in full.
-  const target = Math.min(84, 16 + Math.ceil(Math.sqrt(home.length) * 2) + opponents(g, id).length * 15)
-  if (c.queue.length >= 3 || own.length >= target) return
+  const target = Math.min(
+    profile.armyMax,
+    profile.armyBase + Math.ceil(Math.sqrt(home.length) * profile.armySize) +
+      opponents(g, id).length * profile.warReserve,
+  )
+  const queued = c.queue.reduce((sum, job) => sum + job.qty, 0)
+  if (c.queue.length >= profile.queue || own.length + queued >= target) return
   const produce = (kind: Kind) => {
     const building = stats[kind].building
     const place = site(building)

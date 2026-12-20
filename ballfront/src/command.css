@@ -5,7 +5,7 @@
   left: 50%;
   transform: translateX(-50%);
   width: max-content;
-  max-width: calc(100vw - 2 * var(--gap));
+  max-width: min(700px, calc(100vw - 2 * var(--gap)));
   display: flex;
   align-items: center;
   gap: 4px;
@@ -51,25 +51,28 @@
   border-color: var(--gold);
 }
 .commandDock .advisor {
-  height: var(--key);
+  width: 67px;
+  height: 52px;
   flex: none;
+  flex-direction: column;
   background: linear-gradient(120deg, #25435d, #0c1b2f 93%);
   border: 1px solid #efbc66;
   color: #ffda87;
-  padding: 0 6px 0 0;
+  padding: 0 2px;
   font-weight: 700;
   border-radius: 8px;
-  gap: 4px;
+  gap: 0;
+  font-size: 12px;
   box-shadow:
     inset 0 1px 1px #ffda893d,
     0 3px 9px #061b3266;
 }
-.commandDock:not(.hasSelection) .advisor {
-  height: 44px;
+.commandDock.hasSelection {
+  padding-block: 1px;
 }
 .miniPortrait {
-  width: 38px;
-  height: 100%;
+  width: 34px;
+  height: 34px;
   pointer-events: none;
 }
 .advisor span,
@@ -77,7 +80,6 @@
   text-align: left;
   line-height: 1.05;
 }
-.advisor small,
 .ballLocation small {
   font-size: 12px;
   font-weight: 600;
@@ -85,12 +87,6 @@
   margin-top: 2px;
   color: #c5d4e5;
   font-variant-numeric: tabular-nums;
-}
-.commandDock .advisor svg {
-  width: 14px;
-}
-.commandDock .advisor[aria-expanded='true'] svg {
-  transform: rotate(180deg);
 }
 .commandDock .ballLocation {
   width: 114px;
@@ -233,9 +229,6 @@
     gap: 3px;
     font-size: 14px;
   }
-  .commandDock:not(.hasSelection) .advisor {
-    height: 39px;
-  }
   .commandDock .miniPortrait {
     width: 32px;
   }
@@ -251,38 +244,30 @@
   }
 }
 @media (min-width: 521px) and (max-width: 690px) {
-  .hasSelection > .advisor svg,
-  .hasSelection > :is(.danger, .success, .extraOrders) svg:not(.lucide-ellipsis) {
-    display: none;
-  }
   .commandDock .ballLocation {
     width: 80px;
-  }
-  .hasSelection > :is(.danger, .success, .extraOrders) {
-    padding-inline: 6px;
   }
 }
 @media (max-width: 520px) {
   .commandDock.hasSelection {
     gap: 2px;
   }
-  .hasSelection > button:not(.advisor) span,
-  .hasSelection .advisor svg {
-    display: none;
-  }
   .hasSelection > .advisor {
-    padding-right: 4px;
+    width: 36px;
+  }
+  .hasSelection > .advisor span {
+    display: none;
   }
   .hasSelection > button:not(.advisor) {
     padding-inline: 3px;
   }
 }
 @media (max-width: 359px) {
-  .hasSelection .miniPortrait {
-    display: none;
+  .commandDock.hasSelection {
+    --key: 30px;
   }
-  .hasSelection > .advisor {
-    padding-left: 5px;
+  .hasSelection .ballLocation {
+    width: 54px;
   }
 }
 @media (max-height: 370px) {
@@ -293,5 +278,120 @@
     --key: 32px;
     gap: 4px;
     padding: 5px;
+  }
+}
+
+/* Fixed-size commands stay beside a scrollable row of real army cards. */
+.commandDock .squadStrip {
+  position: relative;
+  display: flex;
+  min-width: 76px;
+  gap: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.squadStrip::-webkit-scrollbar {
+  display: none;
+}
+.squadTile {
+  flex: 0 0 76px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 25px 25px;
+  scroll-snap-align: start;
+  border: 1px solid #90aeca;
+  border-radius: 8px;
+  background: linear-gradient(155deg, #264661, #122335);
+  overflow: hidden;
+}
+.squadTile[data-selected] {
+  border-color: #ffd174;
+}
+.commandDock .squadTile button {
+  min-height: 0;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+  outline-offset: -3px;
+  background: transparent;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  touch-action: pan-x;
+}
+.squadTile .squadSelect {
+  grid-column: span 2;
+}
+.squadSelect b,
+.squadSelect strong {
+  width: 17px;
+  text-align: center;
+}
+.squadSelect b {
+  color: #ffd789;
+  font-size: 12px;
+}
+.squadSelect strong {
+  color: #fff;
+}
+.squadSelect .flag {
+  width: 23px;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.commandDock .squadSelect[aria-pressed='true'] {
+  background: #58452b;
+}
+.commandDock .squadGuard {
+  color: #90eed6;
+  background: #133c3c;
+  border-right: 1px solid #081827;
+}
+.commandDock .squadAttack {
+  color: #ffb5a2;
+  background: #502e39;
+}
+.commandDock .squadGuard[aria-pressed='true'] {
+  background: #137960;
+  color: white;
+  box-shadow: inset 0 -2px #86ffcd;
+}
+.commandDock .squadAttack[aria-pressed='true'] {
+  background: #bb3e31;
+  color: white;
+  box-shadow: inset 0 -2px #ffb49d;
+}
+.squadTile svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+@media (min-width: 801px) and (min-height: 521px) {
+  .commandDock {
+    max-width: min(690px, calc(100vw - 2 * (var(--map) + var(--tools) + 3 * var(--gap))));
+  }
+}
+@media (max-width: 969px) {
+  .commandDock.hasSelection > :is(.success, .danger, .extraOrders) {
+    padding-inline: 3px;
+  }
+  .commandDock.hasSelection > :is(.success, .danger, .extraOrders) span {
+    display: none;
+  }
+}
+@media (max-height: 520px) and (min-width: 500px) {
+  .commandDock {
+    max-width: calc(100vw - 2 * (var(--rail) + 2 * var(--gap)));
+  }
+}
+@media (max-width: 800px), (max-height: 520px), (any-pointer: coarse) {
+  .hasDeck:has(.squadTile:nth-child(n + 3)) .walkTouch {
+    bottom: calc(var(--deck-height, 56px) + 2 * var(--gap) + 6px);
+  }
+}
+@media (max-width: 1450px) {
+  .hasDeck:has(.squadTile:nth-child(n + 3)) .walkHelp {
+    display: none;
   }
 }

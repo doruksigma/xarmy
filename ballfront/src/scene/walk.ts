@@ -1,13 +1,25 @@
 import { PerspectiveCamera, Raycaster, Vector2 } from 'three'
-import { regions } from '../atlas'
+import { height, regions, width } from '../atlas'
 import type { Point } from '../contract'
 import { GROUND, resetOnInterrupt, type View } from './camera'
 import { groundRegion, spawnWalker, walkStep } from './walkground'
 import type { WalkerPose } from './WalkerModel'
 
-export const WALKER_SIZE = 1.4
-export const WALK_SPEED = 4.3
-export const RUN_SPEED = 7.6
+export const WALKER_SIZE = 3.5
+export const WALK_SPEED = 17.2
+export const RUN_SPEED = 30.4
+export const OVERVIEW_DEPTH = 25
+const DEFAULT_DISTANCE = 6.55
+const EYE_DISTANCE = 2.15
+const MIN_DISTANCE = 0.5
+const MAX_DISTANCE = 260
+
+// The map uses screen-space markers. Keep the player large without blocking
+// whole provinces at the closest tactical zoom.
+export const mapWalkerSize = (map: View) => Math.min(WALKER_SIZE, (map.sh * 0.4) / map.zoom)
+export const viewDepth = (camera: PerspectiveCamera): number => camera.userData.viewDepth ?? DEFAULT_DISTANCE
+export const firstPerson = (camera: PerspectiveCamera): boolean => !!camera.userData.firstPerson
+
 const MAX_LOOK_UP = 1.35
 const MAX_LOOK_DOWN = 1.37
 
@@ -33,7 +45,7 @@ export function newWalk(capital: number) {
     vertical: 0,
     azimuth: pose.yaw,
     tilt: 0.225,
-    distance: 3.45,
+    distance: DEFAULT_DISTANCE,
     // Small, time-based damping keeps the orbit smooth on both touch and mouse.
     orbit: undefined as { azimuth: number; tilt: number; distance: number } | undefined,
   }
@@ -55,8 +67,9 @@ function orbitTarget(w: Walk) {
   return (w.orbit ??= { azimuth: w.azimuth, tilt: w.tilt, distance: w.distance })
 }
 export function zoomWalker(w: Walk, factor: number) {
+  if (!Number.isFinite(factor) || factor <= 0) return
   const target = orbitTarget(w)
-  target.distance = clamp(target.distance * factor, 2.4, 9)
+  target.distance = clamp(target.distance * factor, MIN_DISTANCE, MAX_DISTANCE)
 }
 function updateOrbit(w: Walk, dt: number, keyboard: number) {
   w.azimuth += keyboard
@@ -112,7 +125,7 @@ export function stepWalker(w: Walk, delta: number, map?: View) {
     if (moved > 0.0001) {
       const turn = Math.atan2(-x, -y) - p.yaw
       p.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 19))
-      p.stride += moved * 3.1
+      p.stride += moved * 0.82
       p.x = next.x
       p.y = next.y
       motion = Math.min(1, moved / (dt * WALK_SPEED))
@@ -126,7 +139,7 @@ export function stepWalker(w: Walk, delta: number, map?: View) {
     !map.drag &&
     !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => map.keys.has(k))
   ) {
-    map.tz = Math.max(map.tz, clamp(map.sh * 0.11, 32, 62))
+    if (w.recenter) map.tz = Math.max(map.tz, clamp(map.sh * 0.11, 32, 62))
     w.recenter = false
     // Project the feet above the army tray on short landscape screens.
     const clearance = clamp(w.deckHeight + 28 - map.sh / 2, 0, Math.max(0, map.sh / 2 - 92))
@@ -141,27 +154,58 @@ export function stepWalker(w: Walk, delta: number, map?: View) {
   }
 }
 
-// The camera orbits the walker, independently of the last direction of travel.
-// A shallow jump follow keeps the horizon stable and the feet in frame.
+function smooth(low: number, high: number, x: number) {
+  const t = clamp((x - low) / (high - low), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
+// Dolly from eye level past the shoulder to an orbit, then gradually fit the
+// theatre behind the player. The orbit doesn't change the underlying heading.
 export function followWalker(w: Walk, camera: PerspectiveCamera, aspect: number) {
-  if (camera.aspect !== aspect) {
-    camera.aspect = aspect
-    camera.updateProjectionMatrix()
-  }
   const { pose: p, distance, azimuth } = w
-  // Let the viewing direction keep pitching up after the camera reaches
-  // the surface. Retract the orbit smoothly instead of going underground.
-  const tilt = clamp(w.tilt, -MAX_LOOK_UP, MAX_LOOK_DOWN)
-  const x = Math.sin(azimuth),
-    z = Math.cos(azimuth)
-  const h = GROUND + WALKER_SIZE * 0.5 + p.elevation * 0.86 + p.jump * 0.35
+  const eye = distance < EYE_DISTANCE
+  const close = 1 - smooth(EYE_DISTANCE, DEFAULT_DISTANCE, distance)
+  const wide = smooth(8, 95, distance)
+  const overview = smooth(90, 235, distance)
+  const elevation = clamp(w.tilt, -MAX_LOOK_UP, MAX_LOOK_DOWN)
+  // Keep upward drags available even when the default view looks straight down.
+  const overhead = 1.46 + (elevation - 0.225) * (elevation < 0.225 ? 1.78 : 0.084)
+  const tilt = elevation + (overhead - elevation) * wide
+  const framing = (0.033 + 0.026 * close) * (1 - wide)
+  const shoulder = smooth(1, EYE_DISTANCE, distance) * close * 1.62
+  const x = Math.sin(azimuth)
+  const z = Math.cos(azimuth)
+  const h =
+    GROUND +
+    WALKER_SIZE * (0.5 + 0.36 * close) +
+    p.elevation * (0.86 + 0.14 * close) +
+    p.jump * (0.35 + 0.65 * close)
   const floor = GROUND + 0.1
   const vertical = Math.sin(tilt)
-  const boom = vertical < 0 ? Math.min(distance, (h - floor) / -vertical) : distance
-  const reach = Math.max(tilt < 0 ? 1.28 : 0, boom * Math.cos(tilt))
-  camera.position.set(p.x + x * reach, Math.max(floor, h + vertical * distance), p.y + z * reach)
-  const framing = 0.08 - Math.max(0, 3.45 - distance) * 0.065
+  const orbit = eye ? distance * smooth(0.8, EYE_DISTANCE, distance) : distance
+  const boom = vertical < 0 ? Math.min(orbit, (h - floor) / -vertical) : orbit
+  const reach = Math.max(tilt < 0 && !eye ? 1.8 : 0, boom * Math.cos(tilt))
+  const center = overview * smooth(0.25, 1.3, tilt)
+  camera.position.set(
+    p.x + (width / 2 - p.x) * center + x * reach + z * shoulder,
+    Math.max(floor, h + vertical * boom),
+    p.y + (height / 2 - p.y) * center + z * reach - x * shoulder,
+  )
   camera.rotation.set(framing - tilt, azimuth, 0, 'YXZ')
+  camera.userData.viewDepth = Math.max(MIN_DISTANCE, boom)
+  camera.userData.firstPerson = eye
+  // Continue zooming optically at the eyes. Move the near plane out in the
+  // overview so country outlines don't flicker against the map surface.
+  const zoom = Math.max(1, 1.32 / distance)
+  const near = Math.max(0.055, (boom - 12) * 0.03)
+  const far = Math.max(68, 3 * boom + 44)
+  if (camera.aspect !== aspect || camera.zoom !== zoom || camera.near !== near || camera.far !== far) {
+    camera.aspect = aspect
+    camera.zoom = zoom
+    camera.near = near
+    camera.far = far
+    camera.updateProjectionMatrix()
+  }
   camera.updateMatrixWorld()
 }
 export function walkPoint(camera: PerspectiveCamera, ndc: Vector2) {
@@ -171,12 +215,13 @@ export function walkPoint(camera: PerspectiveCamera, ndc: Vector2) {
   if (direction.y > -0.01) return
   const at = (d: number) => ({ x: origin.x + d * direction.x, y: origin.z + d * direction.z })
   const d = (GROUND - origin.y) / direction.y
-  if (d < 0 || d > 30) return
+  const limit = Math.max(30, viewDepth(camera) * 2.25 + 9)
+  if (d < 0 || d > limit) return
   const land = at(d)
   if (!overWater(land)) return land
   // The water is drawn at y=0, below the rim of the raised land mesh.
   const water = -origin.y / direction.y
-  return water <= 30 ? at(water) : undefined
+  return water <= limit ? at(water) : undefined
 }
 export function walkTarget(camera: PerspectiveCamera, ndc: Vector2) {
   const p = walkPoint(camera, ndc)
@@ -274,7 +319,7 @@ export function bindWalk(
     'wheel',
     (e) => {
       e.preventDefault()
-      zoomWalker(w, Math.exp(clamp(e.deltaY * (e.deltaMode ? 0.03 : 0.0015), -0.4, 0.4)))
+      zoomWalker(w, Math.exp(clamp(e.deltaY * (e.deltaMode ? 0.05 : 0.0022), -0.65, 0.65)))
     },
     { signal, passive: false },
   )

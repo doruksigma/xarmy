@@ -11,7 +11,7 @@ import {
   PerspectiveCamera,
   Matrix4,
 } from 'three'
-import type { Walk } from './walk'
+import { viewDepth, OVERVIEW_DEPTH, type Walk } from './walk'
 import type { Entity, Game, Point, SceneProps, Shot } from '../contract'
 import { stats } from '../balance'
 import { regions } from '../atlas'
@@ -255,7 +255,11 @@ export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
       tick = last.current
     const k = 1 - Math.exp(-dt * 12)
     for (const p of poses.values()) advancePose(p, dt, k)
-    if (t - tick.list > 0.17) {
+    const overview = walk && camera instanceof PerspectiveCamera && viewDepth(camera) >= OVERVIEW_DEPTH
+    if (overview) {
+      if (models.size) setRoster([])
+      tick.list = -1
+    } else if (t - tick.list > 0.17) {
       tick.list = t
       const next = walk
         ? Array.from(poses.values())
@@ -275,8 +279,14 @@ export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
       if (overlay.current && camera instanceof PerspectiveCamera) {
         // Track the orbit every frame. With a stationary camera only mobile
         // units and selections need redrawing, as on the strategic map.
-        const key = 'follow/' + size.width + '/' + size.height + '/' + props.unitIds?.join()
-        if (key === tick.camera && t - tick.hud < 1 / 28 && previousCamera.equals(camera.matrixWorld)) return
+        const key =
+          'follow/' + camera.zoom + '/' + size.width + '/' + size.height + '/' + props.unitIds?.join()
+        if (
+          key === tick.camera &&
+          t - tick.hud < 1 / (overview ? 16 : 28) &&
+          previousCamera.equals(camera.matrixWorld)
+        )
+          return
         previousCamera.copy(camera.matrixWorld)
         tick.camera = key
         tick.hud = t

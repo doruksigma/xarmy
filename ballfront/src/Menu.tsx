@@ -36,7 +36,8 @@ export default function Menu() {
     [password, protect] = useState('')
   const [roomName, rename] = useState(''),
     [hidden, hide] = useState(false),
-    [difficulty, diff] = useState<Difficulty>('normal')
+    [difficulty, diff] = useState<Difficulty>('normal'),
+    [soloDifficulty, setSoloDifficulty] = useState<Difficulty>('easy')
   const [focus, move] = useState<SceneProps['focus']>(),
     [create, newRoom] = useState(false)
   const [zoom, scale] = useState<SceneProps['zoom']>()
@@ -132,7 +133,10 @@ export default function Menu() {
               <div className="secondary">
                 <button
                   onClick={() =>
-                    join({ country: hero.id, ...(import.meta.env.MODE === 'site' ? { solo: true } : {}) })
+                    join({
+                      country: hero.id,
+                      ...(import.meta.env.MODE === 'site' ? { solo: true, soloDifficulty } : {}),
+                    })
                   }
                   disabled={joining || !connected}
                 >
@@ -211,13 +215,28 @@ export default function Menu() {
               {room?.name || code || (create ? roomName || names.create : t('Açık sunucu', 'Public match'))} ·{' '}
               {date(room?.elapsed || 0, lang)}
             </div>
-            <input
-              type="search"
-              aria-label={t('Ülke ara', 'Find a country')}
-              placeholder={t('Ülke ara…', 'Find a country…')}
-              value={query}
-              onChange={(e) => search(e.target.value)}
-            />
+            <div className="countrySearch">
+              <input
+                type="search"
+                aria-label={t('Ülke ara', 'Find a country')}
+                placeholder={t('Ülke ara…', 'Find a country…')}
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+              {canPlaySolo && (
+                <select
+                  aria-label={t('Tek oyunculu zorluk', 'Solo difficulty')}
+                  value={soloDifficulty}
+                  onChange={(e) => setSoloDifficulty(e.target.value as Difficulty)}
+                >
+                  {['easy', 'normal', 'hard'].map((d) => (
+                    <option key={d} value={d}>
+                      {t('Bot', 'AI')} · {label(d, lang)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
             <div className="nations">
               {nations
                 .filter((n) => n[lang].toLocaleLowerCase(lang).includes(query.toLocaleLowerCase(lang)))
@@ -247,7 +266,10 @@ export default function Menu() {
                 {!canPlaySolo && <ChevronsRight />}
               </button>
               {canPlaySolo && (
-                <button disabled={joining || !connected} onClick={() => join({ country, solo: true })}>
+                <button
+                  disabled={joining || !connected}
+                  onClick={() => join({ country, solo: true, soloDifficulty })}
+                >
                   {t('Tek oyunculu', 'Play solo')}
                 </button>
               )}

@@ -88,7 +88,17 @@ export type Stats = {
   captured: number
   wins: number
 }
+// A squad is persistent. Its temporary route controllers may be replaced as
+// columns split, arrive or move to different parts of the same front.
+export type SquadOrder = {
+  order: 'guard' | 'attack' | 'advance' | 'move'
+  border?: string
+  region?: number
+}
 export type Country = {
+  squadOrders?: Record<number, SquadOrder>
+  reinforcementOrder?: SquadOrder
+  waitingRecruits?: Record<number, number> // unit ID → original squad while its land route is closed
   autoAir?: boolean
   money: number
   people: number
@@ -137,6 +147,7 @@ export type Command =
       type: 'balls'
       ids: number[]
       members?: number[]
+      squad?: number
       merge?: boolean
       order: Order
       region?: number

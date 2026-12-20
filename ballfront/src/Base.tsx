@@ -123,14 +123,14 @@ export function SettingsView() {
       </p>
       <p className="note">
         {t(
-          'Aynı bölgede toplanan askerler tek topta görünür. Üstündeki sayı asker sayısıdır. Her 10 kara askerine bir komutan atanır. Komutan, sınıra dağıtma ve saldırı emirlerinde askerlerini otomatik ayırır. Bir kısmını kendin yönlendirmek için Böl ile yüzde seç.',
-          'Troops gathered in a province share a ball showing their total. Each ten ground troops get a commander. Commanders automatically separate troops for border deployments and attacks. Use Split to select a percentage for a manual order.',
+          'Aynı bölgede toplanan askerler tek topta görünür. Üstündeki sayı asker sayısıdır. Her 10 kara askerine bir komutan atanır. Karttaki bayrak hedef sınırı gösterir. Kalkanla savun, kılıçlarla saldır. Takviyeler komutanın etkin emrini izler. Bir kısmını kendin yönlendirmek için Böl ile yüzde seç.',
+          'Troops gathered in a province share a ball showing their total. Each ten ground troops get a commander. The flag shows the assigned border. Use the shield to defend or swords to attack. Recruits follow active orders. Use Split to select a percentage for a manual order.',
         )}
       </p>
       <p className="note">
         {t(
-          'Karada ve denizde WASD ile yürü. Koşarken zıplamak için Shift basılıyken boşluğa bas. Bakışını değiştirmek için sağ fare tuşunu basılı tutup sürükle. Tekerlekle yakınlaş. F başkente götürür, Esc menüyü açar.',
-          'Use WASD on land and water. Hold Shift to run and press Space to jump, even while running. Hold the right mouse button and drag to look around. Scroll to zoom. F returns to the capital and Esc opens the menu.',
+          'Karada ve denizde WASD ile yürü. Koşarken zıplamak için Shift basılıyken boşluğa bas. Bakışını değiştirmek için sağ fare tuşunu basılı tutup sürükle. Tekerlekle göz hizasından tüm Avrupa’ya kadar uzaklaş. F kamerayı sıfırlayıp başkente döndürür, Esc menüyü açar.',
+          'Use WASD on land and water. Hold Shift to run and press Space to jump, even while running. Hold the right mouse button and drag to look around. Scroll from eye level to a view of all Europe. F resets the camera at your capital. Esc opens the menu.',
         )}
       </p>
       <p className="note">

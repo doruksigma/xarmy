@@ -2,6 +2,7 @@ import { memo, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
   CircleGeometry,
+  PerspectiveCamera,
   Float32BufferAttribute,
   MeshStandardMaterial,
   Vector2,
@@ -11,7 +12,7 @@ import {
 } from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { asset, Kit } from '../models/geometry'
-import { WALKER_SIZE } from './walk'
+import { firstPerson, mapWalkerSize, WALKER_SIZE } from './walk'
 import { GROUND, type View } from './camera'
 
 export type WalkerPose = {
@@ -165,21 +166,25 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
   const arm = asset('walker.arm', glove)
   const leg = asset('walker.leg', boot)
 
-  useFrame(({ clock }, dt) => {
+  useFrame(({ clock, camera }, dt) => {
     const t = clock.elapsedTime
     const air = Math.min(1, pose.jump * 4)
     const walk = pose.speed * (1 - air)
     const swing = Math.sin(pose.stride) * walk
     const breath = Math.sin(t * 2.4) * (1 - pose.speed)
     root.current.position.set(pose.x, GROUND + pose.elevation, pose.y)
-    root.current.visible = !map || map.zoom >= 14
+    const size = map ? mapWalkerSize(map) : WALKER_SIZE
+    root.current.scale.setScalar(size)
+    root.current.visible = map
+      ? map.zoom >= 14
+      : !(camera instanceof PerspectiveCamera && firstPerson(camera))
     // Face the actual route on the map, then ease back to the idle portrait.
     const heading = map && pose.speed < 0.035 && !pose.jump ? map.angle + Math.PI : pose.yaw
     const turn = heading - root.current.rotation.y
     root.current.rotation.y = map
       ? root.current.rotation.y + Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 16))
       : pose.yaw
-    body.current.position.y = pose.jump / WALKER_SIZE + swing * swing * 0.025 + Math.abs(swing) * 0.013
+    body.current.position.y = pose.jump / size + swing * swing * 0.025 + Math.abs(swing) * 0.013
     body.current.position.x = -0.014 * swing
     chest.current.position.y = 0.348 + breath * 0.005
     chest.current.rotation.set(-0.12 * pose.speed + air * 0.09, -0.155 * swing, 0.052 * swing)

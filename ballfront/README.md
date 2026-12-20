@@ -4,6 +4,9 @@ Avrupa, Türkiye, Kuzey Afrika ve Sovyetler Birliği'nin batısını kapsayan, W
 
 ## Birlikleri yönetme
 
+- Her komutanın alt çubukta ayrı kartı var. Üst sırada ordu numarası, hedef ülkenin bayrağı ve mevcut asker sayısı görünür. Belirli bir ülke seçilmemişse kendi bayrağın görünür. Sol alttaki kalkanla sınır seç veya atanmış sınırı savun. Sağ alttaki kılıçlarla aynı cephede saldır. Kartın üstüne dokunarak o orduyu seç.
+- Yeni kara birlikleri önce etkin emirli ordulardaki boşlukları doldurur. Takviyeler aynı emri izler. Mevcut orduların ortak emri varsa yeni kurulan orduya da geçer. Farklı cepheler varsa yeni ordunun hedefini karttan seç. **Dur** otomatik hareketi keser. Geçiş yolu kapalıysa yeni askerler yol açılana kadar bekler. Tek bir askere verilen ayrı emir diğer askerlerin görevini değiştirmez.
+
 - Yeni oyunda başkentteki 10 asker haritada üzerinde **10** yazan tek bir topla temsil edilir. Alttaki **Komutan** kutusuna dokununca ordular, askerlerin türleri ve canları görünür. Haritadan veya bu listeden bir top seç. Makas veya üç nokta düğmesi bölme, hareket ve çoklu seçim emirlerini açar.
 - **Şehre gönder** ile kendi şehrini hedefle. Aynı bölgede duran aynı ülkeye ait kara birlikleri tek topta görünür. Üzerindeki sayı toplam asker sayısıdır. Bu kural şehir dışındaki bölgelerde de geçerlidir. Yoldan geçenler ve bölme emriyle ayırdığın gruplar ayrı görünür. Komutan sınır ve saldırı emirlerinde tek top içindeki askerleri kendisi ayırır. Askerler farklı bölgelere girdikçe her bölgede kendi sayıları görünür. Bunun için **Böl** komutuna gerek yoktur. Birleşen birlikler kendi canlarını korur ve en yavaş birliğin hızında hareket eder.
 - En az iki birlik içeren tek bir top seçip **Böl** düğmesine bas. **%25**, **%50** veya **%75** yeni topa geçecek payı belirler. Kesirler aşağı yuvarlanır ve her iki topta en az bir birlik kalır. 10 kişilik topta **%50** ile 5 asker seçili kalır. Şimdi bir bölgeye dokunursan sadece o beşli hareket eder. Aynı dost bölgesindeki birkaç topu seçip **Birleştir** ile yeniden toplayabilirsin.
@@ -15,7 +18,7 @@ Avrupa, Türkiye, Kuzey Afrika ve Sovyetler Birliği'nin batısını kapsayan, W
 Maç başkentin yanında, beyaz karakterin arkasındaki takip kamerasıyla başlar. Karakteri ve orduları her iki görünümde de yönetebilirsin. Karakter denizin üzerinde yürür. Kara ordularının denizi geçmesi için yine liman ve çıkarma emri gerekir. Karakterin konumu o anki oyun ekranına özeldir. Sefer sürer, ordu emirleri ve görüş alanı değişmez.
 
 - Her iki görünümde de **WASD** ile yürü, **Shift** ile koş, **Boşluk** ile zıpla. Telefonda hareket kolunu, koşma ve zıplama düğmelerini ve kamera sürüklemeyi aynı anda kullanabilirsin. Koşmak için tavşan simgesini basılı tut. Yukarı ok zıplatır.
-- Sağ fare tuşunu basılı tutup sürükleyerek kamerayı karakterin çevresinde döndür. Telefonda bir parmakla sürükle. Tekerlekle veya iki parmakla yakınlaş. **Q/E** ile de kamerayı döndürebilirsin.
+- Sağ fare tuşunu basılı tutup sürükleyerek kamerayı karakterin çevresinde döndür. Telefonda bir parmakla sürükle. Tekerlekle veya iki parmakla göz hizasından kıta görünümüne kadar yakınlaştırıp uzaklaştır. En yakın görünümde karakterin gözünden bakarsın. Uzakta turkuaz halka yerini gösterir. **F** ile başkente ve başlangıç kamerasına dön. **Q/E** ile de kamerayı döndürebilirsin.
 - Birliğe veya şehir etiketine dokunarak seçim yap. Ordu seçiliyken zemine dokunmak emir verir. Seçim yoksa karakter o noktaya yürür.
 - **Harita** veya **M** ile taktik haritayı aç. Sağ tuşla sürükleyerek ya da oklarla kaydır. **M** veya **Karakter** ile takip kamerasına dön. **V** eski kısayol olarak çalışır. Asker seçimi ve basılı hareket tuşları korunur. **F** karakteri başkente getirir, taktik haritada kamerayı başkente götürür. **Esc** menüyü açar.
 - Sitede **Tam ekran** düğmesi ana menüde, oyun çubuğunda ve ayarlarda bulunur. Mobilde maça girerken tarayıcıdan tam ekran ve yatay yön istenir. Tarayıcı izin vermese bile oyun alanı sayfayı kaplar ve telefonu dik tutarken yatay gösterilir. Tarayıcı çubuğu görünür kalabilir. **Tam ekrandan çık** ile site gezinme çubuğuna dönebilirsin.
@@ -28,7 +31,9 @@ Hava kuvvetleri panelinde başlangıçta açık olan **Otomatik hava desteği** 
 
 ## Yapay zekânın savaş kararları
 
-Rakipler savaş gerekçesi oluşturmadan önce bekler, hâlihazırda savaşan bir ülkeye yeni cephe açmaktan kaçınır ve saldırıda yedek bırakır. Yapay zekâ yeni bir savaş başlatmadan önce toplam aktif savaş sayısına bakar. Eşik kolayda 2, normalde 3, zorda 4 savaştır. Oyuncuların diplomasi emirleri bu eşikten etkilenmez. Bekleme süreleri ve zorluk değerleri `src/ai.ts` içinde yer alır.
+Sitede **Hızlı Oyun** için başlangıç zorluğu **Kolay**. Ülke seçiminde **Bot** listesinden kolay, normal veya zor seçip **Tek oyunculu** ile başla. Kayıtlı maçın ve çevrim içi odanın zorluğu korunur. Botlar üretimde başkente kara bağlantısı bulunan tesislere öncelik verir.
+
+Rakipler savaş gerekçesi oluşturmadan önce bekler, hâlihazırda savaşan bir ülkeye yeni cephe açmaktan kaçınır ve saldırıda yedek bırakır. Yapay zekâ yeni bir savaş başlatmadan önce toplam aktif savaş sayısına bakar. Eşik kolayda 1, normalde 2, zorda 3 savaştır. Oyuncuların diplomasi emirleri bu eşikten etkilenmez. Bekleme süreleri ve zorluk değerleri `src/balance.ts` içinde yer alır.
 
 ## xarmygames.online kurulumu
 

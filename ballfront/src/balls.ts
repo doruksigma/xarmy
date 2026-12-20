@@ -1,11 +1,12 @@
 import { armyAction, makeCommander } from './army'
 import { regions } from './atlas'
-import { armyMarkers, stacks, landBall } from './balls-view'
+import { armyMarkers, columnIds, stacks, landBall } from './balls-view'
 import { config } from './balance'
-import type { Command, Game, Unit } from './contract'
+import type { Command, Game, SquadOrder, Unit } from './contract'
 import { atWar } from './diplomacy'
 import { dist, landAt, reachable } from './ground-routes'
 import { navyAction } from './navy'
+import { rememberOrder, forgetSquad } from './squad-orders'
 import { followStack, prune, splitStack } from './stack-physics'
 
 const invalid = 'Geçersiz birlik veya emir'
@@ -14,7 +15,26 @@ type Plan = { groups: Unit[][]; border?: string }
 
 // A theater may have disconnected islands. Never send a unit to a frontier
 // on another landmass. Prefer nearer assignments while balancing the fronts.
-function distribute(g: Game, owner: string, groups: Unit[][], guard: boolean, explicit?: string) {
+function distribute(
+  g: Game,
+  owner: string,
+  groups: Unit[][],
+  guard: boolean,
+  explicit?: string,
+  reinforcing = false,
+) {
+  // A trickle of one recruit at a time should fill the least defended
+  // frontier instead of always choosing the nearest one to the barracks.
+  const assigned = new Map<string, number>()
+  if (reinforcing && !explicit) {
+    const leaders = new Map(g.commanders.map((c) => [c.id, c]))
+    for (const u of g.units) {
+      if (u.owner !== owner || !u.commander || !landBall(u)) continue
+      const c = leaders.get(u.commander)
+      if (c?.border && ['guard', 'attack', 'advance'].includes(c.order))
+        assigned.set(c.border, (assigned.get(c.border) ?? 0) + 1)
+    }
+  }
   const plans: Plan[] = []
   const components = new Map<number, Map<string, { border: string; groups: Unit[][]; points: number[] }>>()
   for (const group of groups) {
@@ -49,7 +69,7 @@ function distribute(g: Game, owner: string, groups: Unit[][], guard: boolean, ex
       value = Infinity
     for (const candidate of choices.values()) {
       const score =
-        1000 * candidate.groups.length +
+        1000 * (candidate.groups.length + (assigned.get(candidate.border) ?? 0)) +
         candidate.points.reduce((n, id) => Math.min(n, dist(first, regions[id])), Infinity)
       if (score < value) {
         value = score
@@ -75,6 +95,7 @@ function commandGroup(g: Game, owner: string, cmd: Extract<BallCommand, { type: 
         delete u.squadName
         found = true
       }
+    if (found) forgetSquad(g, owner, cmd.id)
     return found ? null : invalid
   }
   const name = typeof cmd.name === 'string' ? cmd.name.trim() : ''
@@ -98,12 +119,15 @@ function commandGroup(g: Game, owner: string, cmd: Extract<BallCommand, { type: 
     return null
   }
   if (g.countries[owner].money < config.commander) return 'Yetersiz para'
+  const previous = new Set(chosen.map((u) => u.squad))
   const key = g.nextId++
   g.countries[owner].money -= config.commander
   for (const u of chosen) {
     u.squad = key
     u.squadName = name
   }
+  delete g.countries[owner].reinforcementOrder
+  for (const id of previous) if (id && !g.units.some((u) => u.squad === id)) forgetSquad(g, owner, id)
   return null
 }
 
@@ -114,8 +138,35 @@ function setMarker(units: Unit[]) {
   }
 }
 
-export function ballAction(g: Game, owner: string, cmd: BallCommand): string | null {
+export function ballAction(g: Game, owner: string, cmd: BallCommand, reinforcing = false): string | null {
   if (cmd.type === 'squad' || cmd.type === 'disband') return commandGroup(g, owner, cmd)
+  const requestedSquad = cmd.type === 'balls' ? cmd.squad : undefined
+  if (cmd.type === 'balls' && requestedSquad !== undefined) {
+    if (!Number.isSafeInteger(requestedSquad) || requestedSquad <= 0 || cmd.merge) return invalid
+    // A newly produced soldier can have joined this squad since the last
+    // snapshot. Resolve the live roster by owner, not from client-provided IDs.
+    const squad = g.units.filter((u) => u.owner === owner && u.squad === requestedSquad && landBall(u))
+    if (!squad.length || squad.length > config.capacity) return invalid
+    const ids = columnIds([squad])
+    const members = squad.map((u) => u.id)
+    if (
+      !Array.isArray(cmd.ids) ||
+      !cmd.ids.length ||
+      new Set(cmd.ids).size !== cmd.ids.length ||
+      cmd.ids.some((id) => !ids.includes(id) && !members.includes(id)) ||
+      (cmd.members !== undefined &&
+        (!Array.isArray(cmd.members) ||
+          !cmd.members.length ||
+          new Set(cmd.members).size !== cmd.members.length ||
+          cmd.members.some((id) => !members.includes(id))))
+    )
+      return invalid
+    const prior = g.countries[owner].squadOrders?.[requestedSquad]
+    if (cmd.order === 'defend' && prior && prior.order !== 'move') {
+      cmd = { ...cmd, order: 'guard', border: prior.border, region: prior.region }
+    }
+    cmd = { ...cmd, ids, members }
+  }
   // Split and transport are addressed by one map marker. Resolve its
   // full roster here, before checking ownership and pending naval orders.
   const marker =
@@ -134,7 +185,12 @@ export function ballAction(g: Game, owner: string, cmd: BallCommand): string | n
   const inTransit = new Set(g.commanders.filter((c) => c.voyage).map((c) => c.id))
   if (chosen.some((group) => group.some((u) => u.commander && inTransit.has(u.commander))))
     return 'Nakliye sürüyor'
-  if (cmd.type === 'split') return marker ? splitStack(g, marker, cmd.percent) : invalid
+  if (cmd.type === 'split') {
+    if (!marker) return invalid
+    const result = splitStack(g, marker, cmd.percent)
+    if (!result) rememberOrder(g, owner, marker)
+    return result
+  }
   if (
     cmd.type === 'balls' &&
     cmd.merge &&
@@ -166,6 +222,9 @@ export function ballAction(g: Game, owner: string, cmd: BallCommand): string | n
     if (missing.size) return invalid
   }
   let plans: Plan[] = [{ groups: chosen }]
+  let directive: SquadOrder | undefined
+  if (cmd.type === 'balls' && cmd.order === 'move' && !cmd.merge && cmd.region !== undefined)
+    directive = { order: 'move', region: cmd.region }
   const spread = cmd.type === 'balls' && ['guard', 'attack', 'advance'].includes(cmd.order)
   if (spread && cmd.type === 'balls') {
     if (cmd.region !== undefined && !landAt(cmd.region)) return invalid
@@ -181,7 +240,11 @@ export function ballAction(g: Game, owner: string, cmd: BallCommand): string | n
       chosen.flatMap((group) => group.map((unit) => [unit])),
       guard,
       explicit,
+      reinforcing,
     )
+    directive = { order: cmd.order as SquadOrder['order'] }
+    if (explicit) directive.border = explicit
+    if (cmd.region !== undefined) directive.region = cmd.region
     if (!plans.length) return 'Bu hedefe kara yolu yok'
   }
   // Only authority-validated IDs may be detached. The temporary route handles
@@ -232,5 +295,6 @@ export function ballAction(g: Game, owner: string, cmd: BallCommand): string | n
     row[0].path = row[0].path.slice()
   }
   followStack(g)
+  if (!reinforcing) rememberOrder(g, owner, chosen.flat(), directive)
   return null
 }

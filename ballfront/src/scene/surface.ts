@@ -1,16 +1,30 @@
 import { useEffect, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
+  type Camera,
   DataTexture,
+  Fog,
   LinearFilter,
   LinearMipmapLinearFilter,
   RepeatWrapping,
+  OrthographicCamera,
   PerspectiveCamera,
   TextureLoader,
   Vector2,
   type Texture,
 } from 'three'
 import { width, height } from '../atlas'
+import { viewDepth } from './walk'
+
+// Screen-space scale at the avatar keeps LOD thresholds consistent across
+// both cameras, including narrow mobile screens and very wide fields of view.
+export function pixelsPerUnit(camera: Camera, viewportHeight: number) {
+  return camera instanceof PerspectiveCamera
+    ? (viewportHeight * camera.projectionMatrix.elements[5]) / (2 * viewDepth(camera))
+    : camera instanceof OrthographicCamera
+      ? camera.zoom
+      : 1
+}
 
 const landUrl = new URL('./relief.jpg', import.meta.url).href
 const coastUrl = new URL('./shelf.png', import.meta.url).href
@@ -68,6 +82,8 @@ export function useSurface(quality: number, menu: boolean) {
     () => ({
       paper: { value: makePaper() },
       span: { value: new Vector2(width, height) },
+      fogRange: { value: new Vector2(7, 35) },
+      pixel: { value: 0.1 },
       reliefMap: { value: null as Texture | null },
       coastMap: { value: null as Texture | null },
       reliefReady: { value: 0 },
@@ -104,14 +120,15 @@ export function useSurface(quality: number, menu: boolean) {
   }, [uniforms, detailed])
   useEffect(() => () => uniforms.paper.value.dispose(), [uniforms])
   const still = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), [])
-  useFrame(({ clock, camera }) => {
+  useFrame(({ clock, camera, scene, size }) => {
+    const zoom = Math.max(0.1, pixelsPerUnit(camera, size.height))
+    const { fog } = scene
+    if (fog instanceof Fog) uniforms.fogRange.value.set(fog.near, fog.far)
+    else uniforms.fogRange.value.set(7, 35)
+    uniforms.pixel.value =
+      camera instanceof PerspectiveCamera ? Math.min(0.65, Math.max(0.023, 0.77 / zoom)) : 0.77 / zoom + 0.023
     uniforms.drift.value = still.matches ? 0 : clock.elapsedTime
-    uniforms.detailLevel.value =
-      quality === 0
-        ? 0
-        : camera instanceof PerspectiveCamera
-          ? 1
-          : Math.min(1, Math.max(0, (camera.zoom - 9) / 16))
+    uniforms.detailLevel.value = quality === 0 ? 0 : Math.min(1, Math.max(0, (zoom - 9) / 16))
     uniforms.page.value = +menu
   })
   return uniforms
@@ -132,7 +149,7 @@ export const terrainVertex = `
 export const surfaceCommon = `
   uniform float drift, detailLevel, coastReady, page;
   uniform sampler2D paper, coastMap;
-  uniform vec2 span;
+  uniform vec2 span, fogRange;
   vec2 atlasUV(vec2 p) {
     return vec2(p.x / span.x, 1. - p.y / span.y);
   }
@@ -150,7 +167,7 @@ export const surfaceCommon = `
     float haze = page * smoothstep(.12,1.,clip.y);
     col = mix(col,vec3(.78,.846,.9),haze * .24);
     // Orthographic clip w is 1. In perspective, soften the map into the horizon.
-    return mix(col, vec3(.584,.761,.847), smoothstep(7.,35.,1. / gl_FragCoord.w));
+    return mix(col, vec3(.584,.761,.847), smoothstep(fogRange.x,fogRange.y,1. / gl_FragCoord.w));
   }
 `
 
@@ -168,12 +185,12 @@ export const terrainFragment =
     // Ease the atlas relief into finer grain at eye level.
     float nearGround = (1. - smoothstep(7., 16., 1. / gl_FragCoord.w)) * float(!isOrthographic);
     float hills = clamp(hill * 1.95, -.42, .39) * reliefReady * (1. - .61 * nearGround);
-    if (detailLevel > 0. && !isOrthographic) {
+    if (detailLevel > 0. && nearGround > 0.) {
       grain += nearGround * (texture2D(paper, vPoint * .81).rgb - .5);
     }
     float flecks = dot(grain,vec3(.31,.118,.08)) * (.42 + .58 * detailLevel);
     vec3 col = vTint * (1. + hills + flecks);
-    if (!isOrthographic) {
+    if (nearGround > 0.) {
       // At ground level there are ribbons of grass and stubble beneath
       // each country's ink. Keep the same political colours at a distance.
       vec2 fieldUV = mat2(.91,.41,-.41,.91)*vPoint;

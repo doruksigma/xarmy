@@ -12,6 +12,8 @@ const water =
     vec3 swell = texture2D(paper, p / 21. + flow * .12).rgb;
     float d = coastDistance(p);
     float edge = min(min(p.x, span.x-p.x), min(p.y, span.y-p.y));
+    // Avoid stretching shoreline samples beyond the atlas edge.
+    d = mix(d, 1., smoothstep(.0, .24, -edge));
     float shelf = 1. - smoothstep(.0,.88,d * (.86 + .36*swell.r));
     float sand = 1. - smoothstep(.003,.13,d);
     vec3 sea = mix(vec3(.01,.069,.148),vec3(.019,.222,.34),swell.r);
@@ -41,7 +43,8 @@ const water =
     vec2 scale = max(fwidth(vSea/7.5),vec2(.00001));
     vec2 line = smoothstep(vec2(0.),scale*.73,g);
     col += float(isOrthographic) * .041 * (1. - .7*page) * (1.-min(line.x,line.y));
-    col *= .45 + .55*smoothstep(-3.,0.,edge);
+    // Let the edge of the theatre blend into open ocean in the wide view.
+    col *= .45 + .55*smoothstep(isOrthographic ? -3. : -35.,0.,edge);
     gl_FragColor = vec4(daylight(col, p, vScreen),1.);
     #include <colorspace_fragment>
   }
@@ -63,7 +66,7 @@ export function Ocean({ surface }: { surface: Surface }) {
   const shader = useMemo(() => ({ uniforms: surface }), [surface])
   return (
     <mesh position={[width / 2, 0, height / 2]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={10}>
-      <planeGeometry args={[width * 5, height * 5]} />
+      <planeGeometry args={[width * 16, height * 16]} />
       <shaderMaterial vertexShader={vertex} fragmentShader={water} args={[shader]} />
     </mesh>
   )

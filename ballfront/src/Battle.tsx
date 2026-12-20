@@ -310,10 +310,34 @@ export default function Battle({ game: g, country, room }: Campaign) {
     return () => window.removeEventListener('keydown', key)
   }, [menu, paused, capital, walking, blocked])
   const members = squad === undefined ? undefined : allIds
+  function squadOrder(id: number, action: 'guard' | 'attack', border?: string) {
+    // Dispatch from the clicked card's soldiers, even if another commander
+    // is selected or shares their province marker.
+    const units = g.units.filter((u) => u.owner === country && u.squad === id && landBall(u))
+    if (!units.length) return
+    chooseSquad(id, units[0].region)
+    if (action === 'attack' && !war.some((pair) => !border || pair.includes(border))) {
+      toast(t('Önce savaş ilan et', 'Declare war first'))
+      return
+    }
+    if (!border) {
+      setAim(action)
+      return
+    }
+    send({
+      type: 'balls',
+      ids: columnIds([units]),
+      members: units.map((u) => u.id),
+      squad: id,
+      order: action,
+      border,
+    })
+  }
   function deploy(region?: number, border?: string) {
     if (!hasTroops) return
     if (squad === undefined) setChosen(allIds)
-    send({ type: 'balls', ids: columnIds(selectedGroups), members, order: 'guard', region, border })
+    const action = aim === 'attack' ? 'attack' : 'guard'
+    send({ type: 'balls', ids: columnIds(selectedGroups), members, squad, order: action, region, border })
     setAim(undefined)
     setMultiple(false)
   }
@@ -334,7 +358,15 @@ export default function Battle({ game: g, country, room }: Campaign) {
     if (squad === undefined && a !== 'stop' && a !== 'defend') {
       setChosen(hasTroops ? allIds : groups.flatMap((row) => row.map((unit) => unit.id)))
     }
-    send({ type: 'balls', ids: columnIds(hasTroops ? selectedGroups : groups), members, order: a, region })
+    const border =
+      squad !== undefined && (a === 'attack' || a === 'advance') && region === undefined
+        ? me.squadOrders?.[squad]?.border
+        : undefined
+    send({
+      type: 'balls',
+      ids: columnIds(hasTroops ? selectedGroups : groups),
+      members, squad, order: a, region, border,
+    })
   }
   function point(id: number, border?: string) {
     const next = g.provinces[id]
@@ -349,7 +381,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     if (hasTroops) {
       if (aim !== 'move' && (border || (next.owner && next.owner !== country))) {
         deploy(id, border || next.owner)
-      } else if (aim === 'guard') {
+      } else if (aim === 'guard' || aim === 'attack') {
         const nearby = new Set(
           regions[id].neighbors
             .map((n) => g.provinces[n].owner)
@@ -424,6 +456,8 @@ export default function Battle({ game: g, country, room }: Campaign) {
 
   const instruction = target
     ? t('Hedef bölgeyi seç', 'Select a target region')
+    : aim === 'attack'
+      ? t('Saldırılacak sınırı seç', 'Choose a border to attack')
     : aim === 'guard'
       ? t('Sınır seç', 'Choose a border')
       : aim === 'move'
@@ -621,16 +655,16 @@ export default function Battle({ game: g, country, room }: Campaign) {
           )}
           {instruction && (
             <div className="aimOrders">
-              <button className="gold" onClick={aim === 'guard' ? () => setAim(undefined) : clear}>
+              <button className="gold" onClick={aim === 'guard' || aim === 'attack' ? () => setAim(undefined) : clear}>
                 {instruction}
                 <X />
               </button>
               {walking && (aim || target) && (
                 <button onClick={toggleWalk}>{t('Haritada seç', 'Pick on map')}</button>
               )}
-              {aim === 'guard' && (
-                <button className="success" onClick={() => deploy()}>
-                  {t('Tüm sınırlara', 'All borders')}
+              {(aim === 'guard' || aim === 'attack') && (
+                <button className={aim === 'attack' ? 'danger' : 'success'} onClick={() => deploy()}>
+                  {aim === 'attack' ? t('Tüm cephelere', 'All fronts') : t('Tüm sınırlara', 'All borders')}
                 </button>
               )}
             </div>
@@ -790,6 +824,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
           selectedGroups={selectedGroups}
           pickBall={pickBall}
           chooseSquad={chooseSquad}
+          squadOrder={squadOrder}
           squad={squad}
           fullStack={markers.length === 1 && markers[0].length === allIds.length}
           merge={

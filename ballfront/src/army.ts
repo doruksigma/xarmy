@@ -3,6 +3,7 @@ import { config } from './balance'
 import { land, skills } from './contract'
 import type { Command, Commander, Game, Unit } from './contract'
 import { atWar, canPass } from './diplomacy'
+import { reviewOrders } from './squad-orders'
 import { arrive, followStack, mergeArrivals, prune, settle } from './stack-physics'
 import { fight, resupply } from './ground-combat'
 import { eta, formFront, groundSpeed, hasFront, offset } from './ground-front'
@@ -287,6 +288,11 @@ function review(g: Game, groups: Map<number, Unit[]>) {
     plan.owners[i] = owner
   }
   resupply(g)
+  // Prune wiped-out squads once per review, retaining the country-wide
+  // instruction for the next army. Embarked soldiers still hold their slots.
+  const living = new Set<number>()
+  for (const u of g.units) if (u.hp > 0 && u.squad) living.add(u.squad)
+  for (const id of Object.keys(g.players)) reviewOrders(g, id, living)
   const scheduled = new Map<string, Commander>()
   const signatures = new Map<number, string>()
   for (const c of g.commanders) {

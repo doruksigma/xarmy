@@ -1,3 +1,4 @@
+import { mapWalkerSize } from './walk'
 import { nation, regions, nations } from '../atlas'
 import { localBattles } from './battles'
 import { stats } from '../balance'
@@ -234,8 +235,9 @@ export function paintHUD(
     z = v.zoom
   const drawProvinces = z >= 32 && props.mode === 'play'
   const blocked: number[] = []
-  const actor = avatar && z >= 14 ? locate(avatar.x, avatar.y, v, GROUND + 0.5) : undefined
-  if (actor) blocked.push(actor.x, actor.y, z * 0.36 + 4, z * 0.58 + 4)
+  const walkerSize = mapWalkerSize(v)
+  const actor = avatar && z >= 14 ? locate(avatar.x, avatar.y, v, GROUND + walkerSize * 0.5) : undefined
+  if (actor) blocked.push(actor.x, actor.y, z * walkerSize * 0.36 + 4, z * walkerSize * 0.58 + 4)
   const shown = new Set<string>()
   const occupiedCities = new Map<number, number>()
   // Keep nearby city text away from troops and their strength badges.
@@ -295,8 +297,12 @@ export function paintHUD(
         const below = Math.max(p.y + z * 0.62, occupied) + 12
         const half = Math.max(48, (r.city?.length || 0) * 4 + 24)
         let x = p.x
-        if (actor && Math.abs(below - actor.y) < z * 0.57 + 10 && Math.abs(x - actor.x) < half + z * 0.36)
-          x = actor.x + (actor.x >= x ? -1 : 1) * (half + z * 0.36)
+        if (
+          actor &&
+          Math.abs(below - actor.y) < z * walkerSize * 0.57 + 10 &&
+          Math.abs(x - actor.x) < half + z * walkerSize * 0.36
+        )
+          x = actor.x + (actor.x >= x ? -1 : 1) * (half + z * walkerSize * 0.36)
         const cityName = (r.capital ? '★ ' : '') + (r.city || '')
         c.font = 'bold 13px Barlow, sans-serif'
         drawFlag(c, country, x - 9 - c.measureText(cityName).width / 2, below - 5, 14)
@@ -531,4 +537,15 @@ export function paintHUD(
     title(c, p.x, p.y - 11 - age * 24, '−' + Math.round(s.damage), '#ffbd69', 14)
   }
   c.globalAlpha = 1
+  if (avatar && z < 14) {
+    const p = locate(avatar.x, avatar.y, v)
+    c.beginPath()
+    c.arc(p.x, p.y, 8, 0, 2 * Math.PI)
+    c.lineWidth = 4
+    c.strokeStyle = '#102c45'
+    c.stroke()
+    c.lineWidth = 2
+    c.strokeStyle = '#79fcdb'
+    c.stroke()
+  }
 }

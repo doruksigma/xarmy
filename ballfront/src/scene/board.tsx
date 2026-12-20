@@ -1,14 +1,6 @@
 import { useMemo, useLayoutEffect, useEffect } from 'react'
 import { useFrame } from '@react-three/fiber'
-import {
-  BufferAttribute,
-  BufferGeometry,
-  Color,
-  DoubleSide,
-  PerspectiveCamera,
-  ShapeUtils,
-  Vector2,
-} from 'three'
+import { BufferAttribute, BufferGeometry, Color, DoubleSide, ShapeUtils, Vector2 } from 'three'
 import { regions, nation, borders, rivers } from '../atlas'
 import type { Border, Point, SceneProps } from '../contract'
 import { boardVisibility } from './culling'
@@ -121,6 +113,7 @@ varying vec3 vColor;
 void main(){
   vColor=ink.rgb;
   float weight=abs(ink.a);
+  if(!isOrthographic && weight<1.)weight*=1.-smoothstep(.08,.26,pixel);
   if(ink.a<0.)weight*=1.+.16*sin(5.*time);
   vec3 p=position;
   p.xz+=offset*weight*pixel*.5;
@@ -130,21 +123,34 @@ void main(){
 const strokeFragment = `
 varying vec3 vColor;
 uniform float opacity;
+uniform vec2 fogRange;
 void main(){
-  gl_FragColor=vec4(vColor,opacity * (1. - smoothstep(7., 32., 1. / gl_FragCoord.w)));
+  gl_FragColor=vec4(vColor,opacity * (1. - smoothstep(fogRange.x, fogRange.y, 1. / gl_FragCoord.w)));
   #include <colorspace_fragment>
 }
 `
-function Ink({ stroke, opacity, order }: { stroke: Stroke; opacity: number; order: number }) {
-  const uniforms = useMemo(
-    () => ({ time: { value: 0 }, pixel: { value: 0.1 }, opacity: { value: opacity } }),
-    [opacity],
+function Ink({
+  stroke,
+  opacity,
+  order,
+  surface,
+}: {
+  stroke: Stroke
+  opacity: number
+  order: number
+  surface: Surface
+}) {
+  const shader = useMemo(
+    () => ({
+      uniforms: {
+        time: surface.drift,
+        pixel: surface.pixel,
+        fogRange: surface.fogRange,
+        opacity: { value: opacity },
+      },
+    }),
+    [surface, opacity],
   )
-  const shader = useMemo(() => ({ uniforms }), [uniforms])
-  useFrame(({ camera, clock }) => {
-    uniforms.pixel.value = camera instanceof PerspectiveCamera ? 0.023 : 0.77 / camera.zoom + 0.023
-    uniforms.time.value = clock.elapsedTime
-  })
   return (
     <mesh geometry={stroke.geometry} renderOrder={order}>
       <shaderMaterial
@@ -360,12 +366,12 @@ export function Board({
       <mesh geometry={b.land.edges}>
         <meshBasicMaterial vertexColors side={DoubleSide} />
       </mesh>
-      <Ink stroke={b.aqua} opacity={0.18} order={1} />
-      <Ink stroke={b.foam} opacity={0.77} order={2} />
-      <Ink stroke={b.rim} opacity={0.9} order={3} />
-      <Ink stroke={b.riversInk} opacity={0.88} order={4} />
-      <Ink stroke={b.ridges} opacity={0.82} order={5} />
-      <Ink stroke={b.edges} opacity={0.77} order={6} />
+      <Ink surface={surface} stroke={b.aqua} opacity={0.18} order={1} />
+      <Ink surface={surface} stroke={b.foam} opacity={0.77} order={2} />
+      <Ink surface={surface} stroke={b.rim} opacity={0.9} order={3} />
+      <Ink surface={surface} stroke={b.riversInk} opacity={0.88} order={4} />
+      <Ink surface={surface} stroke={b.ridges} opacity={0.82} order={5} />
+      <Ink surface={surface} stroke={b.edges} opacity={0.77} order={6} />
     </>
   )
 }

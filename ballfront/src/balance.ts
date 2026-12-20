@@ -8,6 +8,23 @@ export const config = {
   day: 10,
   players: 30,
 }
+
+// Difficulty changes decisions and spending ambition only. Costs, recruitment
+// times, damage, health and income remain identical for humans and every bot.
+export const aiProfiles = {
+  easy: {
+    period: 16, support: 0.3, caution: 1.45, mobilize: 5, grace: 180, cooldown: 180, wars: 1,
+    armyBase: 12, armySize: 1, warReserve: 4, armyMax: 22, queue: 1, researchEvery: 4, researchMax: 2,
+  },
+  normal: {
+    period: 10, support: 0.45, caution: 1.15, mobilize: 4, grace: 120, cooldown: 120, wars: 2,
+    armyBase: 14, armySize: 1.5, warReserve: 8, armyMax: 38, queue: 2, researchEvery: 3, researchMax: 3,
+  },
+  hard: {
+    period: 6, support: 0.65, caution: 1, mobilize: 3, grace: 75, cooldown: 90, wars: 3,
+    armyBase: 16, armySize: 2, warReserve: 12, armyMax: 60, queue: 3, researchEvery: 2, researchMax: 5,
+  },
+}
 function spec(
   hp: number,
   attack: number,

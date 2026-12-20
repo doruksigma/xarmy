@@ -1,8 +1,10 @@
 import { unpack, type Reply } from './site-protocol'
+import type { Difficulty } from './contract'
 import type { Campaign } from './protocol'
 type Auth = { name: string; token: string }
 interface Join {
   solo?: boolean
+  soloDifficulty?: Difficulty
   country: string
   create?: { training?: boolean; difficulty?: string }
 }
@@ -83,7 +85,7 @@ export class SiteClient {
         name: this.auth.name,
         country: start.country,
         training: start.create?.training,
-        difficulty: start.create?.difficulty,
+        difficulty: start.solo ? (start.soloDifficulty ?? 'easy') : start.create?.difficulty,
       })
     else {
       let data
