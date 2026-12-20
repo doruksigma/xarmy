@@ -85,12 +85,18 @@ function commandGroup(g: Game, owner: string, cmd: Extract<BallCommand, { type: 
   const chosen = g.units.filter((u) => u.owner === owner && landBall(u) && ids.has(u.id))
   if (chosen.length !== cmd.ids.length) return invalid
   const prior = chosen[0].squad
-  if (
+  const whole =
     prior &&
     chosen.every((u) => u.squad === prior) &&
     !g.units.some((u) => u.squad === prior && !ids.has(u.id))
-  )
-    return 'Bu grubun zaten komutanı var'
+  // A recruit can arrive between the client snapshot and the server tick.
+  // A stale rename must never turn into a paid regrouping order.
+  if (cmd.rename !== undefined && (!whole || cmd.rename !== prior)) return invalid
+  if (whole) {
+    if (chosen[0].squadName === name) return 'Bu grubun zaten komutanı var'
+    for (const u of chosen) u.squadName = name
+    return null
+  }
   if (g.countries[owner].money < config.commander) return 'Yetersiz para'
   const key = g.nextId++
   g.countries[owner].money -= config.commander

@@ -40,6 +40,13 @@ test('campaign starts at peace with a complete economy, command group, reserves 
     assert.ok(g.countries[id].income > 0)
     const c = g.commanders.find((c) => c.owner === id)!
     const units = g.units.filter((u) => u.owner === id)
+    const army = units.filter((u) => u.base === undefined)
+    assert.equal(army.length, config.capacity)
+    const squad = army[0].squad!
+    assert.ok(squad && !unique.has(squad))
+    unique.add(squad)
+    assert.ok(army.every((u) => u.squad === squad && u.squadName === '1. Ordu'))
+    assert.ok(units.filter((u) => u.base !== undefined).every((u) => !u.squad && !u.squadName))
     assert.equal(units.filter((u) => u.commander === c.id).length, 5)
     assert.equal(units.filter((u) => u.base === undefined && !u.commander).length, 5)
     assert.ok(units.some((u) => u.kind === 'bomber' && u.base === capital && !u.commander))
@@ -101,6 +108,7 @@ test('independent production lines run simultaneously, preserve queue order, and
     ['infantry', 'infantry', 'tank', 'motor'],
   )
   assert.ok(produced.every((u) => !u.commander && u.region === city))
+  assert.ok(produced.every((u) => u.squad === produced[0].squad && u.squadName === '2. Ordu'))
   assert.equal(c.stats.produced, 4)
   assert.equal(c.queue.length, 0)
 })

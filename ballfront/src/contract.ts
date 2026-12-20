@@ -107,6 +107,7 @@ export type Notice = { id: number; tr: string; en: string; to?: string; time: nu
 export type Shot = { id: number; from: Point; to: Point; damage: number; time: number; kind: Kind }
 export type Game = {
   elapsed: number
+  squadsReady?: true
   difficulty: Difficulty
   nextId: number
   players: Record<string, string>
@@ -127,7 +128,7 @@ export type Game = {
   winners?: string[]
 }
 export type Command =
-  | { type: 'squad'; ids: number[]; name: string }
+  | { type: 'squad'; ids: number[]; name: string; rename?: number }
   | { type: 'disband'; id: number }
   | {
       type: 'balls'

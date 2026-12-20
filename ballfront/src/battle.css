@@ -247,18 +247,6 @@
   background: #13283ee8;
   padding: 6px 12px;
 }
-.deck {
-  left: calc(var(--gap) + var(--rail) + 8px);
-  right: calc(var(--gap) + var(--map) + 10px);
-  bottom: var(--gap);
-  max-width: 930px;
-  margin: auto;
-  padding: 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-
 .unitOrb {
   position: relative;
   display: block;
@@ -290,155 +278,6 @@
 .armyRow .unitOrb {
   margin-right: 5px;
 }
-.ballDeck {
-  max-width: 825px;
-  padding: 9px 11px;
-  gap: 7px;
-  max-height: calc(100dvh - var(--top));
-  overflow-y: auto;
-}
-.ballSummary,
-.composition,
-.divide,
-.ballActions,
-.automatic,
-.advisor,
-.divide strong,
-.composition span {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  min-width: 0;
-}
-.ballDeck button,
-.ballDeck select {
-  font-family: var(--display);
-  font-size: 15px;
-  line-height: 1;
-  font-weight: 600;
-  padding: 6px 9px;
-  gap: 5px;
-  min-height: 36px;
-}
-.ballDeck svg.lucide {
-  width: 17px;
-  height: 17px;
-  flex: none;
-}
-.ballSummary .ballLocation {
-  flex: 1;
-  min-width: 0;
-  justify-content: flex-start;
-  gap: 10px;
-  text-align: left;
-  font-family: inherit;
-  background: none;
-  border: none;
-  box-shadow: none;
-  padding: 3px 4px;
-}
-.ballLocation > span:nth-child(2) {
-  min-width: 0;
-}
-.ballLocation strong,
-.ballLocation small {
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ballLocation small {
-  margin-top: 4px;
-  color: var(--muted);
-  font-weight: 500;
-}
-.ballLocation svg,
-.composition svg,
-.divide strong {
-  color: var(--gold);
-}
-.ballSummary .ico {
-  width: 30px;
-  padding: 0;
-}
-.composition {
-  margin-right: 7px;
-  color: #d0deee;
-  gap: 8px;
-  font-size: 14px;
-}
-.composition span {
-  gap: 3px;
-}
-.composition small {
-  color: #74dfb9;
-}
-.ballDeck .divide {
-  border: 1px solid #daa34347;
-  border-radius: 8px;
-  padding: 4px 6px;
-  background: #382c2352;
-}
-.divide button {
-  flex: 1;
-  min-height: 32px;
-  background: #442f1f;
-  color: #ffdc8d;
-  border-color: #cc924440;
-}
-.divide strong {
-  padding: 0 4px;
-}
-.divide small {
-  margin-left: 3px;
-  color: var(--paper);
-}
-.ballActions {
-  align-items: stretch;
-  gap: 10px;
-}
-.soldierOrders {
-  display: grid;
-  gap: 5px;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  flex: 1;
-  min-width: 0;
-}
-.soldierOrders select {
-  grid-column: span 2;
-  width: 100%;
-  color: #e9cf93;
-}
-.soldierOrders button:first-of-type {
-  grid-column: span 2;
-}
-.automatic {
-  flex: 0 0 35%;
-  display: grid;
-  gap: 5px;
-  align-items: stretch;
-  grid-template-columns: 30% minmax(0, 1fr);
-  border-left: 1px solid var(--line);
-  padding-left: 9px;
-}
-.advisor {
-  grid-row: span 2;
-  flex-direction: column;
-  justify-content: center;
-  font-family: var(--display);
-  color: #ffcf6b;
-  font-weight: 700;
-  line-height: 1;
-  gap: 2px;
-}
-.advisor > div {
-  width: 52px;
-  height: 52px;
-  border-radius: 10px;
-  overflow: hidden;
-  background: radial-gradient(#60778b, #132b40);
-  border: 1px solid var(--line);
-}
 @media (max-width: 1090px), (max-height: 690px) {
   .battle {
     --rail: 49px;
@@ -459,18 +298,6 @@
   }
   .hud .roomCode {
     display: none;
-  }
-  .deck {
-    padding: 7px;
-    gap: 7px;
-  }
-  .composition {
-    display: none;
-  }
-  .ballDeck button,
-  .ballDeck select {
-    font-size: 14px;
-    padding: 5px;
   }
 }
 @media (max-width: 800px) {
@@ -497,24 +324,6 @@
   }
   .hud > button:first-child {
     font-size: 13px;
-  }
-  .deck {
-    right: var(--gap);
-  }
-
-  .ballDeck {
-    right: var(--gap);
-    gap: 5px;
-  }
-  .ballDeck .soldierOrders {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .ballDeck .automatic {
-    padding-left: 5px;
-    flex-basis: 36%;
-  }
-  .ballActions {
-    gap: 5px;
   }
   .panel {
     z-index: 3;
@@ -612,79 +421,6 @@
     width: 150px;
     right: 0;
   }
-  .deck {
-    left: var(--gap);
-    padding: 7px;
-  }
-  .ballActions {
-    flex-direction: column;
-  }
-  .ballDeck .automatic {
-    border: 0;
-    padding-left: 0;
-    grid-template-columns: 24% 1fr 1fr;
-    align-items: center;
-  }
-  .ballDeck .advisor {
-    flex-direction: row;
-    grid-row: auto;
-    font-size: 13px;
-    gap: 4px;
-  }
-  .advisor > div {
-    width: 30px;
-    height: 30px;
-    border-radius: 6px;
-  }
-  .ballDeck button,
-  .ballDeck select {
-    min-height: 36px;
-    font-size: 14px;
-    gap: 4px;
-    padding: 4px;
-  }
-  .ballDeck .divide {
-    padding: 3px;
-    gap: 4px;
-  }
-  .divide strong {
-    font-size: 14px;
-    padding: 0;
-  }
-  .divide button {
-    min-height: 30px;
-  }
-  .ballDeck .ballSummary .ballLocation {
-    font-size: 14px;
-    gap: 7px;
-    padding: 0;
-  }
-  .ballLocation .unitOrb {
-    width: 29px;
-    height: 29px;
-  }
-  .ballDeck svg.lucide {
-    width: 14px;
-    height: 14px;
-  }
-  .ballSummary .ballLocation svg {
-    display: none;
-  }
-  .ballSummary {
-    gap: 4px;
-  }
-}
-@media (max-width: 380px) {
-  .ballDeck .advisor span,
-  .ballDeck .ballSummary svg:not(.lucide-x),
-  .ballDeck .divide strong svg,
-  .ballDeck .soldierOrders button:not(:first-of-type) svg {
-    display: none;
-  }
-  .ballDeck button,
-  .ballDeck select {
-    font-size: 13px;
-  }
 }
 @media (max-height: 520px) {
   .battle {
@@ -728,26 +464,6 @@
 }
 
 @media (max-height: 520px) {
-  .ballDeck {
-    gap: 4px;
-    padding: 5px;
-    right: var(--gap);
-  }
-  .ballDeck button,
-  .ballDeck select {
-    min-height: 30px;
-    font-size: 13px;
-  }
-  .ballDeck .advisor > div {
-    width: 42px;
-    height: 42px;
-  }
-  .ballDeck .ballSummary .ballLocation {
-    padding: 0;
-  }
-  .ballDeck .soldierOrders button:not(:first-of-type) svg {
-    display: none;
-  }
   .hasDeck .ticker {
     gap: 3px;
   }
@@ -765,23 +481,13 @@
   }
 }
 
-.overview .ballSummary {
-  gap: 12px;
-  color: var(--muted);
-  font-size: 14px;
-}
-.overview .ballSummary strong {
-  font-family: var(--display);
-  color: var(--gold);
-  font-size: 17px;
-}
 .troopTrack {
   display: flex;
   align-items: center;
   flex: 1;
   min-width: 0;
 }
-.ballDeck .troopTrack .ico {
+.commandPop .troopTrack .ico {
   width: 26px;
   padding: 0;
   border: none;
@@ -802,7 +508,7 @@
 .troopStrip::-webkit-scrollbar {
   display: none;
 }
-.ballDeck .soldier {
+.commandPop .soldier {
   flex: 1 0 40px;
   max-width: 57px;
   flex-direction: column;
@@ -817,7 +523,7 @@
   margin: 0 1px;
   touch-action: pan-x;
 }
-.ballDeck .soldier:focus-visible {
+.commandPop .soldier:focus-visible {
   outline-offset: -2px;
   outline-width: 2px;
 }
@@ -850,7 +556,7 @@
   height: 100%;
   transform-origin: left center;
 }
-.ballDeck .soldier[aria-pressed='true'] {
+.commandPop .soldier[aria-pressed='true'] {
   border-color: var(--gold);
   color: var(--gold);
   background: linear-gradient(#725638, #3d3027);
@@ -858,20 +564,20 @@
 .soldier[aria-pressed='true'] .unitOrb {
   border-color: var(--gold);
 }
-.ballDeck .linkedLeft {
+.commandPop .linkedLeft {
   border-radius: 0 8px 8px 0;
   border-left-color: transparent;
   margin-left: 0;
 }
-.ballDeck .linkedRight {
+.commandPop .linkedRight {
   border-radius: 8px 0 0 8px;
   border-right-color: transparent;
   margin-right: 0;
 }
-.ballDeck .linkedLeft.linkedRight {
+.commandPop .linkedLeft.linkedRight {
   border-radius: 0;
 }
-.ballDeck .linkedRight::after {
+.commandPop .linkedRight::after {
   content: '';
   width: 7px;
   height: 2px;
@@ -882,25 +588,17 @@
   border-radius: 2px;
   z-index: 1;
 }
-@media (min-width: 805px) {
-  .ballDeck .soldierOrders {
-    grid-template-columns: 1.7fr 1.3fr repeat(4, minmax(0, 1fr));
-  }
-  .ballDeck .soldierOrders :is(select, button:first-of-type) {
-    grid-column: auto;
-  }
-}
 @media (max-width: 800px), (max-height: 520px) {
   .hasDeck .mapTools {
     top: auto;
-    bottom: calc(var(--deck-height, 160px) + 2 * var(--gap));
+    bottom: calc(var(--deck-height, 46px) + 2 * var(--gap));
   }
   .hasDeck .modes {
-    max-height: min(55dvh, calc(100dvh - var(--deck-height, 160px) - var(--top) - 65px));
+    max-height: min(55dvh, calc(100dvh - var(--deck-height, 46px) - var(--top) - 65px));
   }
 }
 @media (max-width: 1000px), (max-height: 690px) {
-  .ballDeck .soldier {
+  .commandPop .soldier {
     flex-basis: 34px;
     padding: 5px 0;
     gap: 5px;
@@ -917,18 +615,8 @@
 }
 @media (max-width: 620px) {
   .hasDeck .rail {
-    max-height: calc(100dvh - var(--top) - var(--deck-height, 160px) - 14px);
+    max-height: calc(100dvh - var(--top) - var(--deck-height, 46px) - 14px);
     overflow-y: auto;
-  }
-  .troopTrack {
-    flex: none;
-  }
-  .overview .ballSummary {
-    gap: 7px;
-    font-size: 13px;
-  }
-  .overview .ballSummary strong {
-    font-size: 15px;
   }
 }
 @media (max-height: 690px) and (max-width: 800px) {
@@ -941,26 +629,8 @@
     right: calc(var(--tools) + 2 * var(--gap));
   }
   .hasDeck .tools {
-    max-height: calc(100dvh - var(--top) - var(--deck-height, 160px) - 10px);
+    max-height: calc(100dvh - var(--top) - var(--deck-height, 46px) - 10px);
     overflow-y: auto;
-  }
-  .ballDeck .automatic {
-    grid-template-columns: 30% minmax(0, 1fr);
-    flex: 0 0 34%;
-  }
-  .ballDeck .advisor {
-    font-size: 12px;
-  }
-  .ballDeck .advisor > div {
-    display: block;
-    width: 33px;
-    height: 33px;
-  }
-  .ballDeck .soldierOrders {
-    grid-template-columns: 1.7fr 1.3fr repeat(4, minmax(0, 1fr));
-  }
-  .ballDeck .soldierOrders :is(select, button:first-of-type) {
-    grid-column: auto;
   }
 }
 @media (max-height: 520px) and (min-width: 500px) and (max-width: 620px) {
@@ -970,23 +640,6 @@
   .hud button.ico {
     position: static;
   }
-  .deck {
-    left: calc(var(--rail) + 2 * var(--gap));
-  }
-  .ballActions {
-    flex-direction: row;
-  }
-  .ballDeck .advisor {
-    flex-direction: column;
-    grid-row: span 2;
-  }
-  .ballDeck .automatic button svg,
-  .ballDeck .advisor span {
-    display: none;
-  }
-  .troopTrack {
-    flex: 1;
-  }
   .hasDeck .rail {
     max-height: calc(100dvh - var(--top) - 5px);
   }
@@ -995,60 +648,6 @@
 .hasDeck .rail button,
 .hasDeck .tools button {
   flex: none;
-}
-/* Leave the centre of a short landscape map free when a stack is selected. */
-@media (max-height: 520px) and (min-width: 500px) {
-  .ballDeck.canSplit {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 40%;
-  }
-  .canSplit .soldierOrders,
-  .canSplit .ballActions {
-    grid-column: 1 / -1;
-  }
-  .canSplit .divide {
-    padding: 2px;
-    gap: 3px;
-  }
-  .canSplit .divide strong {
-    font-size: 13px;
-  }
-  .canSplit .divide strong svg,
-  .canSplit .ballLocation svg {
-    display: none;
-  }
-  .canSplit .ballSummary {
-    gap: 3px;
-  }
-}
-@media (max-height: 520px) and (max-width: 789px) {
-  .canSplit .divide small,
-  .canSplit .ballSummary button:not(.ico) svg {
-    display: none;
-  }
-}
-@media (max-height: 520px) and (max-width: 610px) {
-  .canSplit .ballSummary .unitOrb {
-    display: none;
-  }
-}
-.ballDeck button.advisor {
-  border: 1px solid #c69d55a8;
-  background: linear-gradient(#493b2d, #322d26);
-  color: #ffda8d;
-  padding: 2px;
-  min-height: 36px;
-  font-weight: 700;
-  font-size: 14px;
-}
-.ballDeck button.advisor[aria-expanded='true'] {
-  border-color: var(--gold);
-  background: #705634;
-}
-button.advisor > div {
-  width: 40px;
-  height: 40px;
-  pointer-events: none;
 }
 .aimOrders {
   display: flex;
@@ -1061,115 +660,6 @@ button.advisor > div {
   min-height: 34px;
   font-size: 14px;
 }
-.squadPanel {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-}
-.squadHeading,
-.squadHeading span,
-.squadCreate,
-.squadList,
-.squadRow {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.squadHeading strong,
-.squadHeading svg,
-.squadPick b {
-  color: var(--gold);
-}
-.squadHeading span {
-  font-size: 14px;
-  gap: 4px;
-}
-.squadHeading .ico {
-  margin-left: auto;
-  width: 32px;
-  height: 30px;
-  min-height: 30px;
-}
-.squadList {
-  overflow-x: auto;
-  min-width: 0;
-  padding: 2px 0;
-  touch-action: pan-x;
-}
-.squadRow {
-  flex: none;
-  gap: 1px;
-}
-.squadRow .squadPick {
-  border-radius: 6px 0 0 6px;
-  gap: 9px;
-}
-.squadPick span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  max-width: 145px;
-}
-.squadRow .squadDisband {
-  border-radius: 0 6px 6px 0;
-  color: #ffaf98;
-  min-width: 34px;
-}
-.squadCreate input {
-  flex: 1;
-  min-width: 0;
-  min-height: 34px;
-  padding: 5px 8px;
-}
-.squadCreate .gold {
-  margin-bottom: 3px;
-}
-.ballDeck.managing {
-  overflow-y: auto;
-}
-.automatic button[aria-pressed='true'] {
-  background: #0b745b;
-  border-color: var(--gold);
-}
-@media (max-width: 620px) {
-  .ballDeck button.advisor span {
-    display: block;
-  }
-  .ballDeck button.advisor {
-    font-size: 13px;
-  }
-  button.advisor > div {
-    width: 24px;
-    height: 24px;
-  }
-}
-@media (max-width: 380px), (max-height: 520px) and (max-width: 620px) {
-  .ballDeck button.advisor > div {
-    display: none;
-  }
-  .ballDeck button.advisor {
-    font-size: 12px;
-  }
-}
-@media (max-height: 520px) {
-  .ballDeck button.advisor {
-    font-size: 12px;
-  }
-  .ballDeck.managing {
-    gap: 3px;
-  }
-  .squadPanel {
-    gap: 2px;
-  }
-  .squadHeading .ico {
-    min-height: 26px;
-    height: 26px;
-  }
-  .squadCreate input {
-    min-height: 30px;
-  }
-}
-
 /* Keep the camera, fullscreen and menu buttons together in both views. */
 .hud .viewButtons {
   display: flex;

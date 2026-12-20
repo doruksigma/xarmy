@@ -424,7 +424,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
   const training = [
     [
       hasTroops,
-      t('Alt çubuktan veya haritadan asker seç.', 'Pick a soldier from the bottom bar or the map.'),
+      t('Komutan kutusuna veya haritada bir topa dokun.', 'Tap Commander or a ball on the map.'),
     ],
     [allIds.length >= 2, t('Tümü ile kara kuvvetlerini seç.', 'Use All to select ground troops.')],
     [

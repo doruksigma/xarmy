@@ -7,6 +7,7 @@ import { translate } from './errors'
 import { unlock, volume, music, audioGame, click } from './sound'
 import './styles.css'
 import './battle.css'
+import './command.css'
 
 document.addEventListener('pointerdown', unlock)
 document.addEventListener('keydown', unlock)

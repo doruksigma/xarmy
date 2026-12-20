@@ -5,6 +5,7 @@ import { command, createGame, step } from './engine'
 import type { Campaign, Patch, RoomInfo } from './protocol'
 import { visionFor } from './vision'
 import { claimGarrison, type GarrisonHistory } from './garrison'
+import { assignSquads } from './squads'
 
 // Private sessions run entirely in this worker. No local state or results are
 // accepted by the multiplayer service. Only a save includes the AI's full state.
@@ -145,7 +146,10 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
   }
   if (req.op === 'resume') {
     try {
-      if (validSave(req.data)) return open(req.data)
+      if (validSave(req.data)) {
+        assignSquads(req.data.game)
+        return open(req.data)
+      }
     } catch {
       // An invalid local save must not take down the menu's worker bridge.
     }

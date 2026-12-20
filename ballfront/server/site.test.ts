@@ -43,6 +43,14 @@ test(
     const ids = own(first)
       .flat()
       .map((u) => u.id)
+    const squad = own(first)[0][0].squad!
+    assert.ok(squad && own(first)[0].every((u) => u.squad === squad && u.squadName === '1. Ordu'))
+    const rename = { type: 'squad', ids, name: 'Başkent', rename: squad }
+    assert.ok((await send(guest, 'cmd', rename)).notice)
+    assert.ok((await send(host, 'cmd', { ...rename, ids: ids.slice(1) })).notice)
+    const renamed = await send(host, 'cmd', rename)
+    assert.equal(renamed.ok, 'squad')
+    assert.equal(renamed.game!.countries.turkey.money, first.game!.countries.turkey.money)
     const move = { type: 'balls', ids, order: 'move', region: nation.turkey.capital }
     assert.ok((await send(guest, 'cmd', move)).notice)
     assert.ok((await send(host, 'cmd', { ...move, money: 10000 })).notice)
@@ -54,10 +62,14 @@ test(
     assert.ok((await send(host, 'cmd', { ...split, percent: 51 })).notice)
     assert.equal((await send(host, 'cmd', split, rid)).ok, 'split')
     await send(host, 'cmd', split, rid)
+    const resumed = own(await send(host, 'resume'))
+    assert.ok(resumed.flat().every((u) => u.squad === squad && u.squadName === 'Başkent'))
     assert.deepEqual(
-      own(await send(host, 'resume')).map((s) => s.length),
+      resumed.map((s) => s.length),
       [5, 5],
     )
+    assert.equal((await send(host, 'cmd', { type: 'disband', id: squad })).ok, 'disband')
+    assert.ok(own(await send(host, 'sync')).flat().every((u) => !u.squad))
     await send(guest, 'say', { text: 'Merhaba', channel: 'all' })
     assert.equal((await send(host, 'sync')).chat?.at(-1)?.text, 'Merhaba')
     assert.ok((await send(guest, 'leave')).left)

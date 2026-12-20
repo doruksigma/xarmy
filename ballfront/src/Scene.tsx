@@ -9,6 +9,7 @@ import { Board, frontiers, nearestBorder } from './scene/board'
 import { bindControls, cameraTick, GROUND, locate, unproject, viewState } from './scene/camera'
 import { Parade } from './scene/hero'
 import { Landmarks } from './scene/landmarks'
+import { Sky } from './scene/sky'
 import { Ocean } from './scene/ocean'
 import { useSurface } from './scene/surface'
 import { Forces, type Hit } from './scene/forces'
@@ -189,11 +190,12 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
     <>
       <color attach="background" args={[walking ? '#c9e2ed' : '#287e9b']} />
       {walking && <fog attach="fog" args={['#c9e2ed', 7, 35]} />}
+      {walking && <Sky surface={surface} />}
       {walker && <WalkerModel pose={walker.pose} map={walking ? undefined : view} />}
       {walker && walking && <Destination walker={walker} />}
       <hemisphereLight args={['#e3f2ff', '#939dc1', 1.65]} />
       <directionalLight position={[-6, 8, 4]} color="#ffebc8" intensity={2.55} />
-      <directionalLight position={[4, 3, -5]} color="#ffe6a8" intensity={1.88} />
+      <directionalLight position={[4, 3, -5]} color={walking ? '#cadeff' : '#ffe6a8'} intensity={walking ? 1.6 : 1.88} />
       <Ocean surface={surface} />
       <Board surface={surface} props={props} front={frontier} hovered={hover} />
       <Landmarks avatar={walker?.pose} quality={props.quality} game={g} />

@@ -125,7 +125,7 @@ export const terrainVertex = `
     vPoint = position.xz;
     vTint = color;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
-    vClip = gl_Position.xy / gl_Position.w;
+    vClip = gl_Position.xy * projectionMatrix[3][3];
   }
 `
 
@@ -165,7 +165,12 @@ export const terrainFragment =
     float hill = texture2D(reliefMap, atlasUV(vPoint)).r - .808;
     float shore = 1. - smoothstep(.0, .09, coastDistance(vPoint));
     vec3 grain = texture2D(paper, vPoint / 6.).rgb - .5;
-    float hills = clamp(hill * 2.45, -.54, .45) * reliefReady;
+    // Ease the atlas relief into finer grain at eye level.
+    float nearGround = (1. - smoothstep(7., 16., 1. / gl_FragCoord.w)) * float(!isOrthographic);
+    float hills = clamp(hill * 1.95, -.42, .39) * reliefReady * (1. - .61 * nearGround);
+    if (detailLevel > 0. && !isOrthographic) {
+      grain += nearGround * (texture2D(paper, vPoint * .81).rgb - .5);
+    }
     float flecks = dot(grain,vec3(.31,.118,.08)) * (.42 + .58 * detailLevel);
     vec3 col = vTint * (1. + hills + flecks);
     col += vec3(.078,.052,.017) * shore;

@@ -28,13 +28,13 @@ const water =
       float ripple = cos(d*145. - drift*1.78 + wave.r*4.);
       col += smoothstep(.7,.99,ripple) * sand * wave.r * detailLevel * .74;
     }
-    col = daylight(col, p, vScreen);
+
     vec2 g = abs(fract(vSea/7.5)-.5);
     vec2 scale = max(fwidth(vSea/7.5),vec2(.00001));
     vec2 line = smoothstep(vec2(0.),scale*.73,g);
     col += .041 * (1. - .7*page) * (1.-min(line.x,line.y));
     col *= .45 + .55*smoothstep(-3.,0.,edge);
-    gl_FragColor = vec4(col,1.);
+    gl_FragColor = vec4(daylight(col, p, vScreen),1.);
     #include <colorspace_fragment>
   }
 `
@@ -45,7 +45,7 @@ const vertex = `
     vec4 wp = modelMatrix*vec4(position,1.);
     vSea = wp.xz;
     gl_Position = projectionMatrix*viewMatrix*wp;
-    vScreen = gl_Position.xy/gl_Position.w;
+    vScreen = gl_Position.xy * projectionMatrix[3][3];
   }
 `
 export function Ocean({ surface }: { surface: Surface }) {

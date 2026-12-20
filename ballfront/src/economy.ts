@@ -6,6 +6,7 @@ import { seaSpawn } from './navy'
 import { notify } from './diplomacy'
 import { arrive } from './stack-physics'
 import { offset } from './ground-front'
+import { assignSquads } from './squads'
 
 const basicCost: Record<Building, number> = {
   barracks: 160,
@@ -201,6 +202,7 @@ function production(g: Game, id: string, c: Country, dt: number) {
 }
 
 export function stepEconomy(g: Game, dt: number) {
+  const firstRecruit = g.units.length
   const day = Math.floor((g.elapsed + 1e-7) / payPeriod)
   if (day !== Math.floor((g.elapsed - dt + 1e-7) / payPeriod)) updateIncome(g, true)
   for (const [id, c] of Object.entries(g.countries)) {
@@ -217,4 +219,5 @@ export function stepEconomy(g: Game, dt: number) {
     }
     if (c.queue.length) production(g, id, c, dt)
   }
+  if (g.units.length > firstRecruit) assignSquads(g, firstRecruit)
 }

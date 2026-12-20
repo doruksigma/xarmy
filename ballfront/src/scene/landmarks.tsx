@@ -12,11 +12,13 @@ import {
   MeshLambertMaterial,
   Object3D,
   PerspectiveCamera,
+  PlaneGeometry,
   BufferGeometry,
   Float32BufferAttribute,
 } from 'three'
 import { regions, rivers } from '../atlas'
 import type { Game, Point, Region } from '../contract'
+import { Kit } from '../models/geometry'
 import { GROUND } from './camera'
 import { contains } from '../ground-routes'
 import type { WalkerPose } from './WalkerModel'
@@ -71,10 +73,30 @@ function penumbra() {
   return disc
 }
 
-type Form = 'cube' | 'snow' | 'peak' | 'pine' | 'shade' | 'roof' | 'foliage'
+// One instanced trim mesh per neighbourhood. Windows use flat quads on
+// the local walls so they stay attached even when the house is rotated.
+function facade() {
+  const trim = new Kit(false)
+  trim.box('#79655a', [0, 0.05, 0], [1.07, 0.10, 1.07])
+  trim.box('#764437', [0, 0.964, 0], [1.14, 0.073, 1.14])
+  trim.box('#6c4837', [0, 0.21, 0.51], [0.25, 0.42, 0.052])
+  trim.box('#a85e39', [0, 0.445, 0.59], [0.39, 0.052, 0.22])
+  for (let i = 0; i < 4; i++) {
+    const yaw = i * Math.PI / 2
+    for (const u of [-0.237, 0.237]) {
+      const x = Math.sin(yaw) * 0.51 + Math.cos(yaw) * u
+      const z = Math.cos(yaw) * 0.51 - Math.sin(yaw) * u
+      trim.add(new PlaneGeometry(0.20, 0.235), '#344453', [x, 0.707, z], [0, yaw, 0])
+    }
+  }
+  return trim.finish()
+}
+
+type Form = 'cube' | 'facade' | 'snow' | 'peak' | 'pine' | 'shade' | 'roof' | 'foliage'
 type Item = { x: number; y: number; z: number; w: number; h: number; d: number; c: string; yaw: number }
 const shape: Record<Form, () => BufferGeometry> = {
   cube: () => new BoxGeometry(),
+  facade,
   pine: () => new ConeGeometry(0.5, 1, 6),
   peak: () => summit(false),
   snow: () => summit(true),
@@ -115,7 +137,7 @@ function kit() {
       const material =
         name === 'shade'
           ? new MeshBasicMaterial({ transparent: true, opacity: 0.61, depthWrite: false, vertexColors: true })
-          : new MeshLambertMaterial({ flatShading: true, vertexColors: name === 'peak' || name === 'snow' })
+          : new MeshLambertMaterial({ flatShading: true, vertexColors: !!geometry.getAttribute('color') })
       const mesh = new InstancedMesh(geometry, material, items.length)
       items.forEach((i, j) => {
         obj.position.set(i.x, i.y, i.z)
@@ -227,11 +249,29 @@ function decorate(quality: number) {
       const k = i > 3 ? fine : main
       k.part('cube', px, h * 0.5, pz, w, h, w, c, yaw)
       k.part('roof', px, h + 0.061, pz, w * 1.14, 0.128, w * 1.14, rand() > 0.55 ? '#b44b35' : '#754f44', yaw)
-      if (hi) fine.part('cube', px, h * 0.66, pz + w * 0.505, 0.059, 0.087, 0.015, '#3c4a57')
+      if (hi) {
+        fine.part('facade', px, 0, pz, w, h, w, '#ffffff', yaw)
+        fine.shade(px, pz, w * 1.58)
+      }
+    }
+    // Small, alternating cypress clusters flank the streets. Keep them
+    // out of the harbour and the centre where units and facilities sit.
+    if (hi) {
+      const sign = r.id % 2 ? 1 : -1
+      for (let i = 0; i < 3; i++) {
+        const px = x + (i - 1) * 0.17 + sign * 0.12
+        const pz = z - (r.capital ? 0.65 : 0.46) + i % 2 * 0.04
+        if (!contains(r, { x: px, y: pz })) continue
+        const h = i === 1 ? 0.39 : 0.27
+        fine.shade(px, pz, 0.21)
+        fine.part('cube', px, 0.055, pz, 0.035, 0.11, 0.035, '#633927')
+        fine.part('foliage', px, h / 2 + 0.061, pz, 0.153, h, 0.15, i === 1 ? '#397a4b' : '#659347')
+      }
     }
     if (r.capital) {
       main.part('cube', x - 0.27, 0.34, z - 0.21, 0.2, 0.68, 0.2, '#f1d397')
       main.part('roof', x - 0.27, 0.845, z - 0.21, 0.23, 0.34, 0.23, '#497679')
+      if (hi) fine.part('facade', x - 0.27, 0, z - 0.21, 0.2, 0.68, 0.2, '#ffffff')
       main.part('cube', x - 0.27, 1.08, z - 0.21, 0.035, 0.22, 0.035, '#ffbf44')
     }
   }

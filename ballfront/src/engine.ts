@@ -8,6 +8,7 @@ import { diplomacyAction, stepDiplomacy } from './diplomacy'
 import { birth, economyAction, stepEconomy, updateIncome } from './economy'
 import { freeSlot, offset } from './ground-front'
 import { navyAction, seaSpawn, stepNavy } from './navy'
+import { assignSquads } from './squads'
 
 function government(): Country {
   return {
@@ -82,6 +83,7 @@ export function createGame(difficulty: Difficulty = 'normal'): Game {
       birth(g, id, coast.id, 'destroyer')
     }
   }
+  assignSquads(g)
   updateIncome(g)
   return g
 }

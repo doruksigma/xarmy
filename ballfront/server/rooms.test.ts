@@ -92,6 +92,8 @@ test('admission refuses invalid claims and occupied countries, preserves private
     group.map((b) => b.length),
     [10],
   )
+  const initial = group[0][0].squad
+  assert.ok(initial && group[0].every((u) => u.squad === initial && u.squadName === '1. Ordu'))
   assert.equal(await accepted(a, { type: 'split', id: group[0][0].id, percent: 50 }), 'split')
   assert.equal(privateGame.country, 'turkey')
   assert.deepEqual(await request(b, 'rooms'), [])
@@ -120,6 +122,7 @@ test('admission refuses invalid claims and occupied countries, preserves private
     stacks(restored.game, 'turkey').map((b) => b.length),
     [5, 5],
   )
+  assert.ok(stacks(restored.game, 'turkey').flat().every((u) => u.squad === initial))
   assert.equal(restored.game.players.turkey, 'Copy')
   assert.ok(restored.game.elapsed >= guest.game.elapsed)
   assert.ok(restored.game.commanders.some((a) => a.id === privateGame.game.commanders[0].id))

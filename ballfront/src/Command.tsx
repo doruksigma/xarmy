@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { memo, useEffect, useMemo, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   ArrowRight,
   ChevronLeft,
@@ -8,7 +8,11 @@ import {
   CheckCheck,
   Crosshair,
   Footprints,
-  LocateFixed,
+  ChevronUp,
+  Pencil,
+  Plus,
+  Ellipsis,
+  Medal,
   MapPin,
   MousePointer2,
   OctagonPause,
@@ -263,7 +267,7 @@ function TroopStrip({
               size={row.length}
               kind={soldier.kind as (typeof land)[number]}
               health={Math.ceil(soldier.hp)}
-              place={location(soldier.region)}
+              place={[location(soldier.region), soldier.squadName].filter(Boolean).join(' · ')}
               lang={lang}
               pressed={pressed.has(soldier.id)}
               left={i > 0}
@@ -281,124 +285,201 @@ function TroopStrip({
   )
 }
 
+type Squad = { units: Unit[]; size: number; name: string }
+type RosterProps = Pick<
+  DeckProps,
+  'groups' | 'selectedGroups' | 'game' | 'country' | 'lang' | 'chooseSquad' | 'pickBall' | 'all' | 'squad'
+> & {
+  squads: Map<number, Squad>
+  done: () => void
+}
 function SquadPanel({
   groups,
+  selectedGroups,
   country,
   game,
   lang,
-  selectedGroups,
   chooseSquad,
+  pickBall,
+  all,
+  squad,
+  squads,
   done,
-}: Pick<DeckProps, 'groups' | 'country' | 'game' | 'lang' | 'selectedGroups' | 'chooseSquad'> & {
-  done: () => void
-}) {
+}: RosterProps) {
   const t = tr(lang)
+  const [editing, edit] = useState<number | 'new'>()
   const [value, rename] = useState('')
-  const army = groups.flat()
-  const squads = new Map<number, Unit[]>()
-  for (const unit of army) {
-    if (unit.squad === undefined) continue
-    const row = squads.get(unit.squad) ?? []
-    row.push(unit)
-    squads.set(unit.squad, row)
-  }
-  const selected = selectedGroups.length ? selectedGroups.flat() : army
+  const selected = selectedGroups.flat()
   const existing = selected[0]?.squad
-  const duplicate =
+  const whole =
     existing !== undefined &&
-    selected.length === squads.get(existing)?.length &&
-    selected.every((unit) => unit.squad === existing)
-  const names = new Set(Array.from(squads.values(), (units) => units[0].squadName))
-  const placeholder = (n: number) => t(n + '. Ordu', 'Army ' + n)
-  let index = 1
-  while (names.has(placeholder(index))) index++
-  const name = value.trim() || placeholder(index)
+    selected.length === squads.get(existing)?.size &&
+    selected.every((u) => u.squad === existing)
+  const current = typeof editing === 'number' ? squads.get(editing) : undefined
+  const create = editing === 'new' && selected.length > 0 && !whole
+  const name = value.trim()
   const issue =
-    selected.length > config.capacity
-      ? t('En çok 10 asker seç. Büyük topları önce böl.', 'Select up to 10 troops. Split large stacks first.')
-      : duplicate
-        ? t('Bu askerler zaten aynı komutana bağlı.', 'These troops already share a commander.')
-        : game.countries[country].money < config.commander
-          ? t('Yeterli para yok.', 'Not enough funds.')
-          : !/^[\p{Letter}\p{Number} ._'-]+$/u.test(name)
-            ? t('Geçersiz ad.', 'Invalid name.')
-            : undefined
+    create && selected.length > config.capacity
+      ? t('Seçimi 10 askere indir veya topu böl.', 'Choose up to 10 troops or split the stack.')
+      : create && game.countries[country].money < config.commander
+        ? t('Yeterli para yok.', 'Not enough funds.')
+        : name && !/^[\p{Letter}\p{Number} ._'-]+$/u.test(name)
+          ? t('Geçersiz ad.', 'Invalid name.')
+          : undefined
+  const total = groups.reduce((count, row) => count + row.length, 0)
   return (
-    <div className="squadPanel">
-      <div className="squadHeading">
-        <strong>{t('Komutan', 'Commander')}</strong>
-        <span>
-          {selected.length}/{config.capacity} {t('asker', 'troops')}
-        </span>
-        <span>
-          <Coins />
-          {config.commander}
-        </span>
-        <Icon label={t('Kapat', 'Close')} click={done}>
-          <X />
-        </Icon>
-      </div>
-      {squads.size > 0 && (
-        <div className="squadList">
-          {Array.from(squads, ([id, row]) => (
-            <div key={id} className="squadRow">
-              <button
-                className="squadPick"
-                onClick={() => {
-                  chooseSquad(id, row[0].region)
-                  done()
-                }}
-              >
-                <span>{row[0].squadName}</span>
-                <b>
-                  {row.length}/{config.capacity}
-                </b>
-              </button>
+    <section className="commandPop squadPanel" aria-label={t('Komutanlar', 'Commanders')}>
+      {current || create ? (
+        <>
+          <header>
+            <Icon label={t('Geri', 'Back')} click={() => edit(undefined)}>
+              <ChevronLeft />
+            </Icon>
+            <strong>{current?.name ?? t('Komutan oluştur', 'Create commander')}</strong>
+            {create && (
+              <span>
+                <Coins />
+                {config.commander}
+              </span>
+            )}
+          </header>
+          <form
+            className="squadCreate"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!name || issue || current?.name === name) return
+              const units = current?.units ?? selected
+              send({
+                type: 'squad',
+                ids: units.map((u) => u.id),
+                name,
+                ...(typeof editing === 'number' ? { rename: editing } : {}),
+              })
+              edit(undefined)
+            }}
+          >
+            <input
+              value={value}
+              onChange={(e) => rename(e.target.value)}
+              aria-label={t('Komutan adı', 'Commander name')}
+              maxLength={26}
+              placeholder={t('Komutan adı', 'Commander name')}
+            />
+            <button
+              className="gold"
+              disabled={
+                !!issue ||
+                !name ||
+                current?.name === name ||
+                (current && current.units.length !== current.size)
+              }
+            >
+              {create ? t('Oluştur', 'Create') : t('Kaydet', 'Save')}
+            </button>
+          </form>
+          {issue && <small>{issue}</small>}
+          {create && !issue && (
+            <small>
+              {selected.length} {t('asker yeni komutana geçer.', 'troops will transfer.')}
+            </small>
+          )}
+          {current && typeof editing === 'number' && (
+            <>
+              {current.units.length !== current.size && (
+                <small>
+                  {t('Denizdeki askerlerin karaya çıkmasını bekle.', 'Wait for the troops at sea to land.')}
+                </small>
+              )}
               <button
                 className="squadDisband"
-                title={t('Komutanı kaldır', 'Dismiss commander')}
-                aria-label={t('Komutanı kaldır', 'Dismiss commander') + ' · ' + row[0].squadName}
-                onClick={() => send({ type: 'disband', id })}
+                onClick={() => {
+                  send({ type: 'disband', id: editing })
+                  edit(undefined)
+                }}
               >
                 <UserMinus />
+                {t('Komutanı kaldır', 'Dismiss commander')}
               </button>
-            </div>
-          ))}
-        </div>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          <header>
+            <strong>{t('Komutanlar', 'Commanders')}</strong>
+            <button
+              onClick={() => {
+                all()
+                done()
+              }}
+            >
+              <CheckCheck />
+              {t('Tümü', 'All')} · {total}
+            </button>
+            <Icon label={t('Kapat', 'Close')} click={done}>
+              <X />
+            </Icon>
+          </header>
+          <div className="squadList">
+            {Array.from(squads, ([id, row]) => (
+              <div className="squadRow" key={id}>
+                <button
+                  className="squadPick"
+                  aria-pressed={squad === id}
+                  disabled={!row.units.length}
+                  onClick={() => {
+                    chooseSquad(id, row.units[0].region)
+                    done()
+                  }}
+                >
+                  <Medal />
+                  <span>{row.name}</span>
+                  <b>
+                    {row.size}/{config.capacity}
+                  </b>
+                </button>
+                <Icon
+                  label={t('Düzenle', 'Edit') + ' · ' + row.name}
+                  click={() => {
+                    rename(row.name)
+                    edit(id)
+                  }}
+                >
+                  <Pencil />
+                </Icon>
+              </div>
+            ))}
+            {!!selected.length && !whole && (
+              <button
+                className="newSquad"
+                onClick={() => {
+                  rename('')
+                  edit('new')
+                }}
+              >
+                <Plus />
+                {t('Komutan oluştur', 'Create commander')} · {selected.length}/{config.capacity}
+              </button>
+            )}
+            {!squads.size && !selected.length && (
+              <small>{t('Komutan oluşturmak için asker seç.', 'Select troops to create a commander.')}</small>
+            )}
+          </div>
+          <TroopStrip
+            groups={groups}
+            selectedGroups={selectedGroups}
+            lang={lang}
+            country={country}
+            pickBall={(id) => {
+              pickBall(id)
+              done()
+            }}
+          />
+        </>
       )}
-      <form
-        className="squadCreate"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (issue) return
-          send({ type: 'squad', ids: selected.map((u) => u.id), name })
-          rename('')
-        }}
-      >
-        <input
-          value={value}
-          onChange={(e) => rename(e.target.value)}
-          aria-label={t('Komutan adı', 'Commander name')}
-          maxLength={26}
-          placeholder={placeholder(index)}
-        />
-        <button className="gold" disabled={!!issue}>
-          {t('Komutan oluştur', 'Create commander')}
-        </button>
-      </form>
-      <small>
-        {issue ||
-          (selected.some((u) => u.squad !== undefined)
-            ? t(
-                'Seçilen askerler yeni komutana geçer.',
-                'Selected troops will transfer to the new commander.',
-              )
-            : t('Komutanı seçip sınır veya saldırı emri ver.', 'Select a commander to deploy or attack.'))}
-      </small>
-    </div>
+    </section>
   )
 }
-
 export function CommandDeck({
   framing,
   game,
@@ -423,8 +504,29 @@ export function CommandDeck({
 }: DeckProps) {
   const t = tr(lang),
     l = (k: string) => label(k, lang)
-  const [managing, manage] = useState(false)
-  const done = () => manage(false)
+  const [open, setOpen] = useState<'roster' | 'orders'>()
+  const done = () => setOpen(undefined)
+  const show = (panel: 'roster' | 'orders') => {
+    setOpen(open === panel ? undefined : panel)
+  }
+  useEffect(() => {
+    if (!open) return
+    function outside(e: PointerEvent) {
+      if (!deck.current?.contains(e.target as Node)) setOpen(undefined)
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(undefined)
+      }
+    }
+    window.addEventListener('pointerdown', outside, true)
+    window.addEventListener('keydown', escape, true)
+    return () => {
+      window.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('keydown', escape, true)
+    }
+  }, [open])
   const deck = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const element = deck.current!
@@ -446,186 +548,75 @@ export function CommandDeck({
   const single = selectedGroups.length === 1
   const u = members[0],
     n = members.length
-  const hp = members.reduce((a, b) => a + b.hp, 0),
-    full = members.reduce((a, b) => a + stats[b.kind].hp, 0)
-  const pathOrder = status(game, members, lang)
-  const occupied = new Map<number, number>()
-  for (const row of groups) occupied.set(row[0].region, (occupied.get(row[0].region) ?? 0) + row.length)
-  const cities = n ? regions.filter((r) => r.city && game.provinces[r.id].owner === country) : []
-  const canSplit = fullStack && n > 1 && !managing
-  return (
-    <div
-      className={
-        'glass deck ballDeck' +
-        (canSplit || (merge && !managing) ? ' canSplit' : '') +
-        (n ? '' : ' overview') +
-        (managing ? ' managing' : '')
+  const squads = useMemo(() => {
+    const result = new Map<number, Squad>()
+    for (const soldier of game.units) {
+      if (soldier.owner !== country || !soldier.squad || !soldier.squadName || soldier.hp <= 0) continue
+      let info = result.get(soldier.squad)
+      if (!info) {
+        info = { name: soldier.squadName, units: [], size: 0 }
+        result.set(soldier.squad, info)
       }
-      ref={deck}
-    >
-      {managing ? (
-        <SquadPanel
-          groups={groups}
-          selectedGroups={selectedGroups}
-          game={game}
-          country={country}
-          lang={lang}
-          chooseSquad={chooseSquad}
-          done={done}
-        />
-      ) : n === 0 ? (
-        <div className="ballSummary">
-          <strong>{t('Tüm ordu', 'Entire army')}</strong>
-          <span>
-            {groups.reduce((acc, row) => acc + row.length, 0) +
-              t(' asker', ' troops') +
-              ' · ' +
-              groups.length +
-              t(' top', ' balls')}
-          </span>
-          <button className="push" onClick={all}>
-            <CheckCheck />
-            {t('Tümü', 'All')}
-          </button>
+      // Embarked troops occupy a slot but cannot take ground orders.
+      if (!soldier.embarked) info.units.push(soldier)
+      info.size++
+    }
+    return result
+  }, [country, game.units])
+  const occupied = new Map<number, number>()
+  if (open === 'orders')
+    for (const row of groups) occupied.set(row[0].region, (occupied.get(row[0].region) ?? 0) + row.length)
+  const first = squad === undefined ? squads.values().next().value : squads.get(squad)
+  const cities =
+    n && open === 'orders' ? regions.filter((r) => r.city && game.provinces[r.id].owner === country) : []
+  const canSplit = fullStack && n > 1
+  const deployLabel = t('Sınıra dağıt', 'Deploy to borders')
+  const attackLabel = t('Otomatik saldır', 'Auto attack')
+  const title = t('Komutan', 'Commander')
+  return (
+    <div className={'deck commandDock' + (n ? ' hasSelection' : '')} ref={deck}>
+      <button
+        className="advisor"
+        aria-label={title}
+        title={title}
+        aria-expanded={open === 'roster'}
+        onClick={() => {
+          if (aim) dismissAim()
+          show('roster')
+        }}
+      >
+        <div className="miniPortrait">
+          <Portrait country={country} />
         </div>
-      ) : (
-        <div className="ballSummary">
+        <span>
+          {title}
+          <small>
+            {(squads.size === 1 || squad !== undefined) && first
+              ? first.size + '/' + config.capacity
+              : squads.size + t(' ordu', ' armies')}
+          </small>
+        </span>
+        <ChevronUp />
+      </button>
+      {n > 0 && (
+        <>
           <button
             className="ballLocation"
-            onClick={() => focus(u.region)}
+            onClick={() => {
+              done()
+              focus(u.region)
+            }}
             aria-label={t('Seçilene git', 'Center on selection')}
           >
-            <Ball country={country} count={single ? n : 1} />
-            <span>
-              <strong>
-                {squad !== undefined
-                  ? u.squadName + ' · ' + n
-                  : single
-                    ? name(members, lang)
-                    : n + t(' asker', ' troops') + ' · ' + selectedGroups.length + t(' top', ' balls')}
-              </strong>
-              <small>
-                {single ? location(u.region) + ' · ' : ''}
-                {pathOrder}
-              </small>
-            </span>
-            <LocateFixed />
-          </button>
-          <div className="composition" title={members.map((m) => label(m.kind, lang)).join(', ')}>
-            {land.map((k) => {
-              const count = members.filter((m) => m.kind === k).length
-              const Glyph = inventory[k]
-              return count ? (
-                <span title={l(k)} key={k}>
-                  <Glyph />
-                  {count}
-                </span>
-              ) : null
-            })}
+            <strong>{squad !== undefined ? u.squadName + ' · ' + n : name(members, lang)}</strong>
             <small>
-              {Math.ceil(hp)}/{full} HP
+              {single && !u.path.length && !u.commander ? location(u.region) : status(game, members, lang)}
             </small>
-          </div>
-          {squad === undefined && (
-            <button className={multiple ? 'active' : ''} aria-pressed={multiple} onClick={toggle}>
-              <MousePointer2 />
-              {t('Çoklu seç', 'Multi-select')}
-            </button>
-          )}
-          <button onClick={all}>
-            <CheckCheck />
-            {t('Tümü', 'All')}
-          </button>
-          <Icon label={t('Seçimi kaldır', 'Deselect')} click={close}>
-            <X />
-          </Icon>
-        </div>
-      )}
-      {merge && !managing && (
-        <div className="divide merge">
-          <button onClick={merge}>
-            <CheckCheck /> {t('Birleştir', 'Merge')}
-          </button>
-        </div>
-      )}
-      {canSplit && (
-        <div className="divide">
-          <strong>
-            <Scissors />
-            {t('Böl', 'Split')}
-          </strong>
-          {([25, 50, 75] as const).map((percent) => {
-            const part = Math.max(1, Math.min(n - 1, Math.floor((n * percent) / 100)))
-            const text = lang === 'tr' ? '%' + percent : percent + '%'
-            return (
-              <button key={percent} aria-label={t('Böl ', 'Split ') + text} onClick={() => split(percent)}>
-                {text}
-                <small>
-                  {part} + {n - part}
-                </small>
-              </button>
-            )
-          })}
-        </div>
-      )}
-      {n > 0 && !managing && (
-        <div className="soldierOrders">
-          <select
-            value=""
-            aria-label={t('Şehre gönder', 'Send to city')}
-            onChange={(e) => {
-              if (e.target.value) order('move', Number(e.target.value))
-            }}
-            disabled={!cities.length}
-          >
-            <option value="" disabled>
-              {t('Şehre gönder', 'Send to city')}
-            </option>
-            {cities.map((city) => (
-              <option key={city.id} value={city.id}>
-                {city.city}
-                {occupied.has(city.id) ? ' · ' + occupied.get(city.id) + ' ' + t('asker', 'troops') : ''}
-              </option>
-            ))}
-          </select>
-          {(Object.keys(manual) as (keyof typeof manual)[]).map((k) => {
-            const Glyph = manual[k]
-            return (
-              <button className={aim === k ? 'active' : ''} key={k} onClick={() => order(k)}>
-                <Glyph />
-                {l(k)}
-              </button>
-            )
-          })}
-        </div>
-      )}
-      <div className="ballActions">
-        <TroopStrip
-          groups={groups}
-          selectedGroups={selectedGroups}
-          lang={lang}
-          country={country}
-          pickBall={(head) => {
-            done()
-            pickBall(head)
-          }}
-        />
-        <div className="automatic">
-          <button
-            className="advisor"
-            aria-expanded={managing}
-            onClick={() => {
-              dismissAim()
-              manage(!managing)
-            }}
-          >
-            <div>
-              <Portrait country={country} />
-            </div>
-            <span>{t('Komutan', 'Commander')}</span>
           </button>
           <button
             className="success"
+            title={deployLabel}
+            aria-label={deployLabel}
             aria-pressed={aim === 'guard'}
             onClick={() => {
               done()
@@ -633,20 +624,164 @@ export function CommandDeck({
             }}
           >
             <ShieldCheck />
-            {t('Sınıra dağıt', 'Deploy to borders')}
+            <span>{t('Sınır', 'Border')}</span>
           </button>
           <button
             className="danger"
+            title={attackLabel}
+            aria-label={attackLabel}
             onClick={() => {
               done()
               order('attack')
             }}
           >
             <Swords />
-            {t('Otomatik saldır', 'Auto attack')}
+            <span>{t('Saldır', 'Attack')}</span>
           </button>
-        </div>
-      </div>
+          <button
+            className="extraOrders"
+            aria-expanded={open === 'orders'}
+            aria-label={t('Diğer emirler', 'More orders')}
+            title={t('Diğer emirler', 'More orders')}
+            onClick={() => show('orders')}
+          >
+            {canSplit ? (
+              <>
+                <Scissors />
+                <span>{t('Böl', 'Split')}</span>
+              </>
+            ) : (
+              <Ellipsis />
+            )}
+          </button>
+          <Icon
+            label={t('Seçimi kaldır', 'Deselect')}
+            click={() => {
+              done()
+              close()
+            }}
+          >
+            <X />
+          </Icon>
+        </>
+      )}
+      {open === 'roster' && (
+        <SquadPanel
+          {...{
+            groups,
+            selectedGroups,
+            game,
+            country,
+            lang,
+            chooseSquad,
+            pickBall,
+            all,
+            squad,
+            squads,
+            done,
+          }}
+        />
+      )}
+      {open === 'orders' && n > 0 && (
+        <section className="commandPop ordersPop">
+          <header>
+            <strong>{single ? location(u.region) : name(members, lang)}</strong>
+            <span>
+              {Math.ceil(members.reduce((a, b) => a + b.hp, 0))}/
+              {members.reduce((a, b) => a + stats[b.kind].hp, 0)} HP
+            </span>
+            <Icon label={t('Kapat', 'Close')} click={done}>
+              <X />
+            </Icon>
+          </header>
+          {canSplit && (
+            <div className="divide">
+              <Scissors />
+              {([25, 50, 75] as const).map((percent) => {
+                const part = Math.max(1, Math.min(n - 1, Math.floor((n * percent) / 100)))
+                const text = lang === 'tr' ? '%' + percent : percent + '%'
+                return (
+                  <button
+                    key={percent}
+                    aria-label={t('Böl ', 'Split ') + text}
+                    onClick={() => {
+                      done()
+                      split(percent)
+                    }}
+                  >
+                    {text}
+                    <small>
+                      {part}+{n - part}
+                    </small>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          <div className="soldierOrders">
+            <select
+              value=""
+              aria-label={t('Şehre gönder', 'Send to city')}
+              onChange={(e) => {
+                if (e.target.value) {
+                  done()
+                  order('move', Number(e.target.value))
+                }
+              }}
+              disabled={!cities.length}
+            >
+              <option value="" disabled>
+                {t('Şehre gönder', 'Send to city')}
+              </option>
+              {cities.map((city) => (
+                <option key={city.id} value={city.id}>
+                  {city.city}
+                  {occupied.has(city.id) ? ' · ' + occupied.get(city.id) + ' ' + t('asker', 'troops') : ''}
+                </option>
+              ))}
+            </select>
+            {(Object.keys(manual) as (keyof typeof manual)[]).map((k) => {
+              const Glyph = manual[k]
+              return (
+                <button
+                  className={aim === k ? 'active' : ''}
+                  key={k}
+                  onClick={() => {
+                    done()
+                    order(k)
+                  }}
+                >
+                  <Glyph />
+                  {l(k)}
+                </button>
+              )
+            })}
+            {squad === undefined && (
+              <button
+                aria-pressed={multiple}
+                onClick={() => {
+                  done()
+                  toggle()
+                }}
+              >
+                <MousePointer2 />
+                {t('Çoklu seç', 'Multi-select')}
+              </button>
+            )}
+            {merge && (
+              <button
+                onClick={() => {
+                  done()
+                  merge()
+                }}
+              >
+                <CheckCheck />
+                {t('Birleştir', 'Merge')}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   )
 }

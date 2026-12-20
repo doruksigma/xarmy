@@ -5,10 +5,11 @@ import { stacks } from './balls-view'
 import type { Game, Command } from './contract'
 import { command, createGame, step } from './engine'
 import { dist } from './ground-routes'
-import { birth } from './economy'
+import { birth, stepEconomy } from './economy'
 import { claimGarrison } from './garrison'
 import { config } from './balance'
 import { visionFor } from './vision'
+import { assignSquads } from './squads'
 
 const owner = 'turkey',
   home = nation[owner].capital
@@ -151,15 +152,17 @@ test('a commander can dispatch the selected five from a city of ten without movi
   const first = ids.slice(0, 5),
     rest = ids.slice(5)
   const balance = g.countries[owner].money
-  act(g, { type: 'squad', ids: first, name: '1. Ordu' })
+  const original = everyone[0].squad!
+  assert.ok(everyone.every((u) => u.squad === original))
+  act(g, { type: 'squad', ids: first, name: '2. Ordu' })
   const squad = everyone[0].squad!
-  assert.ok(squad > 0)
+  assert.ok(squad > 0 && squad !== original)
   assert.equal(g.countries[owner].money, balance - config.commander)
   assert.ok(command(g, owner, { type: 'squad', ids: first, name: '2. Ordu' }))
   act(g, { type: 'balls', ids: [first[0]], order: 'move', region: city })
   step(g, 20)
   assert.ok(everyone.slice(0, 5).every((u) => u.region === city && u.squad === squad))
-  assert.ok(everyone.slice(5).every((u) => u.region === home && !u.squad))
+  assert.ok(everyone.slice(5).every((u) => u.region === home && u.squad === original))
   act(g, { type: 'balls', ids: [first[0]], order: 'move', region: home })
   step(g, 20)
   assert.equal(own(g)[0].length, 10)
@@ -196,7 +199,8 @@ test('a commander can dispatch the selected five from a city of ten without movi
   assert.ok(everyone.slice(0, 5).every((u) => u.region !== home && !u.stack && u.squad === squad))
   assert.ok(command(g, 'greece', { type: 'disband', id: squad }))
   act(g, { type: 'disband', id: squad })
-  assert.ok(everyone.every((u) => !u.squad && !u.squadName))
+  assert.ok(everyone.slice(0, 5).every((u) => !u.squad && !u.squadName))
+  assert.ok(everyone.slice(5).every((u) => u.squad === original && u.squadName === '1. Ordu'))
 })
 test('manual rendezvous joins only chosen markers, and commands reject foreign and excess members', () => {
   const g = game()
@@ -210,7 +214,11 @@ test('manual rendezvous joins only chosen markers, and commands reject foreign a
     command(g, owner, { type: 'squad', ids: [...ids, enemy], name: 'A' }),
     'Komutan kapasitesi dolu',
   )
-  act(g, { type: 'squad', ids, name: '1. Ordu' })
+  const original = brigade[0].squad
+  g.countries[owner].money = 0
+  act(g, { type: 'squad', ids, name: 'Ankara' })
+  assert.ok(brigade.every((u) => u.squad === original && u.squadName === 'Ankara'))
+  assert.equal(g.countries[owner].money, 0)
   act(g, { type: 'split', id, percent: 50 })
   act(g, { type: 'split', id, percent: 50 })
   const [a, b, other] = own(g)
@@ -229,4 +237,56 @@ test('manual rendezvous joins only chosen markers, and commands reject foreign a
       .flat()
       .every((u) => u.squad === brigade[0].squad),
   )
+})
+
+test('production fills vacancies, counts embarked members, and creates free squads in groups of ten', () => {
+  const g = game()
+  const troops = own(g).flat()
+  const first = troops[0].squad!
+  troops[0].embarked = true
+  troops[1].hp = 0
+  act(g, { type: 'produce', region: home, kind: 'infantry', qty: 10 })
+  act(g, { type: 'produce', region: home, kind: 'infantry', qty: 2 })
+  g.countries[owner].money = 0
+  for (let i = 0; i < 12; i++) {
+    g.elapsed += 8
+    stepEconomy(g, 8)
+  }
+  const fresh = own(g).flat().filter((u) => !troops.includes(u))
+  assert.equal(fresh.length, 12)
+  assert.equal(fresh[0].squad, first)
+  assert.ok(fresh.slice(1, 11).every((u) => u.squad === fresh[1].squad && u.squadName === '2. Ordu'))
+  assert.equal(fresh[11].squadName, '3. Ordu')
+  assert.equal(new Set(fresh.map((u) => u.squad)).size, 3)
+  assert.equal(g.countries[owner].money, g.countries[owner].income * Math.floor(g.elapsed / config.day))
+})
+
+test('legacy saves preserve named formations and orders, and a dismissed group stays unassigned', () => {
+  const g = game()
+  const troops = own(g).flat()
+  const ids = troops.map((u) => u.id)
+  act(g, { type: 'balls', ids, order: 'guard', border: 'bulgaria' })
+  const original = troops[0].squad!
+  delete g.squadsReady
+  for (const u of g.units) {
+    if (u === troops[0]) u.squadName = 'Trakya'
+    else {
+      delete u.squad
+      delete u.squadName
+    }
+  }
+  const orders = troops.map((u) => [u.commander, u.path, u.tx, u.ty])
+  assignSquads(g)
+  assert.ok(troops.every((u) => u.squad === original && u.squadName === 'Trakya'))
+  assert.deepEqual(troops.map((u) => [u.commander, u.path, u.tx, u.ty]), orders)
+  assert.ok(stacks(g, 'greece').flat().every((u) => u.squadName === '1. Ordu'))
+  act(g, { type: 'disband', id: original })
+  const resumed: Game = JSON.parse(JSON.stringify(g))
+  assignSquads(resumed)
+  act(resumed, { type: 'produce', region: home, kind: 'infantry', qty: 1 })
+  step(resumed, 9)
+  const all = own(resumed).flat()
+  assert.equal(all.filter((u) => u.squad).length, 1)
+  assert.ok(all.filter((u) => ids.includes(u.id)).every((u) => !u.squad))
+  assert.notEqual(all.find((u) => u.squad)!.squad, original)
 })

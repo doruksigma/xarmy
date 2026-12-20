@@ -6,6 +6,7 @@ import { config } from '../src/balance'
 import { command, createGame, step } from '../src/engine'
 import { visionFor } from '../src/vision'
 import { claimGarrison, type GarrisonHistory } from '../src/garrison'
+import { assignSquads } from '../src/squads'
 import type { Chat, Player, RoomInfo } from '../src/protocol'
 import { pack, type Reply } from '../src/site-protocol'
 import { action, admission, message, name, filter } from './schema'
@@ -318,6 +319,7 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
       return { result: { reply: { expired: true } } }
     const now = Date.now(),
       before = r.clock
+    assignSquads(r.game)
     if (now - before >= 300 || input.op !== 'sync') advance(r, now)
     const change = handle(r, input, user, nick, now, joining)
     return { next: change.write || (change.reply.game && before !== r.clock) ? r : undefined, result: change }

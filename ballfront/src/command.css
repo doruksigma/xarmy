@@ -1,0 +1,297 @@
+/* Only this one line participates in the camera and HUD layout. */
+.commandDock {
+  --key: 40px;
+  bottom: var(--gap);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--gap));
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--display);
+  color: var(--paper);
+  font-size: 15px;
+  z-index: 2;
+}
+.commandDock.hasSelection,
+.commandPop {
+  border: 1px solid #829cb780;
+  background: linear-gradient(160deg, #1d354cfa, #0b192afc);
+  border-radius: 11px;
+  padding: 3px;
+  box-shadow:
+    inset 0 1px #ffffff12,
+    0 4px 13px #07111e66;
+}
+.commandDock :is(button, select, input) {
+  min-height: var(--key);
+  padding: 3px 8px;
+  gap: 5px;
+}
+.commandDock button {
+  white-space: nowrap;
+}
+.commandDock .ico {
+  flex: none;
+  width: var(--key);
+  height: var(--key);
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  color: #c6d8e9;
+}
+.commandDock svg.lucide {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.commandDock :is([aria-expanded='true'], [aria-pressed='true']) {
+  box-shadow: inset 0 0 0 1px #ffce67;
+  border-color: var(--gold);
+}
+.commandDock .advisor {
+  height: var(--key);
+  flex: none;
+  background: linear-gradient(120deg, #25435d, #0c1b2f 93%);
+  border: 1px solid #efbc66;
+  color: #ffda87;
+  padding: 0 6px 0 0;
+  font-weight: 700;
+  border-radius: 8px;
+  gap: 4px;
+  box-shadow:
+    inset 0 1px 1px #ffda893d,
+    0 3px 9px #061b3266;
+}
+.commandDock:not(.hasSelection) .advisor {
+  height: 44px;
+}
+.miniPortrait {
+  width: 38px;
+  height: 100%;
+  pointer-events: none;
+}
+.advisor span,
+.commandDock .ballLocation {
+  text-align: left;
+  line-height: 1.05;
+}
+.advisor small,
+.ballLocation small {
+  font-size: 12px;
+  font-weight: 600;
+  display: block;
+  margin-top: 2px;
+  color: #c5d4e5;
+  font-variant-numeric: tabular-nums;
+}
+.commandDock .advisor svg {
+  width: 14px;
+}
+.commandDock .advisor[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.commandDock .ballLocation {
+  width: 114px;
+  display: block;
+  padding: 0 5px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.ballLocation strong,
+.ballLocation small,
+.commandPop header strong,
+.squadPick span {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.commandDock > :is(.extraOrders, .danger, .success) {
+  flex: none;
+  min-width: var(--key);
+}
+.commandDock .extraOrders {
+  color: #ffd982;
+}
+.commandPop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(292px, 93vw);
+  max-height: min(280px, 48dvh);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 14px;
+}
+.commandPop header,
+.commandPop header span,
+.squadRow,
+.squadCreate,
+.commandPop .divide {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.commandPop header strong {
+  margin-right: auto;
+  padding-inline: 4px;
+  font-size: 16px;
+  color: #ffdc93;
+}
+.commandPop header span {
+  font-variant-numeric: tabular-nums;
+  color: #c2d6eb;
+}
+.commandPop header button {
+  min-height: 32px;
+  height: 32px;
+}
+.squadList {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: var(--key);
+  overflow-y: auto;
+  display: grid;
+  gap: 4px;
+}
+.squadCreate input,
+.squadPick,
+.commandPop .divide button {
+  flex: 1;
+}
+.squadCreate input {
+  font-size: 16px;
+}
+.squadPick svg,
+.squadPick b,
+.commandPop .divide {
+  color: #ffcf76;
+}
+.squadPick b {
+  margin-left: auto;
+  font-size: 15px;
+}
+.commandDock .squadDisband {
+  color: #ffac9f;
+  background: #482830;
+}
+.squadPanel > small {
+  font-size: 14px;
+  color: #dbebfb;
+}
+.commandPop .troopTrack {
+  flex: none;
+}
+.commandPop .soldier {
+  padding: 5px 0;
+}
+.commandPop .troopTrack .ico {
+  width: 27px;
+  padding: 0;
+  color: var(--gold);
+}
+.commandPop .divide button {
+  background: #503c29;
+  color: #ffd78a;
+}
+.commandPop .divide small {
+  color: #fff6de;
+}
+.soldierOrders {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.soldierOrders select,
+.soldierOrders button:first-of-type,
+.soldierOrders button:nth-of-type(n + 6) {
+  grid-column: span 2;
+}
+.soldierOrders button:nth-of-type(6):last-child {
+  grid-column: span 4;
+}
+.soldierOrders button:nth-of-type(n + 2):nth-of-type(-n + 5) svg {
+  display: none;
+}
+.soldierOrders button {
+  padding-inline: 1px;
+}
+.soldierOrders svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+@media (max-height: 520px), (max-width: 620px) {
+  .commandDock {
+    --key: 36px;
+    gap: 3px;
+    font-size: 14px;
+  }
+  .commandDock:not(.hasSelection) .advisor {
+    height: 39px;
+  }
+  .commandDock .miniPortrait {
+    width: 32px;
+  }
+  .commandDock .ballLocation {
+    width: 92px;
+  }
+  .commandPop {
+    max-height: min(230px, 54dvh);
+  }
+  .commandPop .soldier {
+    flex-basis: 36px;
+    padding: 4px 0;
+  }
+}
+@media (min-width: 521px) and (max-width: 690px) {
+  .hasSelection > .advisor svg,
+  .hasSelection > :is(.danger, .success, .extraOrders) svg:not(.lucide-ellipsis) {
+    display: none;
+  }
+  .commandDock .ballLocation {
+    width: 80px;
+  }
+  .hasSelection > :is(.danger, .success, .extraOrders) {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 520px) {
+  .commandDock.hasSelection {
+    gap: 2px;
+  }
+  .hasSelection > button:not(.advisor) span,
+  .hasSelection .advisor svg {
+    display: none;
+  }
+  .hasSelection > .advisor {
+    padding-right: 4px;
+  }
+  .hasSelection > button:not(.advisor) {
+    padding-inline: 3px;
+  }
+}
+@media (max-width: 359px) {
+  .hasSelection .miniPortrait {
+    display: none;
+  }
+  .hasSelection > .advisor {
+    padding-left: 5px;
+  }
+}
+@media (max-height: 370px) {
+  .ordersPop {
+    max-height: calc(100dvh - var(--top) - 74px);
+  }
+  .commandPop {
+    --key: 32px;
+    gap: 4px;
+    padding: 5px;
+  }
+}

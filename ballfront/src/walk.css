@@ -178,7 +178,7 @@
   align-items: center;
 }
 .hasDeck .mapWalk .walkTouch {
-  bottom: calc(var(--deck-height, 150px) + 2 * var(--gap) + 6px);
+  bottom: calc(var(--deck-height, 46px) + 2 * var(--gap) + 6px);
 }
 .mapWalk .walkStick {
   width: var(--stick-size);

@@ -93,12 +93,14 @@ function Miniature({
   pose,
   level,
   view,
+  walk,
   g,
   high,
 }: {
   pose: Pose
   level: number
   view: View
+  walk?: Walk
   g: Game
   high: boolean
 }) {
@@ -116,7 +118,7 @@ function Miniature({
     obj.position.set(pose.render.x, pose.height, pose.render.y)
     obj.scale.setScalar(pose.size)
     // Faces stay readable as units march in any direction.
-    const yaw = ground ? view.angle + 0.18 : active ? heading(pose.entity) : pose.yaw
+    const yaw = ground ? (walk?.azimuth ?? view.angle) + 0.18 : active ? heading(pose.entity) : pose.yaw
     const change = Math.atan2(Math.sin(yaw - pose.yaw), Math.cos(yaw - pose.yaw))
     pose.yaw += change * Math.min(1, dt * 8)
     obj.rotation.set(0, pose.yaw, flight ? Math.max(-0.42, Math.min(0.42, -change)) : 0, 'YXZ')
@@ -124,8 +126,8 @@ function Miniature({
   return (
     <group ref={ref}>
       <Model
-        rotation={[ground ? -0.5 : 0, 0, 0]}
-        position={ground ? [0, 0.053, 0.206] : [0, 0, 0]}
+        rotation={[ground && !walk ? -0.5 : 0, 0, 0]}
+        position={ground && !walk ? [0, 0.053, 0.206] : [0, 0, 0]}
         country={e.owner}
         kind={kind}
         detail={high ? 'high' : 'low'}
@@ -234,6 +236,7 @@ function Salvos({ game }: { game?: Game }) {
 }
 export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
   const poses = useMemo(() => new Map<number, Pose>(), [])
+  const parking = useMemo(() => new Map<number, number>(), [])
   const [roster, setRoster] = useState<number[]>([])
   const models = useMemo(() => new Set(roster), [roster])
   const last = useRef({ list: -1, hud: -1, camera: '' })
@@ -270,6 +273,7 @@ export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
       // A garrison shares the city anchor. Offset its miniature on the board
       // so it does not hide the buildings. This does not move the real army.
       hits.current.length = 0
+      parking.clear()
       for (const id of models) {
         const p = poses.get(id)
         if (!p) continue
@@ -283,6 +287,15 @@ export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
           if (tile !== undefined && regions[tile].home === city.home) Object.assign(p.render, offset)
         }
         p.size = land ? (p.members.length > 1 ? 0.8 : 0.5) : 0.68
+        // At eye level, park idle planes side by side clear of the town.
+        if (stats[p.entity.kind].tech === 'air' && !p.entity.mission && !moving(p.entity)) {
+          const slot = parking.get(city.id) ?? 0
+          parking.set(city.id, slot + 1)
+          const offset = { x: city.x + 1.21 + (slot % 3) * 0.72, y: city.y + 0.15 - Math.floor(slot / 3) * 0.58 }
+          const tile = groundRegion(offset)
+          if (tile !== undefined && regions[tile].home === city.home) Object.assign(p.render, offset)
+          p.size = 0.42
+        }
       }
       return
     }
@@ -317,6 +330,7 @@ export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
             <Miniature
               key={key}
               pose={p}
+              walk={walk}
               view={view}
               g={game}
               level={level}

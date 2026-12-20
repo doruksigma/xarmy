@@ -238,6 +238,8 @@ export function paintHUD(
   if (actor) blocked.push(actor.x, actor.y, z * 0.36 + 4, z * 0.58 + 4)
   const shown = new Set<string>()
   const occupiedCities = new Map<number, number>()
+  // Keep nearby city text away from troops and their strength badges.
+  const troopBounds: number[] = []
   for (const p of poses.values()) {
     const id = p.entity.region
     if (drawProvinces) {
@@ -245,6 +247,15 @@ export function paintHUD(
         pad = p.radius + 10
       if (x >= -pad && y >= -pad && x <= v.sw + pad && y <= v.sh + pad) blocked.push(x, y, pad, pad)
     }
+    if (
+      z >= 17 &&
+      isLand(p.entity) &&
+      p.screen.x >= -40 &&
+      p.screen.x <= v.sw + 40 &&
+      p.screen.y >= -40 &&
+      p.screen.y <= v.sh + 40
+    )
+      troopBounds.push(p.screen.x, p.screen.y, p.radius + 6)
     if (regions[id].city && isLand(p.entity))
       occupiedCities.set(id, Math.max(occupiedCities.get(id) ?? 0, p.screen.y + p.radius + 6))
   }
@@ -286,8 +297,10 @@ export function paintHUD(
         let x = p.x
         if (actor && Math.abs(below - actor.y) < z * 0.57 + 10 && Math.abs(x - actor.x) < half + z * 0.36)
           x = actor.x + (actor.x >= x ? -1 : 1) * (half + z * 0.36)
-        drawFlag(c, country, x - 43, below - 5, 14)
-        title(c, x + 10, below, (r.capital ? '★ ' : '') + (r.city || ''), '#fff4b6', 13)
+        const cityName = (r.capital ? '★ ' : '') + (r.city || '')
+        c.font = 'bold 13px Barlow, sans-serif'
+        drawFlag(c, country, x - 9 - c.measureText(cityName).width / 2, below - 5, 14)
+        title(c, x + 10, below, cityName, '#fff4b6', 13)
         if (drawProvinces)
           blocked.push(x, below, Math.max(48, c.measureText(r.city || '').width / 2 + 24), 12)
         continue
@@ -299,6 +312,21 @@ export function paintHUD(
         c.fillStyle = '#fff2b6'
         c.fill()
         continue
+      }
+      if (!r.capital) {
+        const halfWidth = Math.max(18, (r.city?.length || 0) * 3)
+        let covered = false
+        for (let i = 0; i < troopBounds.length; i += 3) {
+          const pad = troopBounds[i + 2]
+          if (
+            Math.abs(troopBounds[i] - p.x) <= halfWidth + pad &&
+            Math.abs(troopBounds[i + 1] - (p.y + 12)) <= pad + 6
+          ) {
+            covered = true
+            break
+          }
+        }
+        if (covered) continue
       }
       if (!r.capital && z < 38 && taken.has(Math.floor(y / 24) * 1000 + Math.floor(p.x / 64))) continue
       taken.add(Math.floor(y / 24) * 1000 + Math.floor(p.x / 64))
@@ -428,14 +456,17 @@ export function paintHUD(
       c.fillText(u.kind === 'artillery' ? '✛' : glyph[u.kind], a, b)
     }
     if (p.members.length > 1) {
-      const n = String(p.members.length)
-      const h = r > 17 ? 16 : 13,
-        w = Math.max(h, 5 + n.length * 7)
+      // One city marker can contain troops belonging to several armies.
+      const selected = chosen ? p.members.reduce((n, m) => n + Number(ids.has(m.id)), 0) : 0
+      const partial = selected > 0 && selected < p.members.length
+      const n = partial ? selected + '/' + p.members.length : String(p.members.length)
+      const h = r > 17 ? 17 : 14,
+        w = Math.max(h, 6 + n.length * 7)
       const a = x + r * 0.67,
         b = y - r * 0.66
       c.beginPath()
       c.roundRect(a - w / 2, b - h / 2, w, h, h * 0.4)
-      c.fillStyle = '#ffdb73'
+      c.fillStyle = partial ? '#a4f5d3' : '#ffdb73'
       c.fill()
       c.strokeStyle = '#182238'
       c.lineWidth = 1.6
