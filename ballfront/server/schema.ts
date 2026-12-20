@@ -71,6 +71,7 @@ export const action = z.discriminatedUnion('type', [
     region,
     mission: z.enum(['patrol', 'escort', 'bomb', 'factory', 'airfield']),
   }),
+  obj({ type: z.literal('autoAir'), enabled: z.boolean() }),
   obj({ type: z.literal('fleet'), ids }),
   obj({ type: z.literal('sail'), ids, region }),
 ])

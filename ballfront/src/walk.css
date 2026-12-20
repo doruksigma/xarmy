@@ -25,6 +25,11 @@
 .walkStick {
   touch-action: none;
   pointer-events: auto;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+}
+.walkActions button > * {
+  pointer-events: none;
 }
 .walkBar {
   display: flex;
@@ -155,8 +160,11 @@
   .walkActions button:last-child {
     width: clamp(53px, 15dvh, 70px);
   }
-  .walkActions button:active {
+  .walkActions button[data-held] {
     background: #336087;
+    border-color: #ffdb92;
+    box-shadow: 0 0 0 2px #ffdb925e;
+    transform: translateY(2px);
   }
   .mapWalk .walkTouch {
     right: auto;

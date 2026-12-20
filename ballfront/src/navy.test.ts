@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { regions, nation } from './atlas'
 import { armyAction, makeCommander, stepArmy } from './army'
-import { createGame } from './engine'
+import { command, createGame } from './engine'
 import { birth } from './economy'
 import { aiNavy, missionRange, navyAction, seaSpawn, stepNavy, waterPath } from './navy'
 import { visionFor } from './vision'
@@ -202,4 +202,100 @@ test('fog strips private orders and resources and keeps a stale observation, nev
   assert.equal(view.provinces[warsaw].observed, 12)
   assert.equal(view.units.length, 1)
   assert.equal(visionFor(g, 'turkey').provinces[warsaw].estimated, undefined)
+})
+
+const poznan = port('poland', 'Poznań')
+test('player aircraft automatically strike visible hostiles and escort, then return on cooldown', () => {
+  const g = match()
+  g.players.germany = 'Hanna'
+  const bomber = birth(g, 'germany', berlin, 'bomber')
+  const fighter = birth(g, 'germany', berlin, 'fighter')
+  const victim = birth(g, 'poland', poznan, 'infantry')
+  const neutral = birth(g, 'france', berlin, 'infantry')
+  const ship = birth(g, 'germany', port('germany', 'Hamburg'), 'destroyer')
+  run(g, 2)
+  assert.equal(bomber.mission, undefined)
+  g.wars.push(['poland', 'germany'])
+  run(g, 1)
+  assert.equal(bomber.target, poznan)
+  assert.equal(bomber.mission, 'bomb')
+  assert.equal(fighter.target, poznan)
+  assert.equal(fighter.mission, 'escort')
+  assert.equal(ship.target, undefined)
+  run(g, 5)
+  assert.equal(g.shots.filter((s) => s.kind === 'bomber').length, 1)
+  assert.ok(victim.hp < 100)
+  assert.equal(neutral.hp, 100)
+  assert.equal(bomber.region, berlin)
+  assert.ok(bomber.cooldown > 0 && !bomber.mission)
+  run(g, 5)
+  assert.equal(bomber.mission, 'bomb')
+  g.wars = []
+  const hp = victim.hp
+  run(g, 15)
+  assert.equal(victim.hp, hp)
+  assert.equal(bomber.mission, undefined)
+  assert.equal(fighter.mission, undefined)
+})
+
+test('automatic player sorties respect fog, range, field ownership and country opt-out across saves', () => {
+  const g = match()
+  g.players.germany = 'Hanna'
+  g.wars.push(['germany', 'poland'], ['germany', 'iceland'])
+  const bomber = birth(g, 'germany', berlin, 'bomber')
+  const distant = nation.iceland.capital
+  birth(g, 'germany', distant, 'infantry')
+  birth(g, 'iceland', distant, 'tank')
+  birth(g, 'poland', warsaw, 'artillery')
+  run(g, 2)
+  assert.equal(bomber.mission, undefined)
+  assert.equal(command(g, 'germany', { type: 'autoAir', enabled: false }), null)
+  birth(g, 'poland', poznan, 'tank')
+  assert.equal(visionFor(g, 'poland').countries.germany.autoAir, undefined)
+  const restored: Game = JSON.parse(JSON.stringify(g))
+  const plane = restored.units.find((u) => u.id === bomber.id)!
+  run(restored, 3)
+  assert.equal(plane.mission, undefined)
+  assert.equal(command(restored, 'germany', { type: 'autoAir', enabled: true }), null)
+  plane.cooldown = 1.5
+  run(restored, 1)
+  assert.equal(plane.mission, undefined)
+  run(restored, 1)
+  assert.equal(plane.target, poznan)
+  assert.equal(command(restored, 'germany', { type: 'autoAir', enabled: false }), null)
+  assert.equal(plane.mission, 'bomb')
+  run(restored, 18)
+  assert.equal(plane.mission, undefined)
+  assert.equal(restored.shots.length, 1)
+  delete g.provinces[berlin].build.airfield
+  command(g, 'germany', { type: 'autoAir', enabled: true })
+  run(g, 1)
+  assert.equal(bomber.mission, undefined)
+})
+
+test('fighters intercept incoming raids and automation preserves manual bomber orders', () => {
+  const g = match()
+  g.players.germany = 'Hanna'
+  g.wars.push(['germany', 'poland'])
+  const bomber = birth(g, 'germany', berlin, 'bomber')
+  const fighter = birth(g, 'germany', berlin, 'fighter')
+  g.provinces[poznan].build.airfield = 1
+  const enemy = birth(g, 'poland', poznan, 'bomber')
+  birth(g, 'poland', poznan, 'tank')
+  assert.equal(
+    command(g, 'germany', { type: 'sortie', ids: [bomber.id], region: warsaw, mission: 'factory' }),
+    null,
+  )
+  assert.equal(
+    command(g, 'poland', { type: 'sortie', ids: [enemy.id], region: berlin, mission: 'bomb' }),
+    null,
+  )
+  run(g, 1)
+  assert.equal(fighter.mission, 'patrol')
+  assert.notEqual(fighter.target, warsaw)
+  assert.equal(bomber.mission, 'factory')
+  assert.equal(bomber.target, warsaw)
+  run(g, 5)
+  assert.ok(enemy.hp < 160)
+  assert.equal(g.provinces[warsaw].build.factory, undefined)
 })

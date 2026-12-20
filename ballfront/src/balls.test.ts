@@ -128,8 +128,10 @@ test('reinforcements enter a friendly city stack without a ten soldier cap, inva
   assert.ok(units.every((u) => u.region !== home && u.stack === undefined))
   assert.ok(new Set(units.map((u) => [u.x, u.y].join())).size === 12)
 })
-test('land units embark without a commander ID, then land and capture at hostile coast', () => {
+function crossBlackSea(airDefense: boolean) {
   const g = game()
+  // Keep the original landing scenario free from automatic counterattacks.
+  if (!airDefense) assert.equal(command(g, 'bulgaria', { type: 'autoAir', enabled: false }), null)
   const port = regions.find((r) => r.home === owner && r.city === 'İstanbul')!.id
   const dest = regions.find((r) => r.home === 'bulgaria' && r.city === 'Varna')!.id
   const u = birth(g, owner, port, 'infantry')
@@ -141,7 +143,18 @@ test('land units embark without a commander ID, then land and capture at hostile
   assert.equal(u.embarked, true)
   assert.ok(!own(g).flat().includes(u))
   step(g, 40)
+  return { g, dest, u }
+}
+
+test('land units embark without a commander ID, then land and capture at hostile coast', () => {
+  const { g, dest } = crossBlackSea(false)
   assert.equal(g.provinces[dest].owner, owner)
+})
+
+test('automatic air defense can repel the same unescorted landing by default', () => {
+  const { g, dest, u } = crossBlackSea(true)
+  assert.equal(g.provinces[dest].owner, 'bulgaria')
+  assert.equal(u.hp, 0)
 })
 
 test('a commander can dispatch the selected five from a city of ten without moving the other five', () => {

@@ -117,6 +117,7 @@ export function command(g: Game, id: string, cmd: Command): string | null {
     case 'respond':
     case 'settle':
       return diplomacyAction(g, id, cmd)
+    case 'autoAir':
     case 'sortie':
     case 'fleet':
     case 'sail':

@@ -5,6 +5,17 @@ import { GROUND, resetOnInterrupt, type View } from './camera'
 import { groundRegion, spawnWalker, walkStep } from './walkground'
 import type { WalkerPose } from './WalkerModel'
 
+export const WALKER_SIZE = 1.4
+export const WALK_SPEED = 4.3
+export const RUN_SPEED = 7.6
+const MAX_LOOK_UP = 1.35
+const MAX_LOOK_DOWN = 1.37
+
+export function overWater(p: Point) {
+  const id = groundRegion(p)
+  return id !== undefined && regions[id].terrain === 'sea'
+}
+
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n))
 export function newWalk(capital: number) {
   const pose: WalkerPose = { ...spawnWalker(capital), yaw: 0, jump: 0, stride: 0, speed: 0, elevation: 0 }
@@ -81,7 +92,7 @@ export function stepWalker(w: Walk, delta: number, map?: View) {
   let dx = side * cos + back * sin,
     dy = back * cos - side * sin
   let distance = Math.hypot(dx, dy)
-  const speed = w.sprint || held('ShiftLeft', 'ShiftRight') ? 3.8 : 2.15
+  const speed = w.sprint || held('ShiftLeft', 'ShiftRight') ? RUN_SPEED : WALK_SPEED
   let travel = dt * speed * Math.min(1, distance)
   if (distance) w.destination = undefined
   else if (w.destination) {
@@ -101,10 +112,10 @@ export function stepWalker(w: Walk, delta: number, map?: View) {
     if (moved > 0.0001) {
       const turn = Math.atan2(-x, -y) - p.yaw
       p.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 19))
-      p.stride += moved * 6.2
+      p.stride += moved * 3.1
       p.x = next.x
       p.y = next.y
-      motion = Math.min(1, moved / (dt * 2.15))
+      motion = Math.min(1, moved / (dt * WALK_SPEED))
     }
   }
   // Follow only direct movement. A map drag, a pending tap or deliberate
@@ -138,16 +149,19 @@ export function followWalker(w: Walk, camera: PerspectiveCamera, aspect: number)
     camera.updateProjectionMatrix()
   }
   const { pose: p, distance, azimuth } = w
-  // Keep the camera above the ground when tilting up or zooming out.
-  const tilt = Math.max(w.tilt, Math.asin(-0.32 / distance))
+  // Let the viewing direction keep pitching up after the camera reaches
+  // the surface. Retract the orbit smoothly instead of going underground.
+  const tilt = clamp(w.tilt, -MAX_LOOK_UP, MAX_LOOK_DOWN)
   const x = Math.sin(azimuth),
     z = Math.cos(azimuth)
-  const h = GROUND + 0.5 + p.elevation * 0.86 + p.jump * 0.35
-  const reach = distance * Math.cos(tilt)
-  camera.position.set(p.x + x * reach, h + distance * Math.sin(tilt), p.y + z * reach)
-  camera.lookAt(p.x, h, p.y)
-  // Frame the character slightly below center to expose more of the route ahead.
-  camera.rotateX(0.1 - Math.max(0, 3 - distance) * 0.04)
+  const h = GROUND + WALKER_SIZE * 0.5 + p.elevation * 0.86 + p.jump * 0.35
+  const floor = GROUND + 0.1
+  const vertical = Math.sin(tilt)
+  const boom = vertical < 0 ? Math.min(distance, (h - floor) / -vertical) : distance
+  const reach = Math.max(tilt < 0 ? 1.28 : 0, boom * Math.cos(tilt))
+  camera.position.set(p.x + x * reach, Math.max(floor, h + vertical * distance), p.y + z * reach)
+  const framing = 0.08 - Math.max(0, 3.45 - distance) * 0.065
+  camera.rotation.set(framing - tilt, azimuth, 0, 'YXZ')
   camera.updateMatrixWorld()
 }
 export function walkPoint(camera: PerspectiveCamera, ndc: Vector2) {
@@ -155,15 +169,20 @@ export function walkPoint(camera: PerspectiveCamera, ndc: Vector2) {
   caster.setFromCamera(ndc, camera)
   const { origin, direction } = caster.ray
   if (direction.y > -0.01) return
+  const at = (d: number) => ({ x: origin.x + d * direction.x, y: origin.z + d * direction.z })
   const d = (GROUND - origin.y) / direction.y
-  if (d > 30) return
-  return { x: origin.x + d * direction.x, y: origin.z + d * direction.z }
+  if (d < 0 || d > 30) return
+  const land = at(d)
+  if (!overWater(land)) return land
+  // The water is drawn at y=0, below the rim of the raised land mesh.
+  const water = -origin.y / direction.y
+  return water <= 30 ? at(water) : undefined
 }
 export function walkTarget(camera: PerspectiveCamera, ndc: Vector2) {
   const p = walkPoint(camera, ndc)
   if (!p) return
   const id = groundRegion(p)
-  if (id !== undefined && regions[id].terrain !== 'sea') return p
+  if (id !== undefined) return p
 }
 
 export function bindWalk(
@@ -220,8 +239,8 @@ export function bindWalk(
         target.azimuth -= (x - prev.x) * sensitivity
         target.tilt = clamp(
           target.tilt + (y - prev.y) * (mouse ? 0.0045 : 1.8 / canvas.clientHeight),
-          -0.13,
-          1.22,
+          -MAX_LOOK_UP,
+          MAX_LOOK_DOWN,
         )
       }
       prev.x = x

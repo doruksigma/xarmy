@@ -11,6 +11,7 @@ import {
 } from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { asset, Kit } from '../models/geometry'
+import { WALKER_SIZE } from './walk'
 import { GROUND, type View } from './camera'
 
 export type WalkerPose = {
@@ -99,7 +100,7 @@ const shadeVertex = `
 const shadeFragment = `
   varying vec2 ground;
   uniform vec2 pin[10];
-  uniform float lift;
+  uniform float lift, ripple, phase;
   float limb(vec2 a, vec2 b, float width) {
     vec2 q = ground-a, line = b-a;
     float f = clamp(dot(q,line)/max(.0001,dot(line,line)),0.,1.);
@@ -115,6 +116,12 @@ const shadeFragment = `
     float silhouette = .40 * (1.-smoothstep(-blur,blur,torso));
     float base = .51 * (1.-smoothstep(.025,.38,length(ground*vec2(1.,1.54))));
     gl_FragColor=vec4(.008,.018,.044, (silhouette + base*.94)/(1.+1.35*lift));
+    if (ripple > 0.) {
+      float r=length(ground);
+      float edge=abs(fract(r*2.4 - phase)-.5);
+      float foam=(1.-smoothstep(.015,.092,edge))*(1.-smoothstep(.22,.85,r));
+      gl_FragColor=mix(gl_FragColor,vec4(.60,.96,1.,.82),foam*ripple);
+    }
     #include <colorspace_fragment>
   }
 `
@@ -149,6 +156,8 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
       uniforms: {
         pin: { value: Array.from({ length: 10 }, () => new Vector2()) },
         lift: { value: 0 },
+        phase: { value: 0 },
+        ripple: { value: 0 },
       },
     }),
     [],
@@ -170,7 +179,7 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
     root.current.rotation.y = map
       ? root.current.rotation.y + Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 16))
       : pose.yaw
-    body.current.position.y = pose.jump + swing * swing * 0.025 + Math.abs(swing) * 0.013
+    body.current.position.y = pose.jump / WALKER_SIZE + swing * swing * 0.025 + Math.abs(swing) * 0.013
     body.current.position.x = -0.014 * swing
     chest.current.position.y = 0.348 + breath * 0.005
     chest.current.rotation.set(-0.12 * pose.speed + air * 0.09, -0.155 * swing, 0.052 * swing)
@@ -195,8 +204,8 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
         const m = part.matrixWorld.elements
         const h = m[13] + y * m[5] - root.current.position.y
         contact.uniforms.pin.value[index].set(
-          m[12] + y * m[4] - pose.x + h * 0.69,
-          m[14] + y * m[6] - pose.y - h * 0.46,
+          (m[12] + y * m[4] - pose.x + h * 0.69) / WALKER_SIZE,
+          (m[14] + y * m[6] - pose.y - h * 0.46) / WALKER_SIZE,
         )
       }
       joint(0, chest.current, 0.035)
@@ -209,14 +218,16 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
       joint(7, leftLeg.current, -0.23)
       joint(8, rightLeg.current, 0)
       joint(9, rightLeg.current, -0.23)
-      contact.uniforms.lift.value = pose.jump
+      contact.uniforms.lift.value = pose.jump / WALKER_SIZE
+      contact.uniforms.phase.value = (t * 1.3) % 1
+      contact.uniforms.ripple.value = pose.elevation < 0 ? (0.3 + 0.7 * pose.speed) * (1 - air) : 0
     }
   })
 
   return (
     <>
       {!map && (
-        <mesh ref={patch} geometry={asset('walker.cast', castPatch)}>
+        <mesh ref={patch} scale={WALKER_SIZE} geometry={asset('walker.cast', castPatch)}>
           <shaderMaterial
             args={[contact]}
             vertexShader={shadeVertex}
@@ -226,7 +237,7 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
           />
         </mesh>
       )}
-      <group ref={root}>
+      <group ref={root} scale={WALKER_SIZE}>
         {map && (
           <mesh geometry={asset('walker.shadow', shadow)} position={[0, 0.009, 0]} scale={[0.86, 1, 0.57]}>
             <meshBasicMaterial ref={shade} color="#091327" transparent vertexColors depthWrite={false} />

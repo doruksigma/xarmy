@@ -25,6 +25,7 @@ export default function Forces({
   lang,
 }: ForcesProps) {
   const t = tr(lang)
+  const autoAir = game.countries[country].autoAir !== false
   const flying = mode === 'air'
   const types: readonly string[] = flying ? air : sea
   const forces = game.units.filter((u) => u.owner === country && u.hp > 0 && types.includes(u.kind))
@@ -101,6 +102,32 @@ export default function Forces({
           {picked.length}/{forces.length}
         </span>
       </div>
+      {flying && (
+        <div className="autoAir">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoAir}
+            aria-label={t('Otomatik hava desteği', 'Automatic air support')}
+            onClick={() => send({ type: 'autoAir', enabled: !autoAir })}
+          >
+            <Plane size={16} />
+            {t('Otomatik hava desteği', 'Automatic air support')}
+            <strong>{autoAir ? t('Açık', 'On') : t('Kapalı', 'Off')}</strong>
+          </button>
+          <p className="note">
+            {autoAir
+              ? t(
+                  'Savaşta bombardıman uçakları menzildeki görünür düşmanları vurur. Avcılar önleme ve eskort görevi yapar.',
+                  'At war, bombers strike visible enemies in range. Fighters intercept threats and escort bombers.',
+                )
+              : t(
+                  'Devam eden uçuşlar tamamlanır. Yeni görevleri sen verirsin.',
+                  'Current flights finish. You assign the next missions.',
+                )}
+          </p>
+        </div>
+      )}
       {!!bases.length && (
         <select
           value={bases.includes(selected) ? selected : ''}

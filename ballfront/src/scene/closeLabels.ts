@@ -6,6 +6,7 @@ import { flagURL } from '../models/flags'
 import { GROUND } from './camera'
 import type { Hit } from './labels'
 import { isLand, type Pose } from './spacing'
+import { WALKER_SIZE } from './walk'
 import type { WalkerPose } from './WalkerModel'
 
 const cities = regions.filter((r) => r.city)
@@ -86,8 +87,8 @@ export function closeUnits(
     if (
       player &&
       pos.depth > player.depth &&
-      Math.abs(player.x - x) < player.scale * 0.3 &&
-      Math.abs(player.y - y) < player.scale * 0.5
+      Math.abs(player.x - x) < player.scale * WALKER_SIZE * 0.3 &&
+      Math.abs(player.y - y) < player.scale * WALKER_SIZE * 0.5
     )
       return false
     if (overlaps(occupied, x, y, 0, 0)) return false
@@ -133,9 +134,15 @@ export function paintCloseHUD(
     size,
     avatar.x,
     avatar.y,
-    GROUND + avatar.elevation + avatar.jump + 0.48,
+    GROUND + avatar.elevation + avatar.jump + WALKER_SIZE * 0.48,
   )
-  if (player) blocks.push({ x: player.x, y: player.y, w: player.scale * 0.31, h: player.scale * 0.5 })
+  if (player)
+    blocks.push({
+      x: player.x,
+      y: player.y,
+      w: player.scale * WALKER_SIZE * 0.31,
+      h: player.scale * WALKER_SIZE * 0.5,
+    })
   const selected = new Set(props.unitIds)
   const troops = closeUnits(camera, size, game, poses, models, player)
   for (const { pos, radius } of troops) {

@@ -22,6 +22,7 @@ import { Kit } from '../models/geometry'
 import { GROUND } from './camera'
 import { contains } from '../ground-routes'
 import { groundRegion } from './walkground'
+import { overWater } from './walk'
 import type { WalkerPose } from './WalkerModel'
 
 // One object per tile would make even a zoomed-out view prohibitively
@@ -454,7 +455,7 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
   const play = !!avatar
   const scenery = useMemo(() => decorate(quality, play), [quality, play])
   useFrame(() => {
-    if (avatar) avatar.elevation = scenery.elevation(avatar)
+    if (avatar) avatar.elevation = overWater(avatar) ? 0.014 - GROUND : scenery.elevation(avatar)
   }, -4)
   const key = facilityRows(game)
   const buildings = useMemo(() => facilities(key), [key])

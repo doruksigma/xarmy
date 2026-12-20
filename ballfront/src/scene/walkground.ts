@@ -61,49 +61,12 @@ export function spawnWalker(capital: number): Point {
   return best
 }
 
-// Sweep the entire step against water edges so even a narrow strait between
-// two valid land endpoints cannot be crossed in a single frame.
-function sweep(p: Point, dx: number, dy: number, slide: boolean): Point {
-  let first = 1,
-    alongX = 0,
-    alongY = 0
-  const left = Math.floor(Math.min(p.x, p.x + dx) / cell)
-  const top = Math.floor(Math.min(p.y, p.y + dy) / cell)
-  const right = Math.floor(Math.max(p.x, p.x + dx) / cell)
-  const bottom = Math.floor(Math.max(p.y, p.y + dy) / cell)
-  for (let y = top; y <= bottom; y++)
-    for (let x = left; x <= right; x++)
-      for (const r of zones.get(x + y * stride) ?? []) {
-        if (r.terrain !== 'sea') continue
-        const ring = r.polygon
-        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-          const a = ring[j],
-            b = ring[i]
-          const ex = b.x - a.x,
-            ey = b.y - a.y
-          const det = dx * ey - dy * ex
-          if (!det) continue
-          const ax = a.x - p.x,
-            ay = a.y - p.y
-          const t = (ax * ey - ay * ex) / det
-          if (t <= 0 || t >= first) continue
-          const u = (ax * dy - ay * dx) / det
-          if (u < 0 || u > 1) continue
-          first = t
-          const along = ((dx * ex + dy * ey) * (1 - t)) / (ex * ex + ey * ey)
-          alongX = along * ex
-          alongY = along * ey
-        }
-      }
-  const fraction = first < 1 ? Math.max(0, first - 1e-4) : 1
-  const next = { x: p.x + dx * fraction, y: p.y + dy * fraction }
-  if (!landAt(groundRegion(next))) return p
-  return slide && first < 1 ? sweep(next, alongX, alongY, false) : next
-}
-
+// Only the player's avatar can cross water freely. Keep its feet inside
+// the theatre, including when moving diagonally along the outermost edge.
 export function walkStep(p: Point, dx: number, dy: number): Point {
   if (!dx && !dy) return p
-  const x = Math.max(0.0001, Math.min(width - 0.0001, p.x + dx))
-  const y = Math.max(0.0001, Math.min(height - 0.0001, p.y + dy))
-  return sweep(p, x - p.x, y - p.y, true)
+  return {
+    x: Math.max(0.0001, Math.min(width - 0.0001, p.x + dx)),
+    y: Math.max(0.0001, Math.min(height - 0.0001, p.y + dy)),
+  }
 }

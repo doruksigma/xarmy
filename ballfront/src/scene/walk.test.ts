@@ -1,10 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { PerspectiveCamera, Vector2, Vector3 } from 'three'
-import { nation } from '../atlas'
+import { nation, regions } from '../atlas'
 import { dist } from '../ground-routes'
 import { bindControls, GROUND, viewState } from './camera'
 import {
+  RUN_SPEED,
+  WALKER_SIZE,
+  WALK_SPEED,
   bindMovement,
   bindWalk,
   zoomWalker,
@@ -41,7 +44,7 @@ test('keyboard and touch movement agree across frame rates, including sprint', (
   for (let i = 0; i < 30; i++) stepWalker(a, 1 / 60)
   for (let i = 0; i < 15; i++) stepWalker(b, 1 / 30)
   assert.ok(dist(a.pose, b.pose) < 1e-6)
-  assert.ok(Math.abs(dist(a.pose, start().pose) - 1.9) < 1e-6)
+  assert.ok(Math.abs(dist(a.pose, start().pose) - RUN_SPEED / 2) < 1e-6)
 })
 
 test('walk to tap stops at target and manual controls or losing focus cancel the trip', () => {
@@ -87,7 +90,7 @@ test('perspective picking and follow stay aligned after changing aspect, zoom an
     const screen = new Vector3(target.x, GROUND, target.y).project(camera)
     const result = walkTarget(camera, new Vector2(screen.x, screen.y))
     assert.ok(result && dist(target, result) < 1e-5)
-    const center = new Vector3(w.pose.x, GROUND + 0.5, w.pose.y).project(camera)
+    const center = new Vector3(w.pose.x, GROUND + WALKER_SIZE / 2, w.pose.y).project(camera)
     assert.ok(Math.abs(center.x) < 1e-6 && center.y < 0 && center.y > -0.4)
   }
 })
@@ -203,7 +206,7 @@ test('the initial third-person camera sees the horizon and keeps the avatar abov
     followWalker(w, camera, 568 / 320)
     const direction = camera.getWorldDirection(new Vector3())
     assert.ok(direction.y < 0 && direction.y > -0.22)
-    for (const y of [GROUND, GROUND + 1.04]) {
+    for (const y of [GROUND, GROUND + WALKER_SIZE * 1.04]) {
       const projected = new Vector3(w.pose.x, y, w.pose.y).project(camera)
       const screenY = (1 - projected.y) * 160
       assert.ok(screenY > 52 && screenY < 265, 'avatar at ' + screenY)
@@ -368,4 +371,62 @@ test('only right mouse drag or touch pans the strategy map, while stationary cli
     assert.equal(taps, 1)
     off()
   })
+})
+
+test('walking diagonally, sprint and jump remain independent until their own keyup', () => {
+  inputHarness((win) => {
+    const w = start()
+    const off = bindMovement(viewState(), w, () => true)
+    const key = (type: string, code: string) =>
+      win.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { code }))
+    const origin = { ...w.pose }
+    for (const code of ['KeyW', 'KeyD', 'ShiftLeft', 'Space']) key('keydown', code)
+    stepWalker(w, 0.1)
+    assert.ok(w.pose.jump > 0 && w.pose.x > origin.x && w.pose.y < origin.y)
+    assert.ok(Math.abs(dist(w.pose, origin) - RUN_SPEED * 0.1) < 1e-6)
+    const mid = { ...w.pose }
+    key('keyup', 'KeyD')
+    key('keyup', 'Space')
+    stepWalker(w, 0.1)
+    assert.equal(w.pose.x, mid.x)
+    assert.ok(Math.abs(mid.y - w.pose.y - RUN_SPEED * 0.1) < 1e-6)
+    const last = w.pose.y
+    key('keyup', 'ShiftLeft')
+    stepWalker(w, 0.1)
+    assert.ok(Math.abs(last - w.pose.y - WALK_SPEED * 0.1) < 1e-6)
+    key('keyup', 'KeyW')
+    assert.equal(w.keys.size, 0)
+    off()
+  })
+})
+
+test('high upward drag looks near the zenith without sinking the camera through the map', () => {
+  inputHarness((_, canvas) => {
+    for (const scale of [1, 0.05, 20]) {
+      const w = start()
+      const camera = new PerspectiveCamera(52, 1, 0.055, 68)
+      const off = bindWalk(canvas, w, camera, () => false)
+      zoomWalker(w, scale)
+      pointer(canvas, 'down', 180, 360, 2)
+      pointer(canvas, 'move', 180, -150, 2)
+      pointer(canvas, 'up', 180, -150, 2)
+      for (let frame = 0; frame < 60; frame++) stepWalker(w, 1 / 60)
+      followWalker(w, camera, 844 / 390)
+      assert.ok(camera.position.y > GROUND)
+      assert.ok(camera.getWorldDirection(new Vector3()).y > 0.96)
+      off()
+    }
+  })
+})
+
+test('tap to walk on water intersects the sea surface below the shore', () => {
+  const sea = regions.find(
+    (r) => r.terrain === 'sea' && r.neighbors.every((id) => regions[id].terrain === 'sea'),
+  )!
+  const camera = new PerspectiveCamera(52, 1, 0.055, 68)
+  camera.position.set(sea.x, 4, sea.y + 0.5)
+  camera.lookAt(sea.x, 0, sea.y)
+  camera.updateMatrixWorld()
+  const point = walkTarget(camera, new Vector2(0, 0))
+  assert.ok(point && dist(point, sea) < 1e-5)
 })

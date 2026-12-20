@@ -723,3 +723,24 @@
   .hud > .day svg { display: none; }
   .hud .day { font-size: 12px; }
 }
+
+.panel .autoAir button {
+  width: 100%;
+  min-height: 42px;
+  justify-content: flex-start;
+  text-align: left;
+}
+.panel .autoAir strong {
+  margin-left: auto;
+  color: #ced5df;
+}
+.panel .autoAir [aria-checked='true'] {
+  background: #15403c;
+  border-color: #347866;
+}
+.panel .autoAir [aria-checked='true'] strong {
+  color: #91f5cb;
+}
+.panel .autoAir p {
+  margin: 6px 0 0;
+}

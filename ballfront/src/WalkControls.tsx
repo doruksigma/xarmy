@@ -1,4 +1,4 @@
-import { useEffect, useRef, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ArrowUp, Footprints, Map as MapIcon, Navigation2, Rabbit } from 'lucide-react'
 import { nation, provinceLabel, regions } from './atlas'
 import type { Lang } from './panels'
@@ -88,6 +88,7 @@ function Stick({ walk, label }: { walk: Walk; label: string }) {
       aria-label={label}
       onPointerDown={(e) => {
         if (active.current !== undefined || e.button !== 0) return
+        e.preventDefault()
         active.current = e.pointerId
         e.currentTarget.setPointerCapture(e.pointerId)
         move(e)
@@ -102,10 +103,73 @@ function Stick({ walk, label }: { walk: Walk; label: string }) {
   )
 }
 
+// Only the primary touch is guaranteed to produce a click. Capture each
+// action independently so a second or third finger can act immediately.
+function ActionButton({ walk, action, label }: { walk: Walk; action: 'run' | 'jump'; label: string }) {
+  const active = useRef<number | 'keyboard' | undefined>(undefined)
+  const [held, setHeld] = useState(false)
+  const run = action === 'run'
+  function press(source: number | 'keyboard') {
+    active.current = source
+    setHeld(true)
+    if (run) walk.sprint = true
+    else jump(walk)
+  }
+  function reset() {
+    if (active.current === undefined) return
+    active.current = undefined
+    setHeld(false)
+    if (run) walk.sprint = false
+  }
+  function release(e: PointerEvent<HTMLButtonElement>) {
+    if (active.current === e.pointerId) reset()
+  }
+  useEffect(() => {
+    const controller = new AbortController()
+    resetOnInterrupt(reset, controller.signal)
+    return () => {
+      controller.abort()
+      reset()
+    }
+  }, [walk, run])
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-keyshortcuts={run ? 'Shift' : 'Space'}
+      data-held={held || undefined}
+      onPointerDown={(e) => {
+        if (active.current !== undefined || e.button !== 0) return
+        e.preventDefault()
+        e.currentTarget.setPointerCapture(e.pointerId)
+        press(e.pointerId)
+      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter') return
+        e.preventDefault()
+        if (!e.repeat && active.current === undefined) press('keyboard')
+      }}
+      onKeyUp={(e) => {
+        if (e.key === 'Enter' && active.current === 'keyboard') reset()
+      }}
+      onBlur={() => {
+        if (active.current === 'keyboard') reset()
+      }}
+    >
+      {run ? <Rabbit /> : <ArrowUp />}
+      <span>{label}</span>
+    </button>
+  )
+}
+
 type Controls = { map: boolean; walk: Walk; lang: Lang; game: Game }
 export function WalkControls({ map, walk, lang, game }: Controls) {
   const t = tr(lang)
   const id = map ? undefined : groundRegion(walk.pose)
+  const water = id !== undefined && regions[id].terrain === 'sea'
   const owner = id !== undefined && nation[game.provinces[id].owner]
   const place = id !== undefined && (provinceLabel(id) || regions[id].province)
   return (
@@ -117,7 +181,8 @@ export function WalkControls({ map, walk, lang, game }: Controls) {
         <>
           <div className="walkBar">
             <Bearing walk={walk} />
-            {owner && (
+            {water && <span className="walkPlace">{t('Deniz', 'Sea')}</span>}
+            {!water && owner && (
               <span className="walkPlace">
                 {place && place !== owner[lang] ? place + ' · ' : ''}
                 {owner[lang]}
@@ -140,32 +205,11 @@ export function WalkControls({ map, walk, lang, game }: Controls) {
           </div>
         </>
       )}
-      <div className="walkTouch">
+      <div className="walkTouch" onContextMenu={(e) => e.preventDefault()}>
         <Stick walk={walk} label={t('Hareket kolu', 'Movement stick')} />
         <div className="walkActions">
-          <button
-            aria-label={t('Koş', 'Run')}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
-              walk.sprint = true
-            }}
-            onPointerCancel={() => {
-              walk.sprint = false
-            }}
-            onLostPointerCapture={() => {
-              walk.sprint = false
-            }}
-            onPointerUp={() => {
-              walk.sprint = false
-            }}
-          >
-            <Rabbit />
-            <span>{t('Koş', 'Run')}</span>
-          </button>
-          <button aria-label={t('Zıpla', 'Jump')} onClick={() => jump(walk)}>
-            <ArrowUp />
-            <span>{t('Zıpla', 'Jump')}</span>
-          </button>
+          <ActionButton walk={walk} action="run" label={t('Koş', 'Run')} />
+          <ActionButton walk={walk} action="jump" label={t('Zıpla', 'Jump')} />
         </div>
       </div>
     </section>

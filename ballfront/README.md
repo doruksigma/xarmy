@@ -12,15 +12,19 @@ Avrupa, Türkiye, Kuzey Afrika ve Sovyetler Birliği'nin batısını kapsayan, W
 
 ## Karakterle gezinti
 
-Maç başkentin yanında, beyaz karakterin arkasındaki takip kamerasıyla başlar. Karakteri ve orduları her iki görünümde de yönetebilirsin. Karakterin konumu o anki oyun ekranına özeldir. Sefer sürer, ordu emirleri ve görüş alanı değişmez.
+Maç başkentin yanında, beyaz karakterin arkasındaki takip kamerasıyla başlar. Karakteri ve orduları her iki görünümde de yönetebilirsin. Karakter denizin üzerinde yürür. Kara ordularının denizi geçmesi için yine liman ve çıkarma emri gerekir. Karakterin konumu o anki oyun ekranına özeldir. Sefer sürer, ordu emirleri ve görüş alanı değişmez.
 
-- Her iki görünümde de **WASD** ile yürü, **Shift** ile koş, **Boşluk** ile zıpla. Telefonda sol hareket kolunu kullan. Koşmak için tavşan simgesini basılı tut. Yukarı ok zıplatır.
+- Her iki görünümde de **WASD** ile yürü, **Shift** ile koş, **Boşluk** ile zıpla. Telefonda hareket kolunu, koşma ve zıplama düğmelerini ve kamera sürüklemeyi aynı anda kullanabilirsin. Koşmak için tavşan simgesini basılı tut. Yukarı ok zıplatır.
 - Sağ fare tuşunu basılı tutup sürükleyerek kamerayı karakterin çevresinde döndür. Telefonda bir parmakla sürükle. Tekerlekle veya iki parmakla yakınlaş. **Q/E** ile de kamerayı döndürebilirsin.
 - Birliğe veya şehir etiketine dokunarak seçim yap. Ordu seçiliyken zemine dokunmak emir verir. Seçim yoksa karakter o noktaya yürür.
 - **Harita** veya **M** ile taktik haritayı aç. Sağ tuşla sürükleyerek ya da oklarla kaydır. **M** veya **Karakter** ile takip kamerasına dön. **V** eski kısayol olarak çalışır. Asker seçimi ve basılı hareket tuşları korunur. **F** karakteri başkente getirir, taktik haritada kamerayı başkente götürür. **Esc** menüyü açar.
 - Sitede **Tam ekran** düğmesi ana menüde, oyun çubuğunda ve ayarlarda bulunur. Mobilde maça girerken tarayıcıdan tam ekran ve yatay yön istenir. Tarayıcı izin vermese bile oyun alanı sayfayı kaplar ve telefonu dik tutarken yatay gösterilir. Tarayıcı çubuğu görünür kalabilir. **Tam ekrandan çık** ile site gezinme çubuğuna dönebilirsin.
 
 Yeni coğrafyanın bölge numaraları önceki haritadan farklıdır. Eski haritadaki maçlar bu sürüme taşınmaz. Profil ve sıralama kayıtları aynı anahtarları kullanır.
+
+## Otomatik hava desteği
+
+Hava kuvvetleri panelinde başlangıçta açık olan **Otomatik hava desteği** bütün üslerde geçerlidir. Savaşta hazır bombardıman uçakları görüş ve menzil içindeki düşman kara ve deniz birliklerini hedefler. Avcılar düşman uçaklarını önler veya bombardıman uçaklarına eşlik eder. Otomatik uçuşları kapatınca devam eden görevler tamamlanır. Fabrika ve havaalanı saldırılarını oyuncu yönetir.
 
 ## Yapay zekânın savaş kararları
 

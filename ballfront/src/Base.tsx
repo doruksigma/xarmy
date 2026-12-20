@@ -129,14 +129,14 @@ export function SettingsView() {
       </p>
       <p className="note">
         {t(
-          'WASD ile yürü, Shift ile koş, boşlukla zıpla. Bakışını değiştirmek için sağ fare tuşunu basılı tutup sürükle. Tekerlekle yakınlaş. F başkente götürür, Esc menüyü açar.',
-          'Move with WASD, hold Shift to run and press Space to jump. Hold the right mouse button and drag to look around. Scroll to zoom. F returns to the capital and Esc opens the menu.',
+          'Karada ve denizde WASD ile yürü. Koşarken zıplamak için Shift basılıyken boşluğa bas. Bakışını değiştirmek için sağ fare tuşunu basılı tutup sürükle. Tekerlekle yakınlaş. F başkente götürür, Esc menüyü açar.',
+          'Use WASD on land and water. Hold Shift to run and press Space to jump, even while running. Hold the right mouse button and drag to look around. Scroll to zoom. F returns to the capital and Esc opens the menu.',
         )}
       </p>
       <p className="note">
         {t(
-          'Telefonda sol kolla yürü, sağ tarafta sürükleyerek bak. İki parmakla yakınlaştır. Komutanınla emir vermek için birliğini seçip hedefe dokun.',
-          'On touchscreens use the left stick to walk, swipe on the right to look around and pinch to zoom. Select troops and tap a destination to give orders.',
+          'Sol kolla yürürken aynı anda koşabilir, zıplayabilir ve sağda sürükleyerek etrafa bakabilirsin. İki parmakla yakınlaştır. Komutanınla emir vermek için birliğini seçip hedefe dokun.',
+          'You can use the stick, sprint, jump and swipe to look around at the same time. Pinch to zoom. Select troops and tap a destination to give orders.',
         )}
       </p>
       <p className="note">

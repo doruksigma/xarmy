@@ -28,22 +28,41 @@ test('walking freely changes only the returned coordinates', () => {
   assert.deepEqual(walkStep(start, 0, 0), start)
 })
 
-test('walking diagonally into the English Channel keeps the lateral part of the movement', () => {
+test('the avatar walks out into the English Channel and returns without slowing at the coast', () => {
   const p = { x: 43, y: 48.1 }
-  assert.equal(regions[groundRegion({ x: p.x + 0.13, y: p.y + 0.32 })!].terrain, 'sea')
+  assert.ok(landAt(groundRegion(p)))
   const next = walkStep(p, 0.13, 0.32)
-  assert.ok(landAt(groundRegion(next)))
-  assert.ok(next.x > p.x + 0.12 && next.y > p.y)
+  assert.deepEqual(next, { x: p.x + 0.13, y: p.y + 0.32 })
+  assert.equal(regions[groundRegion(next)!].terrain, 'sea')
+  assert.ok(!landAt(groundRegion(next)), 'the sea remains impassable to land units')
+  const back = walkStep(next, -0.13, -0.32)
+  assert.ok(dist(back, p) < 1e-8)
+  assert.ok(landAt(groundRegion(back)))
 })
 
-test('a single long frame cannot hop across a narrow Danish strait', () => {
+test('a Danish strait can be crossed in a single step or by walking through the water', () => {
   const p = { x: 61.6, y: 38.4 }
+  const shore = walkStep(p, 0.4, 0)
+  const water = walkStep(p, 0.2, 0)
   assert.ok(landAt(groundRegion(p)))
-  assert.ok(!landAt(groundRegion({ x: p.x + 0.2, y: p.y })))
-  assert.ok(landAt(groundRegion({ x: p.x + 0.4, y: p.y })))
-  const next = walkStep(p, 0.4, 0)
-  assert.ok(landAt(groundRegion(next)))
-  assert.ok(next.x < p.x + 0.2)
+  assert.equal(regions[groundRegion(water)!].terrain, 'sea')
+  assert.ok(landAt(groundRegion(shore)))
+  assert.equal(shore.x, p.x + 0.4)
+  assert.ok(dist(walkStep(water, 0.2, 0), shore) < 1e-8)
+})
+
+test('the avatar can traverse every sea district and stays inside the map at both corners', () => {
+  for (const sea of regions) {
+    if (sea.terrain !== 'sea') continue
+    const moved = walkStep({ x: sea.x - 0.01, y: sea.y }, 0.01, 0)
+    assert.equal(groundRegion(moved), sea.id)
+  }
+  for (const d of [-1, 1]) {
+    const edge = walkStep({ x: width / 2, y: height / 2 }, width * d, height * d)
+    assert.ok(edge.x > 0 && edge.x < width && edge.y > 0 && edge.y < height)
+    assert.notEqual(groundRegion(edge), undefined)
+    assert.deepEqual(walkStep(edge, d, d), edge)
+  }
 })
 
 test('the map edge stops outward motion while preserving movement along it', () => {

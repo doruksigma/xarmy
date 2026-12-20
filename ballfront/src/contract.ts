@@ -89,6 +89,7 @@ export type Stats = {
   wins: number
 }
 export type Country = {
+  autoAir?: boolean
   money: number
   people: number
   oil: number
@@ -168,6 +169,7 @@ export type Command =
       region: number
       mission: 'patrol' | 'escort' | 'bomb' | 'factory' | 'airfield'
     }
+  | { type: 'autoAir'; enabled: boolean }
   | { type: 'fleet'; ids: number[] }
   | { type: 'sail'; ids: number[]; region: number }
   | { type: 'landing'; id: number; region: number }

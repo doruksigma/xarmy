@@ -14,7 +14,16 @@ import { Ocean } from './scene/ocean'
 import { useSurface } from './scene/surface'
 import { Forces, type Hit } from './scene/forces'
 import { WalkerModel } from './scene/WalkerModel'
-import { bindMovement, bindWalk, followWalker, stepWalker, walkPoint, type Walk } from './scene/walk'
+import {
+  WALKER_SIZE,
+  overWater,
+  bindMovement,
+  bindWalk,
+  followWalker,
+  stepWalker,
+  walkPoint,
+  type Walk,
+} from './scene/walk'
 import { groundRegion as tile } from './scene/walkground'
 
 type MapProps = SceneProps & {
@@ -29,7 +38,7 @@ function Destination({ walker }: { walker: Walk }) {
     const goal = walker.destination
     ring.current.visible = !!goal
     if (!goal) return
-    ring.current.position.set(goal.x, GROUND + 0.026, goal.y)
+    ring.current.position.set(goal.x, (overWater(goal) ? 0 : GROUND) + 0.026, goal.y)
     ring.current.scale.setScalar(1 + 0.09 * Math.sin(7 * clock.elapsedTime))
   })
   return (
@@ -146,9 +155,12 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
             x,
             y,
             view,
-            GROUND + state.walker.pose.elevation + state.walker.pose.jump + 0.5,
+            GROUND + state.walker.pose.elevation + state.walker.pose.jump + WALKER_SIZE * 0.5,
           )
-          if (Math.hypot(projected.x - p.x, projected.y - p.y) < Math.max(touch ? 20 : 11, view.zoom * 0.4)) {
+          if (
+            Math.hypot(projected.x - p.x, projected.y - p.y) <
+            Math.max(touch ? 20 : 11, view.zoom * WALKER_SIZE * 0.4)
+          ) {
             state.onWalk()
             return
           }

@@ -135,10 +135,9 @@ function landing(g: Game, owner: string, id: number, target: number) {
   }
   return 'Uygun liman veya açık deniz yolu yok'
 }
-function sortie(g: Game, country: string, cmd: Extract<Command, { type: 'sortie' }>) {
-  const { region: id, mission } = cmd
-  const planes = unitsFor(g, country, cmd.ids, aircraft)
-  if (!planes || !Number.isSafeInteger(id) || !regions[id]) return invalid
+type Mission = Extract<Command, { type: 'sortie' }>['mission']
+function sortie(g: Game, country: string, planes: Unit[], id: number, mission: Mission) {
+  if (!Number.isSafeInteger(id) || !regions[id]) return invalid
   const fighter = mission === 'escort' || mission === 'patrol'
   if (!fighter && !['bomb', 'factory', 'airfield'].includes(mission)) return invalid
   const owner = g.provinces[id].owner
@@ -167,7 +166,15 @@ function sortie(g: Game, country: string, cmd: Extract<Command, { type: 'sortie'
 export function navyAction(g: Game, country: string, cmd: Command): string | null {
   if (!g.countries[country] || g.countries[country].fallen) return invalid
   if (cmd.type === 'landing') return landing(g, country, cmd.id, cmd.region)
-  if (cmd.type === 'sortie') return sortie(g, country, cmd)
+  if (cmd.type === 'autoAir') {
+    if (typeof cmd.enabled !== 'boolean') return invalid
+    g.countries[country].autoAir = cmd.enabled
+    return null
+  }
+  if (cmd.type === 'sortie') {
+    const planes = unitsFor(g, country, cmd.ids, aircraft)
+    return planes ? sortie(g, country, planes, cmd.region, cmd.mission) : invalid
+  }
   if (cmd.type !== 'sail' && cmd.type !== 'fleet') return invalid
   const picked = unitsFor(g, country, cmd.ids, ship)
   if (!picked) return invalid
@@ -523,6 +530,77 @@ function convoy(g: Game, c: Commander, members: Unit[], dt: number) {
   notify(g, 'Ordu kıyıya ulaştı.', 'Army reached the shore.', c.owner)
 }
 
+// Schedule player flights only. AI strategy, fleet orders and manual missions
+// are independent. A player may disable future launches while flights are out.
+function autoAir(g: Game, forces: Unit[]) {
+  const ready = new Map<string, Unit[]>()
+  for (const u of forces) {
+    const c = g.countries[u.owner]
+    if (
+      !aircraft(u) ||
+      !g.players[u.owner] ||
+      c.fallen ||
+      c.autoAir === false ||
+      u.mission ||
+      u.cooldown > 0 ||
+      u.region !== u.base ||
+      !validBase(g, u.owner, u.base)
+    )
+      continue
+    const wing = ready.get(u.owner)
+    if (wing) wing.push(u)
+    else ready.set(u.owner, [u])
+  }
+  for (const [owner, wing] of ready) {
+    const foes = new Set(g.wars.flatMap(([a, b]) => (a === owner ? [b] : b === owner ? [a] : [])))
+    if (!foes.size) continue
+    const intel = sight(g, owner)
+    // Count contacts by province, not by rendered stack. Reserve one target
+    // for each outbound aircraft so squadrons spread across nearby fronts.
+    const targets = new Map<number, number>(),
+      threats = new Map<number, number>(),
+      cover = new Map<number, number>()
+    for (const v of g.units) {
+      if (!foes.has(v.owner) || !intel.canSee(v) || (aircraft(v) && !v.mission)) continue
+      const territory = g.provinces[v.region].owner
+      if (territory && territory !== owner && !foes.has(territory)) continue
+      const contacts = aircraft(v) ? threats : targets
+      contacts.set(v.region, (contacts.get(v.region) ?? 0) + 1)
+    }
+    for (const p of forces) {
+      if (p.owner !== owner || p.returning || !p.mission || p.target === undefined) continue
+      const region = p.target
+      if (p.kind === 'bomber') {
+        if (p.mission === 'bomb') targets.set(region, (targets.get(region) ?? 0) - 1)
+        cover.set(region, (cover.get(region) ?? 0) + 1)
+      } else if (p.kind === 'fighter') {
+        const jobs = p.mission === 'escort' ? cover : threats
+        jobs.set(region, (jobs.get(region) ?? 0) - 1)
+      }
+    }
+    const dispatch = (p: Unit, jobs: Map<number, number>, mission: Mission) => {
+      let nearest = missionRange(p.kind),
+        region: number | undefined
+      for (const [id, count] of jobs) {
+        if (count <= 0) continue
+        const d = dist(p, regions[id])
+        if (d <= nearest) {
+          nearest = d
+          region = id
+        }
+      }
+      if (region === undefined || sortie(g, owner, [p], region, mission)) return false
+      jobs.set(region, jobs.get(region)! - 1)
+      return true
+    }
+    for (const p of wing)
+      if (p.kind === 'bomber' && dispatch(p, targets, 'bomb'))
+        cover.set(p.target!, (cover.get(p.target!) ?? 0) + 1)
+    for (const p of wing)
+      if (p.kind === 'fighter' && !dispatch(p, threats, 'patrol')) dispatch(p, cover, 'escort')
+  }
+}
+
 export function stepNavy(g: Game, dt: number) {
   const troops = new Map<number, Unit[]>()
   for (const c of g.commanders) if (c.voyage) troops.set(c.id, [])
@@ -539,6 +617,8 @@ export function stepNavy(g: Game, dt: number) {
     forces.push(u)
   }
   for (const c of g.commanders) if (c.voyage) convoy(g, c, troops.get(c.id)!, dt)
+  // Once per simulation second, including after loading an old campaign.
+  if (g.wars.length && Math.floor(g.elapsed + 1e-7) > Math.floor(g.elapsed - dt + 1e-7)) autoAir(g, forces)
   const acquire = combatIndex(g)
   for (const u of forces)
     if (u.hp > 0) {
