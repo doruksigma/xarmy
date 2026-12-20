@@ -4,6 +4,7 @@ import { BufferAttribute, BufferGeometry, Color, DoubleSide, ShapeUtils, Vector2
 import { regions, nation, borders, rivers } from '../atlas'
 import type { Border, Point, SceneProps } from '../contract'
 import { boardVisibility } from './culling'
+import { terrainVertex, terrainFragment, type Surface } from './surface'
 import { GROUND, locate, type View } from './camera'
 
 const relief = { forest: '#519969', mountain: '#cbb299', sea: '#146492', desert: '#f1cc78', plain: '#b7d483' }
@@ -131,6 +132,7 @@ function Ink({ stroke, opacity, order }: { stroke: Stroke; opacity: number; orde
     () => ({ time: { value: 0 }, pixel: { value: 0.1 }, opacity: { value: opacity } }),
     [opacity],
   )
+  const shader = useMemo(() => ({ uniforms }), [uniforms])
   useFrame(({ camera, clock }) => {
     uniforms.pixel.value = 0.77 / camera.zoom + 0.023
     uniforms.time.value = clock.elapsedTime
@@ -143,7 +145,7 @@ function Ink({ stroke, opacity, order }: { stroke: Stroke; opacity: number; orde
         side={DoubleSide}
         transparent
         depthWrite={false}
-        uniforms={uniforms}
+        args={[shader]}
         forceSinglePass
       />
     </mesh>
@@ -162,8 +164,8 @@ function buffers() {
     edges = strokeBuffers(political, GROUND + 0.017),
     rim = strokeBuffers(shorelines, GROUND + 0.006)
   shore.forEach((_, i) => {
-    aqua.set(i, 18, '#55cde0')
-    foam.set(i, 4.7, '#c2f4e6')
+    aqua.set(i, 8, '#55cde0')
+    foam.set(i, 2.3, '#c2f4e6')
     rim.set(i, 1.5, '#ffefb3')
   })
   rivers.forEach((_, i) => riversInk.set(i, 1.45, '#4097bd'))
@@ -203,8 +205,19 @@ export function nearestBorder(v: View, p: Point, visible: Frontier[], radius: nu
   }
   return nearest
 }
-export function Board({ props, front, hovered }: { props: SceneProps; front: Frontier[]; hovered?: number }) {
+export function Board({
+  props,
+  front,
+  hovered,
+  surface,
+}: {
+  surface: Surface
+  props: SceneProps
+  front: Frontier[]
+  hovered?: number
+}) {
   const b = useMemo(buffers, [])
+  const shader = useMemo(() => ({ uniforms: surface }), [surface])
   const clip = useMemo(
     () =>
       boardVisibility([
@@ -323,12 +336,18 @@ export function Board({ props, front, hovered }: { props: SceneProps; front: Fro
   return (
     <>
       <mesh geometry={b.land.base}>
-        <meshBasicMaterial vertexColors side={DoubleSide} />
+        <shaderMaterial
+          args={[shader]}
+          vertexShader={terrainVertex}
+          fragmentShader={terrainFragment}
+          vertexColors
+          side={DoubleSide}
+        />
       </mesh>
       <mesh geometry={b.land.edges}>
         <meshBasicMaterial vertexColors side={DoubleSide} />
       </mesh>
-      <Ink stroke={b.aqua} opacity={0.37} order={1} />
+      <Ink stroke={b.aqua} opacity={0.18} order={1} />
       <Ink stroke={b.foam} opacity={0.77} order={2} />
       <Ink stroke={b.rim} opacity={0.9} order={3} />
       <Ink stroke={b.riversInk} opacity={0.88} order={4} />

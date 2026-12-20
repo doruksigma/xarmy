@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { createFieldSurfaceTexture } from "./map3d-material-texture";
 
 /** Cloth, armour, rubber and steel share draw batches, not their PBR response.
- * Surface values are baked into the original model's vertices once. */
+ * Material values are baked into the original model's vertices once. */
 export function createLandMaterial() {
   const surfaceTexture = createFieldSurfaceTexture();
   const material = new THREE.MeshStandardMaterial({
@@ -81,9 +81,14 @@ metalnessFactor = clamp(fieldSurface.y, 0.0, 1.0);`,
 // This uses the existing shaded material; no extra scene lights or emissive bodies.
 vec3 fieldWorldNormal = inverseTransformDirection(normal, viewMatrix);
 vec3 fieldFill = mix(vec3(0.82, 0.88, 1.0), vec3(1.0, 0.95, 0.84), clamp(fieldWorldNormal.y * 0.5 + 0.5, 0.0, 1.0));
-reflectedLight.indirectDiffuse += diffuseColor.rgb * fieldFill * 0.11 * (1.0 - metalnessFactor * 0.45);`,
+reflectedLight.indirectDiffuse += diffuseColor.rgb * fieldFill * 0.13 * (1.0 - metalnessFactor * 0.45);
+// A cool sky rim reads along helmet edges and polished armour. Use view-space
+// vectors so that surface finish follows the camera without extra lights.
+float fieldGrazing = 1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
+float fieldRim = fieldGrazing * fieldGrazing * (.3 + .7 * max(0., fieldWorldNormal.y));
+reflectedLight.indirectSpecular += vec3(.09,.14,.19) * fieldRim * (1. - .67 * roughnessFactor);`,
       );
   };
-  material.customProgramCacheKey = () => "xarmy-field-unit-surfaces-v3";
+  material.customProgramCacheKey = () => "xarmy-field-unit-surfaces-v4";
   return material;
 }

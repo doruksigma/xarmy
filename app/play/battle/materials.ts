@@ -73,6 +73,14 @@ export function createMaterials(quality: Quality, seed: number) {
         // coordinates, so the same large blotch never repeats across the ground.
         if (kind !== "earth" && kind !== "asphalt" && kind !== "metal")
           value += 0.06 * Math.sin(x * 0.033) * Math.sin(y * 0.021);
+        if (kind === "earth") {
+          const u = x / mapSize,
+            v = y / mapSize;
+          const soil = noise(u * 9, v * 9, 9, 194);
+          const gravel = noise(u * 52, v * 52, 52, 95);
+          value = 0.57 + grain * 0.19 + 0.34 * soil + 0.27 * gravel;
+          if (grain > 0.945) value *= 0.69;
+        }
         if (kind === "wood")
           value +=
             0.12 * Math.sin(x * 0.2 + Math.sin(y * 0.007) * 4) +
@@ -338,13 +346,7 @@ export function createMaterials(quality: Quality, seed: number) {
     const replace = (
       names: (keyof typeof mats)[],
       kind:
-        | "earth"
-        | "plaster"
-        | "wood"
-        | "rock"
-        | "roof"
-        | "asphalt"
-        | "metal",
+        "earth" | "plaster" | "wood" | "rock" | "roof" | "asphalt" | "metal",
       base: number,
       repeat: number,
     ) => {

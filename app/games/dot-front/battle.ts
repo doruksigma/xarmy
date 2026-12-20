@@ -1,3 +1,4 @@
+import { loadPlate } from "./field-art";
 import { decide } from "./ai";
 import { soundEffects, unlockAudio } from "./audio";
 import type { SoundMix } from "./audio-types";
@@ -147,6 +148,16 @@ export function startBattle(
   const audio = options.audio ?? soundEffects();
   const view = () => viewOf(Math.max(1, canvas.clientWidth), Math.max(1, canvas.clientHeight), camera);
   function requestPaint() { dirty = true; schedule(); }
+  let plate: HTMLImageElement | undefined;
+  function requestTerrain(map: Match["map"]) {
+    plate = undefined;
+    return loadPlate(map, image => {
+      if (disposed || map !== match.map) return;
+      plate = image;
+      requestPaint();
+    });
+  }
+  let cancelPlate = requestTerrain(match.map);
   const update = () => { hudReady = true; requestPaint(); notify(summary(match, picked, cityId, routeDrawing, localTeam)); };
   const selected = () => match.units.filter(unit => unit.team === localTeam && picked.has(unit.id) && unit.hp > 0);
   const currentCity = () => cityId === null ? null : match.cities.find(city => city.id === cityId);
@@ -352,7 +363,7 @@ export function startBattle(
       const paintMini = resized || !active() || now - lastMiniPaint >= MINIMAP_INTERVAL_MS;
       const reservedOverlays = canvasOverlayBounds(canvas, mini, currentView);
       render(canvas, paintMini ? mini : null, terrain, currentView, match, picked, cityId, flashes, box, routePreview,
-        match.elapsed + (simulate ? 0 : guestVisualAge), reservedOverlays);
+        match.elapsed + (simulate ? 0 : guestVisualAge), reservedOverlays, plate);
       if (paintMini) lastMiniPaint = now;
       paintedView = currentView;
       paintedRatio = ratio;
@@ -499,7 +510,11 @@ export function startBattle(
       const events = snapshotVisualReady && !simulate && active() ? combatSoundsBetween(match, snapshot) : [];
       const sounds = snapshotAudioReady && !muted ? events : [];
       const copy = structuredClone(snapshot);
-      if (copy.map !== match.map) terrain = landscapeCanvas(copy.map);
+      if (copy.map !== match.map) {
+        cancelPlate();
+        terrain = landscapeCanvas(copy.map);
+        cancelPlate = requestTerrain(copy.map);
+      }
       Object.assign(match, copy);
       guestVisualAge = 0;
       // The guest does not simulate combat. Reconstruct brief visual events
@@ -524,6 +539,7 @@ export function startBattle(
       if (disposed) return;
       disposed = true;
       stopFrame();
+      cancelPlate(); plate = undefined;
       controls.dispose();
       audio.dispose();
       canvas.removeEventListener("pointerdown", unlock);

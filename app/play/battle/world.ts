@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Water } from "three/examples/jsm/objects/Water.js";
+import { highlands } from "./highlands";
 import { createMaterials } from "./materials";
 import type { Collider, Location, Quality, Surface, Weather } from "./types";
 
@@ -243,48 +244,49 @@ export function createWorld(
     }
     const variation = 0.86 + 0.22 * fieldNoise(x * 0.07 + 91, z * 0.07 - 37);
     color.multiplyScalar(variation);
+    // Broad bands of sun and shade break up the open grassland.
+    color.multiplyScalar(0.77 + 0.63 * fieldNoise(x * 0.013, z * 0.013));
     color.toArray(colors, i * 3);
   }
   terrain.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   terrain.computeVertexNormals();
+  // A second world-space sample keeps mid-range terrain varied after
+  // surface normals have mipmapped away in the distance.
+  mats.ground.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <map_fragment>",
+      `#include <map_fragment>
+       vec3 mineral = texture2D(map, vMapUv * 0.095).rgb;
+       diffuseColor.rgb *= 0.32 + 1.54 * mineral;`,
+    );
+    // Diffuse meadow surfaces scatter grazing light much more than wet rock.
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <lights_fragment_end>",
+      `#include <lights_fragment_end>
+       reflectedLight.directSpecular *= 0.13;
+       reflectedLight.indirectSpecular *= 0.16;`,
+    );
+  };
   const land = new THREE.Mesh(terrain, mats.ground);
   land.receiveShadow = true;
   root.add(land);
   // A non-playable distant landscape hides the finite square map edge while
   // keeping all navigation/collision work inside the 600 m battle area.
-  const horizon = ownGeometry(new THREE.PlaneGeometry(2400, 2400, 96, 96));
-  horizon.rotateX(-Math.PI / 2);
-  const hp = horizon.attributes.position,
-    hc = new Float32Array(hp.count * 3);
-  for (let i = 0; i < hp.count; i++) {
-    const x = hp.getX(i),
-      z = hp.getZ(i),
-      distance = Math.max(Math.abs(x), Math.abs(z));
-    const mountains =
-      smooth(310, 750, distance) *
-      (25 + fieldNoise(x * 0.003, z * 0.003) * 125);
-    hp.setY(i, rawHeight(x, z) + mountains - 0.25);
-    color
-      .setHex(0x75836b)
-      .multiplyScalar(0.83 + 0.2 * fieldNoise(x * 0.01, z * 0.01));
-    color.toArray(hc, i * 3);
-  }
-  const horizonIndices: number[] = [];
-  for (let row = 0; row < 96; row++)
-    for (let col = 0; col < 96; col++) {
-      const a = row * 97 + col;
-      if (
-        Math.abs(hp.getX(a) + 12.5) < HALF &&
-        Math.abs(hp.getZ(a) + 12.5) < HALF
-      )
-        continue;
-      horizonIndices.push(a, a + 97, a + 1, a + 1, a + 97, a + 98);
-    }
-  horizon.setIndex(horizonIndices);
-  horizon.setAttribute("color", new THREE.BufferAttribute(hc, 3));
-  horizon.computeVertexNormals();
-  const backdrop = new THREE.Mesh(horizon, mats.ground);
-  root.add(backdrop);
+  const { mountains, forest } = highlands(
+    terrain,
+    HALF,
+    fieldNoise,
+    rawHeight,
+    seed,
+  );
+  const pineMaterial = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  });
+  root.add(
+    new THREE.Mesh(ownGeometry(mountains), mats.ground),
+    new THREE.Mesh(ownGeometry(forest), pineMaterial),
+  );
 
   // Roads conform to the terrain instead of hovering above hills.
   function road(ax: number, az: number, bx: number, bz: number, width = 8) {
@@ -842,6 +844,21 @@ export function createWorld(
   const treeCount = 210;
   const trunks = new THREE.InstancedMesh(cylinder, mats.bark, treeCount);
   const rockGeo = ownGeometry(new THREE.IcosahedronGeometry(1, 2));
+  // Fracture the rounded boulder silhouette without changing colliders.
+  const stone = rockGeo.attributes.position;
+  for (let i = 0; i < stone.count; i++) {
+    const x = stone.getX(i),
+      y = stone.getY(i),
+      z = stone.getZ(i);
+    const fracture = 0.84 + 0.21 * fieldNoise(x * 2 + y, z * 2 - y);
+    stone.setXYZ(
+      i,
+      x * fracture,
+      Math.min(0.83, y * fracture) + x * 0.11,
+      z * fracture,
+    );
+  }
+  rockGeo.computeVertexNormals();
   const branchCards = [0, Math.PI / 3, (Math.PI * 2) / 3].map((angle) => {
     const g = new THREE.PlaneGeometry(2, 2);
     g.rotateY(angle);
@@ -909,28 +926,57 @@ export function createWorld(
       branch.dispose();
     }
     collider(x, y + h / 2, z, radius * 2, h, radius * 2, "wood");
+    // Bake the canopy contact shade into nearby terrain vertices. This
+    // remains legible even outside the moving shadow map.
+    const grid = MAP_SIZE / segments;
+    const cx = Math.round((x + HALF) / grid),
+      cz = Math.round((z + HALF) / grid);
+    for (let dz = -2; dz <= 2; dz++)
+      for (let dx = -2; dx <= 2; dx++) {
+        const k = (cz + dz) * (segments + 1) + cx + dx;
+        const d = Math.hypot(pos.getX(k) - x, pos.getZ(k) - z);
+        const shade = 0.26 + 0.74 * smooth(0, h * 0.78, d);
+        for (let ch = 0; ch < 3; ch++) colors[k * 3 + ch] *= shade;
+      }
     treeSites.push(new THREE.Vector3(x, y, z));
     tree++;
   }
   root.add(trunks, leaves);
   const grassGeo = ownGeometry(new THREE.BufferGeometry());
+  const blades: number[] = [],
+    bladeUvs: number[] = [],
+    bladeColors: number[] = [];
+  for (let i = 0; i < 7; i++) {
+    const angle = i * 2.39996;
+    const x = Math.cos(angle),
+      z = Math.sin(angle);
+    const r = 0.053 * i;
+    const h = 0.79 - (i % 4) * 0.11;
+    const w = 0.058;
+    blades.push(
+      x * r - z * w,
+      0,
+      z * r + x * w,
+      x * r + z * w,
+      0,
+      z * r - x * w,
+      x * (r + 0.14),
+      h,
+      z * (r + 0.14),
+    );
+    bladeUvs.push(0, 0, 1, 0, 0.5, 1);
+    bladeColors.push(0.18, 0.28, 0.12, 0.27, 0.32, 0.12, 1.6, 1.25, 0.85);
+  }
   grassGeo.setAttribute(
     "position",
-    new THREE.Float32BufferAttribute(
-      [
-        -0.13, 0, 0, 0.13, 0, 0, 0.04, 0.8, 0.04, 0, 0, -0.13, 0, 0, 0.13, 0.04,
-        0.65, 0.04,
-      ],
-      3,
-    ),
+    new THREE.Float32BufferAttribute(blades, 3),
   );
+  grassGeo.setAttribute("uv", new THREE.Float32BufferAttribute(bladeUvs, 2));
   grassGeo.setAttribute(
-    "uv",
-    new THREE.Float32BufferAttribute(
-      [0, 0, 1, 0, 0.5, 1, 0, 0, 1, 0, 0.5, 1],
-      2,
-    ),
+    "color",
+    new THREE.Float32BufferAttribute(bladeColors, 3),
   );
+  mats.grass.vertexColors = true;
   grassGeo.computeVertexNormals();
   const grassCount = 6000,
     grasses = new THREE.InstancedMesh(grassGeo, mats.grass, grassCount);
@@ -1131,6 +1177,18 @@ export function createWorld(
     if (y < -1.05 || y > 2.8) continue;
     detail("reed", x, y, z, 0.6, 1.5 + decorRandom() * 0.5, 0.6);
   }
+  // Use the distance-culled reed batches for meadow tufts, so the extra
+  // detail costs nothing from the aircraft or outside nearby terrain cells.
+  for (let i = 0; i < grassCount; i += 4) {
+    grasses.getMatrixAt(i, matrix);
+    p.setFromMatrixPosition(matrix);
+    for (let j = 0; j < 6; j++) {
+      const x = p.x + (decorRandom() - 0.5) * 2.3;
+      const z = p.z + (decorRandom() - 0.5) * 2.3;
+      const h = 0.35 + decorRandom() * 0.53;
+      detail("reed", x, rawHeight(x, z) - 0.05, z, 0.86, h, 0.86);
+    }
+  }
   for (const cell of detailCells.values()) {
     const geometry =
       cell.kind === "fern"
@@ -1205,6 +1263,12 @@ export function createWorld(
     distortionScale: 1.5,
     fog: true,
   });
+  // Reflect only the main camera. An SSAO depth override must not
+  // recursively re-render the entire world into the reflection target.
+  const reflect = water.onBeforeRender;
+  water.onBeforeRender = function (...args) {
+    if (!scene.overrideMaterial) reflect.apply(this, args);
+  };
   water.rotation.x = -Math.PI / 2;
   water.position.set(160, -1.15, -125);
   root.add(water);
@@ -1288,6 +1352,11 @@ export function createWorld(
             player.y < 60 &&
             Math.hypot(player.x - detail.x, player.z - detail.z) < distance;
       }
+      water.visible =
+        (currentQuality === "high" || currentQuality === "ultra") &&
+        Math.hypot(player.x - 160, player.z + 125) < 206 &&
+        player.y < 60;
+      simpleWater.visible = !water.visible;
       wind.value = time * (weather === "storm" ? 2 : 1);
       water.material.uniforms.time.value = time * 0.45;
       waterNormal.offset.set((time * 0.008) % 1, (time * 0.004) % 1);
@@ -1301,6 +1370,7 @@ export function createWorld(
       scene.remove(root);
       for (const detail of detailMeshes) detail.mesh.dispose();
       for (const geometry of geometries) geometry.dispose();
+      pineMaterial.dispose();
       water.material.dispose();
       simpleWaterMat.dispose();
       proxyMaterial.dispose();

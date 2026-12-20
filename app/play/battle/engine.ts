@@ -161,6 +161,9 @@ export function createGame(
       .slice(1)
       .map((a) => createBotBrain(a, difficulty, seed + a.id * 397));
     const plane = createPlane();
+    const propellers = plane.children.filter(
+      (part) => part.name === "propeller",
+    );
     scene.add(plane);
     const parachute = createParachute();
     playerRig.root.add(parachute);
@@ -257,10 +260,20 @@ export function createGame(
     const raycaster = new THREE.Raycaster();
     const flashLight = new THREE.PointLight(0xffb366, 0, 12, 2);
     scene.add(flashLight);
+    // Feather the hazard wall towards the sky instead of cutting a
+    // straight, opaque-looking band across distant mountain ridgelines.
+    const boundary = new THREE.CylinderGeometry(1, 1, 70, 128, 4, true);
+    const fade = new Float32Array(boundary.attributes.uv.count * 4);
+    for (let i = 0; i < boundary.attributes.uv.count; i++) {
+      const h = boundary.attributes.uv.getY(i);
+      fade.set([1, 1, 1, 1 - THREE.MathUtils.smoothstep(h, 0.14, 1)], i * 4);
+    }
+    boundary.setAttribute("color", new THREE.BufferAttribute(fade, 4));
     const zoneMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(1, 1, 70, 128, 1, true),
+      boundary,
       new THREE.MeshBasicMaterial({
         color: 0x789ae0,
+        vertexColors: true,
         transparent: true,
         opacity: 0.1,
         side: THREE.DoubleSide,
@@ -1445,10 +1458,21 @@ export function createGame(
           phase === "plane" ? 15 : shoulder * (aim ? 0.5 : 1.05),
         );
       if (phase === "plane") {
-        desired.y += 11;
-        camera.position.lerp(desired, 1 - Math.exp(-dt * 4));
+        // Track the aircraft in its own frame. No initial camera catch-up
+        // through the fuselage, and retain both wingtips on narrow phones.
+        const portrait = camera.aspect < 1;
+        const distance = Math.max(1.08, 1.05 / camera.aspect);
+        const sweep = elapsed * 0.036;
+        const offset = new THREE.Vector3(
+          -Math.sin(0.54 + sweep) * 13,
+          3.1 + 1.35 * Math.sin(sweep * 4),
+          Math.cos(0.54 + sweep) * 13,
+        ).multiplyScalar(distance);
+        camera.position.copy(plane.position).add(offset);
         camera.lookAt(
-          player.position.clone().add(new THREE.Vector3(30, -25, -35)),
+          plane.position.x - (portrait ? 0 : 2.7),
+          plane.position.y + (portrait ? -2.5 : 0.4),
+          plane.position.z - (portrait ? 0 : 1.1),
         );
       } else if (
         phase === "defeated" &&
@@ -1721,7 +1745,11 @@ export function createGame(
             airborne: a.id === 0 && !onGround,
           });
         }
-        plane.position.x += dt * 20;
+        if (phase !== "plane") plane.position.x += dt * 20;
+        if (plane.visible) {
+          plane.rotation.z = Math.sin(elapsed * 0.65) * 0.045;
+          for (const prop of propellers) prop.rotation.z = elapsed * 29;
+        }
         if (plane.position.x > 450) plane.visible = false;
         for (const item of loot) {
           const mesh = lootMeshes.get(item.id);
@@ -1939,13 +1967,11 @@ export function createGame(
       }
     }
     scene.traverse((object) => {
-      if (
-        !(
-          object instanceof THREE.Mesh ||
-          object instanceof THREE.Line ||
-          object instanceof THREE.Points
-        )
-      )
+      if (!(
+        object instanceof THREE.Mesh ||
+        object instanceof THREE.Line ||
+        object instanceof THREE.Points
+      ))
         return;
       object.geometry.dispose();
       for (const material of Array.isArray(object.material)

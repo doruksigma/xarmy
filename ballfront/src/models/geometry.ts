@@ -1,3 +1,4 @@
+import { enamel } from './enamel'
 import {
   BufferGeometry,
   BoxGeometry,
@@ -9,7 +10,10 @@ import {
   Quaternion,
   SphereGeometry,
   Vector3,
+  Uint8BufferAttribute,
   TorusGeometry,
+  TubeGeometry,
+  CatmullRomCurve3,
   MeshStandardMaterial,
 } from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
@@ -27,7 +31,20 @@ export const steel = '#71848b',
   glass = '#58b6c9',
   red = '#db4933',
   white = '#fbf5dc'
-export const paint = new MeshStandardMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.13 })
+export const paint = enamel(new MeshStandardMaterial({ vertexColors: true }))
+const polish = new Map([
+  [glass, 238],
+  [glint, 224],
+  [brass, 209],
+  [gold, 220],
+  [steel, 177],
+  [shade, 138],
+  [black, 118],
+  [rubber, 38],
+  [navy, 40],
+  ['#304b63', 20],
+  ['#111b25', 191],
+])
 const cache = new Map<string, BufferGeometry>()
 export function asset(key: string, build: () => BufferGeometry) {
   if (!cache.has(key)) cache.set(key, build())
@@ -40,7 +57,11 @@ export class Kit {
   positions: number[] = []
   normals: number[] = []
   colors: number[] = []
-  constructor(readonly detailed = true) {}
+  finishLevels: number[] = []
+  constructor(
+    readonly detailed = true,
+    readonly hull = false,
+  ) {}
   add(
     g: BufferGeometry,
     ink: string,
@@ -54,6 +75,7 @@ export class Kit {
       new Vector3(sx, sy, sz),
     )
     g.applyMatrix4(m)
+    const gloss = polish.get(ink) ?? 81
     const color = new Color(ink),
       pos = g.getAttribute('position'),
       normals = g.getAttribute('normal')
@@ -62,6 +84,7 @@ export class Kit {
       this.positions.push(pos.getX(index), pos.getY(index), pos.getZ(index))
       this.normals.push(normals.getX(index), normals.getY(index), normals.getZ(index))
       this.colors.push(color.r, color.g, color.b)
+      this.finishLevels.push(gloss, this.hull ? 255 : 0)
     }
     g.dispose()
   }
@@ -111,6 +134,10 @@ export class Kit {
   ring(ink: string, pos: Vec, r: number, tube: number, rot?: Vec) {
     this.add(new TorusGeometry(r, tube, 6, this.detailed ? 36 : 12), ink, pos, rot)
   }
+  cord(ink: string, path: Vec[], r: number) {
+    const spline = new CatmullRomCurve3(path.map((p) => new Vector3(...p)))
+    this.add(new TubeGeometry(spline, Math.max(6, path.length * 2), r, 5), ink, [0, 0, 0])
+  }
   star(ink: string, pos: Vec, r: number, thickness = 0.015) {
     const p: number[] = []
     const point = (i: number) => {
@@ -133,6 +160,7 @@ export class Kit {
     g.setAttribute('position', new Float32BufferAttribute(this.positions, 3))
     g.setAttribute('normal', new Float32BufferAttribute(this.normals, 3))
     g.setAttribute('color', new Float32BufferAttribute(this.colors, 3))
+    g.setAttribute('polish', new Uint8BufferAttribute(this.finishLevels, 2, true))
     g.computeBoundingSphere()
     return g
   }
@@ -153,7 +181,16 @@ export function eyes(full: boolean) {
     for (const sign of [-1, 1]) {
       const rot: Vec = [-0.1, sign * 0.355, sign * 0.18]
       k.orb('#10151e', [sign * 0.145, 0, 0.396], [0.141, 0.115, 0.036], rot)
+      // The eye whites stay readable in shadow. A cool lower edge and a
+      // warm crown make them look like curved inset enamel, not flat stickers.
+      const first = k.colors.length
       k.orb('#ffffff', [sign * 0.151, 0.002, 0.412], [0.119, 0.092, 0.027], rot)
+      for (let i = first; i < k.colors.length; i += 3) {
+        const v = Math.max(0, Math.min(1, (0.035 - k.positions[i + 1]) * 8))
+        k.colors[i] = 1 - v * v * 0.34
+        k.colors[i + 1] = 1 - v * v * 0.21
+        k.colors[i + 2] = 0.94 + 0.06 * v
+      }
     }
     return k.finish()
   })
@@ -190,7 +227,42 @@ export function hat(commander: boolean, full: boolean) {
             )
           }
         }
-        k.cylinder('#283c4e', [0, 0.524, 0], 0.103, 0.113, 0.01, [-0.097, 0, 0])
+        const tilt: Vec = [-0.097, 0, 0]
+        // Embroidered crown, cord and boss. These are batched into the cap
+        // itself so they rotate with the head at no extra draw-call cost.
+        k.cylinder('#162537', [0, 0.526, 0], 0.417, 0.417, 0.004, tilt, 60)
+        k.cylinder('#344e69', [0, 0.531, 0], 0.4, 0.412, 0.008, tilt, 60)
+        k.cylinder('#1e324d', [0, 0.542, 0], 0.064, 0.078, 0.014, tilt, 28)
+        k.cylinder(brass, [0, 0.55, 0], 0.05, 0.066, 0.006, tilt, 28)
+        k.cylinder(navy, [0, 0.554, 0], 0.047, 0.049, 0.004, tilt, 28)
+        k.star(gold, [0, 0.395, 0.497], 0.045, 0.017)
+        for (const sign of [-1, 1]) {
+          const cord: Vec[] = [],
+            cord2: Vec[] = []
+          for (let i = 0; i <= 10; i++) {
+            const a = sign * i * 0.113
+            cord.push([0.432 * Math.sin(a), 0.241 + 0.021 * a * a, 0.432 * Math.cos(a)])
+            cord2.push([0.433 * Math.sin(a), 0.258 + 0.019 * a * a, 0.433 * Math.cos(a)])
+          }
+          k.cord(brass, cord, 0.01)
+          k.cord(gold, cord2, 0.008)
+        }
+        for (let i = 0; i < 6; i++) {
+          const a = ((i + 0.5) * pi) / 3
+          k.cord(
+            '#253a55',
+            [0.061, 0.2, 0.4].map((r) => {
+              const z = r * Math.cos(a)
+              return [r * Math.sin(a), 0.534 + z * 0.097, z] as Vec
+            }),
+            0.004,
+          )
+        }
+        for (let i = 0; i < 40; i++) {
+          const a = (i * pi) / 20
+          const z = 0.378 * Math.cos(a)
+          k.box('#768597', [0.378 * Math.sin(a), 0.535 + z * 0.097, z], [0.032, 0.003, 0.005], [-0.097, a, 0])
+        }
       }
     } else {
       // Rolled helmet rim with a brass field-star and dark leather ear covers.
@@ -203,7 +275,19 @@ export function hat(commander: boolean, full: boolean) {
         if (full) k.orb('#b6b980', [sign * 0.441, 0.114, 0.015], [0.014, 0.038, 0.037])
       }
       k.star(gold, [0, 0.287, 0.433], 0.072)
-      if (full) k.cylinder('#384831', [0, 0.279, 0.415], 0.084, 0.084, 0.017, [pi / 2, 0, 0], 20)
+      if (full) {
+        k.cylinder('#384831', [0, 0.279, 0.415], 0.084, 0.084, 0.017, [pi / 2, 0, 0], 20)
+        k.cylinder('#495136', [0, 0.25, 0], 0.432, 0.446, 0.038, undefined, 40)
+        for (const sign of [-1, 1]) {
+          k.cylinder(brass, [sign * 0.439, 0.255, 0.014], 0.02, 0.02, 0.017, [0, 0, pi / 2], 10)
+          const seam: Vec[] = []
+          for (let i = -5; i <= 5; i++) {
+            const a = i * 0.251
+            seam.push([sign * 0.164, 0.19 + 0.301 * Math.cos(a), 0.414 * Math.sin(a)])
+          }
+          k.cord('#515f3c', seam, 0.009)
+        }
+      }
     }
     return k.finish()
   })

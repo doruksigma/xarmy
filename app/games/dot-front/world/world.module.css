@@ -60,7 +60,7 @@
 .countryIdentity strong { font-size: 1.1rem; }
 .countryIdentity span { font-size: .85rem; color: var(--muted); }
 .countryIdentity .flag { min-width: 46px; width: 46px; min-height: 38px; display: grid; place-content: center; border: 1px solid var(--line); border-radius: 7px; background: #0b1c23; font-size: 1.3rem; color: var(--paper); }
-.shell .primary { background: #ddc17b; border-color: #ddc17b; color: #15232a; font-weight: 700; }
+.shell .primary { background: linear-gradient(150deg, #ffebbc, #ddb96b); border-color: #ddc17b; color: #15232a; font-weight: 700; }
 .shell .primary:hover:not(:disabled) { background: #f0d494; }
 .shell .danger { background: #7d3431; border-color: #b66c63; }
 .muted { color: var(--muted); font-size: .79rem; line-height: 1.5; }
@@ -68,7 +68,7 @@
 .titleRow h1 { margin-bottom: 0; }
 .titleRow > p { margin: 0; color: var(--muted); font-size: .85rem; }
 .arena { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #14252c; min-width: 0; }
-.hud { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 14px; align-items: start; padding: 12px; border-bottom: 1px solid var(--line); }
+.hud { background: linear-gradient(125deg, #223940, #12242b); display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 14px; align-items: start; padding: 12px; border-bottom: 1px solid var(--line); }
 .hudControls { grid-column: 1 / 3; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .hudControls button, .hudControls label { font-size: .78rem; }
 .hudControls label { flex-direction: row; align-items: center; }
@@ -132,6 +132,7 @@
 .productionStatus strong { color: var(--paper); }
 .resultStats details, .resultStats li { font-size: .8rem; line-height: 1.5; }
 .dialog { max-height: calc(100% - 16px); overflow-y: auto; }
+.stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 34px #07151c45, inset 0 0 0 1px #08161472; }
 .stage { position: relative; min-width: 0; height: clamp(350px, 64dvh, 720px); background: #2997f9; overflow: hidden; }
 .canvas { width: 100%; height: 100%; display: block; touch-action: none; }
 .minimap { position: absolute; right: 8px; bottom: 8px; width: min(180px, 32%); height: auto; aspect-ratio: 18 / 11; border: 1px solid #cbd6bd; background: #2997f9; cursor: pointer; touch-action: none; }

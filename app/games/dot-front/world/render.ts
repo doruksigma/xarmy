@@ -1,3 +1,4 @@
+import { enamel, impact, loadPlate } from "../field-art";
 import { CAPTURE } from "../config";
 import type { Point } from "../config";
 import { battlePlanGeometry, battlePlanWidth } from "../battle-plan";
@@ -202,7 +203,8 @@ function drawUnitIcon(ctx: CanvasRenderingContext2D, kind: WorldUnit["kind"], co
     ctx.restore();
   } else {
     circle(ctx, position, radius); ctx.fill(); ctx.stroke();
-    if (kind === "heavy") { circle(ctx, position, radius + 2 / scale); ctx.lineWidth = 1.5 / scale; ctx.stroke(); }
+    enamel(ctx, position, radius);
+    if (kind === "heavy") { ctx.strokeStyle = INK; circle(ctx, position, radius + 2 / scale); ctx.lineWidth = 1.5 / scale; ctx.stroke(); }
   }
 }
 type UnitSprite = { canvas: HTMLCanvasElement; half: number; size: number };
@@ -471,7 +473,7 @@ function drawUnitDetails(ctx: CanvasRenderingContext2D, unit: WorldUnit, scale: 
 }
 
 /** All large geography work is revision-cached. Paint never runs simulation. */
-export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasElement | null, viewCountry?: string) {
+export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasElement | null, viewCountry?: string, invalidate?: () => void) {
   const ctx = canvas.getContext("2d", { alpha: false })!, base = document.createElement("canvas"), overlay = document.createElement("canvas");
   base.width = COLS; base.height = ROWS; overlay.width = COLS; overlay.height = ROWS;
   const baseContext = base.getContext("2d", { alpha: false })!, overlayContext = overlay.getContext("2d")!;
@@ -490,6 +492,13 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
   let paletteKey = "", palette: number[][] = [];
   let frontierSections: readonly WorldFrontSection[] | null = null, frontierEnemies = "";
   let baseKey = "", overlayKey = "", miniKey = "", frontier: Path2D | null = null, fallbackFront: Point[][] = [], disposed = false;
+  let relief: HTMLImageElement | undefined;
+  const cancelRelief = loadPlate("relief", image => {
+    if (disposed) return;
+    relief = image;
+    backdropKey = "";
+    invalidate?.();
+  });
   let overlayOwners: Uint16Array | null = null, overlayRevision = -1;
   let cachedPlanSignature = "", cachedPlans: Plan[] = [], nextOrderId = 0;
   const unitSprites = new UnitSprites();
@@ -665,8 +674,11 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       ctx.fillStyle = PAPER; ctx.fillText(label, anchor.x, anchor.y);
       if (occupied.length >= 48) break;
     }
+    for (const label of armyLabels) occupied.push(label.bounds);
+    return occupied;
   }
-  function drawCities(ctx: CanvasRenderingContext2D, game: WorldGame | null, view: View, bounds: Bounds, enemies: ReadonlySet<string>) {
+  function drawCities(ctx: CanvasRenderingContext2D, game: WorldGame | null, view: View, bounds: Bounds,
+    enemies: ReadonlySet<string>, reserved: Bounds[]) {
     const source = game?.cities ?? selectionCities;
     const occupied = new Set<string>(); let labels = 0;
     for (const city of source) {
@@ -685,11 +697,21 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       const screenX = city.x * view.scale + view.x, screenY = city.y * view.scale + view.y;
       const cell = `${Math.floor(screenX / 100)}:${Math.floor(screenY / 26)}`;
       if (occupied.has(cell)) continue;
-      occupied.add(cell); labels++;
       const label = capital ? `${countryById.get(city.owner)?.flag ?? ""} ${city.name}` : city.name;
       ctx.font = `${capital ? "600" : "400"} ${11 / view.scale}px system-ui, sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-      ctx.strokeStyle = "#203b33"; ctx.lineWidth = 3 / view.scale; ctx.strokeText(label, city.x + 6 / view.scale, city.y);
-      ctx.fillStyle = "#f6f0dc"; ctx.fillText(label, city.x + 6 / view.scale, city.y);
+      // All reservations use CSS pixels. Try the opposite side on crowded
+      // borders, leaving the city icon alone if neither position fits.
+      const width = ctx.measureText(label).width * view.scale;
+      for (const left of [screenX + 6, screenX - 6 - width]) {
+        const box = { left: left - 3, right: left + width + 3, top: screenY - 9, bottom: screenY + 9 };
+        if (box.left < 2 || box.right > view.width - 2 || box.top < 2 || box.bottom > view.height - 2 ||
+          reserved.some(other => overlaps(box, other))) continue;
+        reserved.push(box); occupied.add(cell); labels++;
+        const x = (left - view.x) / view.scale;
+        ctx.strokeStyle = "#203b33"; ctx.lineWidth = 3 / view.scale; ctx.strokeText(label, x, city.y);
+        ctx.fillStyle = "#f6f0dc"; ctx.fillText(label, x, city.y);
+        break;
+      }
     }
   }
   function captureContested(game: WorldGame, city: WorldCity): boolean {
@@ -752,13 +774,27 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     const cameraKey = `${canvas.width}:${canvas.height}:${view.width}:${view.height}:${view.x}:${view.y}:${view.scale}:${baseKey}`;
     if (backdropKey !== cameraKey) {
       prepareViewport(backdrop, backdropContext, view, true);
-      drawRaster(backdropContext, base, bounds); backdropContext.restore(); backdropKey = cameraKey;
+      drawRaster(backdropContext, base, bounds);
+      // Blend hillshade into the opaque viewport only when its camera or layer changes.
+      // It lies beneath occupation, fog, fronts, labels and units. The tactical colours
+      // and the screen-space hit areas are independent from these geographic details.
+      if (relief && bounds.right > bounds.left && bounds.bottom > bounds.top) {
+        backdropContext.globalCompositeOperation = "overlay";
+        backdropContext.globalAlpha = mapLayer === "terrain" ? .87 : mapLayer === "political" ? .67 : .4;
+        const width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+        const sx = relief.naturalWidth / WORLD_WIDTH, sy = relief.naturalHeight / WORLD_HEIGHT;
+        backdropContext.drawImage(relief, bounds.left * sx, bounds.top * sy, width * sx, height * sy,
+          bounds.left, bounds.top, width, height);
+      }
+      backdropContext.restore(); backdropKey = cameraKey;
     }
     const selectedKey = `${cameraKey}:${countryId ?? ""}`;
     if (decorationKey !== selectedKey) {
       prepareViewport(decoration, decorationContext, view, false);
       if (view.scale >= 5) {
-        decorationContext.strokeStyle = "#263c3585"; decorationContext.lineWidth = .8 / view.scale;
+        decorationContext.strokeStyle = "#ffeec367"; decorationContext.lineWidth = 2.6 / view.scale;
+        for (const drawing of drawings) if (overlaps(drawing.bounds, bounds)) countryShape(decorationContext, drawing, false);
+        decorationContext.strokeStyle = "#223834b0"; decorationContext.lineWidth = .95 / view.scale;
         for (const drawing of drawings) if (overlaps(drawing.bounds, bounds)) countryShape(decorationContext, drawing, false);
       }
       if (countryId) {
@@ -786,7 +822,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
     const nextLabelKey = `${selectedKey}:${game?.id ?? "setup"}:${cityStamp}:${totalKey}`;
     if (labelKey !== nextLabelKey) {
       prepareViewport(labels, labelContext, view, false);
-      drawLabels(labelContext, view, bounds, countryId, armyLabels); drawCities(labelContext, game, view, bounds, enemies);
+      const reserved = drawLabels(labelContext, view, bounds, countryId, armyLabels);
+      drawCities(labelContext, game, view, bounds, enemies, reserved);
       labelContext.restore(); labelKey = nextLabelKey;
     }
   }
@@ -1047,7 +1084,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
         ctx.beginPath(); ctx.moveTo(flash.from.x, flash.from.y);
         if (support) ctx.quadraticCurveTo((flash.from.x + flash.to.x) / 2, (flash.from.y + flash.to.y) / 2 - 1, flash.to.x, flash.to.y);
         else ctx.lineTo(flash.to.x, flash.to.y);
-        ctx.stroke(); circle(ctx, flash.to, (support ? 4 + (1 - remaining) * 7 : 2) / view.scale); ctx.stroke();
+        ctx.stroke(); impact(ctx, flash.to, (support ? 10 + (1 - remaining) * 9 : 6) / view.scale);
+        circle(ctx, flash.to, (support ? 4 + (1 - remaining) * 7 : 2) / view.scale); ctx.stroke();
       }
       ctx.globalAlpha = 1;
       drawFrontCards(cards, view);
@@ -1088,6 +1126,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, mini: HTMLCanvasE
       const { enemies } = paintMap(null, view, countryId); ctx.restore(); minimap(null, view, enemies);
     },
     dispose() {
+      cancelRelief(); relief = undefined;
       disposed = true; stationaryBodies.dispose(); bodies.length = 0; unitSprites.dispose(); base.width = base.height = overlay.width = overlay.height = 1;
       backdrop.width = backdrop.height = decoration.width = decoration.height = labels.width = labels.height = 1;
       if (supplyRaster) supplyRaster.width = supplyRaster.height = 1;

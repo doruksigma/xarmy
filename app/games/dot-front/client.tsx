@@ -20,6 +20,7 @@ import { defaults, emptyStats, loadMatch, readSettings, readStats, recordResult,
 import type { Settings } from "./storage";
 import { mapIds } from "./terrain";
 import type { MapId } from "./terrain";
+import { loadPlate } from "./field-art";
 import { landscapeCanvas } from "./render";
 import { ONLINE_SESSION_KEY } from "./online-types";
 import styles from "./game.module.css";
@@ -40,6 +41,7 @@ function MapThumbnail({ id }: { id: MapId }) {
     if (!canvas || !context) return;
     const terrain = landscapeCanvas(id);
     context.drawImage(terrain, 0, 0, canvas.width, canvas.height);
+    return loadPlate(id, image => context.drawImage(image, 0, 0, canvas.width, canvas.height), true);
   }, [id]);
   return <canvas ref={ref} width={240} height={150} className={styles.mapThumbnail} aria-hidden="true" />;
 }

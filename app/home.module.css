@@ -147,10 +147,28 @@
   aspect-ratio: 7 / 3;
   border-bottom: 1px solid #314047;
 }
-.artwork svg {
-  display: block;
-  width: 100%;
-  height: 100%;
+/* A single local sheet, two columns by three rows. Inset the artwork a
+   few pixels so downsampling can't bring a neighbouring frame into view. */
+.artwork::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #293e49 url("/games/xarmy-covers.webp") no-repeat;
+  background-size: 202% auto;
+}
+.battle .artwork::before { background-position: 0.5% 1%; }
+.hide .artwork::before { background-position: 99.5% 1%; }
+.europa .artwork::before { background-position: 0.5% 50%; }
+.chess .artwork::before { background-position: 99.5% 50%; }
+.front .artwork::before { background-position: 0.5% 99%; }
+.ballfront .artwork::before { background-position: 99.5% 99%; }
+@media (prefers-reduced-motion: no-preference) {
+  .artwork::before {
+    transition: transform 450ms ease-out;
+  }
+  .card:is(:hover, :focus-visible) .artwork::before {
+    transform: scale(1.035);
+  }
 }
 .artworkArrow {
   position: absolute;
@@ -315,44 +333,3 @@
 .ballfront {
   --accent: #ffd274;
 }
-.ballfrontArtwork {
-  height: 100%;
-  background: #293e49 url("/games/ballfront-1936.jpg") center / cover no-repeat;
-}
-.frontArtwork {
-  position: relative;
-  height: 100%;
-  background:
-    linear-gradient(96deg, transparent 49%, #000000 49% 50%, transparent 50%),
-    radial-gradient(ellipse at 12% 85%, #38802f 0 30%, transparent 30%),
-    radial-gradient(ellipse at 85% 15%, #38802f 0 28%, transparent 28%),
-    #a4c242;
-}
-.frontArtwork::before,
-.frontArtwork::after {
-  content: "";
-  position: absolute;
-  left: 18%;
-  width: 3%;
-  aspect-ratio: 1;
-  top: 28%;
-  background: #ffff00;
-  border-radius: 50%;
-}
-.frontArtwork::after { left: 83%; top: 70%; }
-.frontArtwork span {
-  position: absolute;
-  left: 25%;
-  top: 47%;
-  width: 3%;
-  aspect-ratio: 1;
-  background: #3700ff;
-  border: 2px solid #000000;
-  border-radius: 50%;
-}
-.frontArtwork span:nth-child(2) { left: 33%; top: 53%; }
-.frontArtwork span:nth-child(3) { left: 31%; top: 36%; outline: 2px solid #000000; outline-offset: 2px; width: 4.5%; }
-.frontArtwork span:nth-child(n + 4) { left: 65%; top: 64%; background: #ff0000; }
-.frontArtwork span:nth-child(5) { left: 69%; top: 51%; }
-.frontArtwork span:nth-child(6) { left: 76%; top: 61%; outline: 2px solid #000000; outline-offset: 2px; width: 4.5%; }
-.frontArtwork span:nth-child(7) { left: 57%; top: 22%; }

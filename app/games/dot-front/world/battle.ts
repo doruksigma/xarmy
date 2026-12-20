@@ -92,8 +92,8 @@ function canvasViewport(canvas: HTMLCanvasElement, camera: Camera, changed: () =
 /** Preview owns a separate disposable input/render loop, never a simulation. */
 export function startWorldPreview(canvas: HTMLCanvasElement, selected: string, onSelect: (country: string) => void) {
   const camera: Camera = { x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2, zoom: 1 };
-  const renderer = createWorldRenderer(canvas, null);
   let disposed = false, frame = 0, previous = 0, country = selected, lastView = "";
+  const renderer = createWorldRenderer(canvas, null, undefined, () => { lastView = ""; });
   const paintDue = frameDeadline();
   const viewport = canvasViewport(canvas, camera, () => { lastView = ""; }), view = viewport.view;
   const input = bindWorldInput(canvas, {
@@ -133,7 +133,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
   if (simulate) migrateWorldAircraftHealth(game);
   const capital = capitalOf(player);
   const camera: Camera = { x: capital?.x ?? WORLD_WIDTH / 2, y: capital?.y ?? WORLD_HEIGHT / 2, zoom: 12 };
-  const renderer = createWorldRenderer(canvas, mini, player), audio = soundEffects(); audio.configure(mix);
+  const audio = soundEffects(); audio.configure(mix);
   const picked = new Set<number>();
   let selectedCountry: string | null = player, selectedCity: string | null = null;
   let paused = Boolean(options.initiallyPaused) || document.hidden, hidden = document.hidden, disposed = false, speed = 1, sound = initialSound;
@@ -150,6 +150,7 @@ export function startWorldBattle(game: WorldGame, canvas: HTMLCanvasElement, min
   let unregisterSimulation: (() => void) | undefined;
   let workerSummary: ReturnType<typeof summaryWorld> | undefined, suppliedIds: ReadonlySet<number> | undefined;
   let territoryChanges: { previousRevision: number; revision: number; indices: Uint32Array } | undefined;
+  const renderer = createWorldRenderer(canvas, mini, player, () => { dirty = true; });
   let denseRendering = false;
   const viewport = canvasViewport(canvas, camera, () => { dirty = true; }), view = viewport.view;
   const active = () => !disposed && !paused && !hidden && !document.hidden && !game.result;

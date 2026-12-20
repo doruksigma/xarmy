@@ -1633,3 +1633,94 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Keep the flight silhouette and the landing area clear of inactive combat UI. */
+.arena:is([data-phase="plane"], [data-phase="drop"])
+  :is(.upperLeft, .bottomLeft, .bottomRight, .notice),
+.arena[data-phase="plane"] :is(.touchControls, .compass, .footer > span) {
+  display: none;
+}
+.arena[data-phase="plane"] .vignette {
+  background:
+    linear-gradient(
+      180deg,
+      #0a1a2d52,
+      transparent 18%,
+      transparent 60%,
+      #071d28cc
+    ),
+    linear-gradient(65deg, #07131f90, transparent 48%);
+}
+.dropPrompt {
+  top: auto;
+  bottom: 14%;
+  text-align: left;
+  left: 6%;
+  text-shadow: 0 1px 8px #101825;
+}
+.dropPrompt > small {
+  font-weight: 700;
+  color: #ffca79;
+}
+.dropPrompt > small::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  width: 30px;
+  height: 2px;
+  margin-right: 10px;
+  background: currentColor;
+}
+.dropPrompt h1 {
+  font-weight: 800;
+  color: #fffaf2;
+  letter-spacing: -0.04em;
+}
+.dropPrompt button {
+  background: linear-gradient(115deg, #ffcc7b, #f69d4c);
+  box-shadow:
+    0 6px 24px #1b111958,
+    inset 0 1px #ffefaf;
+}
+.dropPrompt button > span {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  font-size: 0;
+  line-height: 0;
+  border-right: 2px solid;
+  border-bottom: 2px solid;
+  transform: rotate(45deg) translateY(-3px);
+}
+.airborne {
+  top: 22%;
+  left: 4%;
+  background: #102831b8;
+}
+@media (max-width: 700px) {
+  .dropPrompt {
+    left: 0;
+    text-align: center;
+    bottom: 10%;
+  }
+  .dropPrompt > small::before {
+    display: none;
+  }
+  .airborne {
+    top: 14%;
+  }
+}
+@media (max-height: 490px) {
+  .dropPrompt {
+    top: auto;
+    left: 3%;
+    bottom: 12%;
+    text-align: left;
+  }
+  .dropPrompt p {
+    display: none;
+  }
+  .dropPrompt h1 {
+    font-size: 24px;
+  }
+}

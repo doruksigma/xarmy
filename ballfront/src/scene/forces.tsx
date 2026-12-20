@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Color, Group, InstancedMesh, Object3D, DodecahedronGeometry, MeshBasicMaterial } from 'three'
+import {
+  Color,
+  Vector3,
+  Group,
+  InstancedMesh,
+  Object3D,
+  DodecahedronGeometry,
+  MeshBasicMaterial,
+} from 'three'
 import type { Entity, Game, SceneProps, Shot } from '../contract'
 import { stats } from '../balance'
 import { regions } from '../atlas'
@@ -127,7 +135,8 @@ function Miniature({
   )
 }
 
-const colors = ['#fffec1', '#fca02f', '#db4d28', '#635e55', '#91877d', '#a19d91'].map((c) => new Color(c))
+const colors = ['#fffed6', '#ffc244', '#ff6d20', '#463f40', '#776557', '#9a8f83'].map((c) => new Color(c))
+const forward = new Vector3(0, 0, 1)
 function Salvos({ game }: { game?: Game }) {
   const particles = useMemo(() => {
     const mesh = new InstancedMesh(new DodecahedronGeometry(0.5, 0), new MeshBasicMaterial(), 48 * 6)
@@ -137,6 +146,7 @@ function Salvos({ game }: { game?: Game }) {
   }, [])
   const seen = useRef(new Map<number, { shot: Shot; age: number }>())
   const dummy = useMemo(() => new Object3D(), [])
+  const travel = useMemo(() => new Vector3(), [])
   useEffect(
     () => () => {
       particles.geometry.dispose()
@@ -159,38 +169,53 @@ function Salvos({ game }: { game?: Game }) {
         seen.current.delete(id)
         continue
       }
-      if (n + 6 > 48 * 6) break
-      const place = (x: number, h: number, y: number, size: number, col: number) => {
+      // Keep aging expired shots even if all slots are in use.
+      if (n + 6 > 48 * 6) continue
+      const heavy = s.kind === 'artillery' || s.kind === 'bomber'
+      const place = (x: number, h: number, y: number, size: number, col: number, length = size) => {
         dummy.position.set(x, h, y)
-        dummy.scale.setScalar(size)
+        dummy.scale.set(size, size, length)
         dummy.updateMatrix()
         particles.setMatrixAt(n, dummy.matrix)
         particles.setColorAt(n++, colors[col])
       }
       if (age < 0.29) {
-        const t = age / 0.29
-        const h = GROUND + 0.39 + (s.kind === 'artillery' ? 1.65 : 0.12) * Math.sin(Math.PI * t)
+        const dx = s.to.x - s.from.x,
+          dy = s.to.y - s.from.y
+        const arc = s.kind === 'artillery' ? 1.65 : 0.12
+        const air = s.kind === 'bomber' || s.kind === 'fighter' ? 0.9 : 0
+        const altitude = (t: number) => GROUND + 0.39 + (1 - t) * air + arc * Math.sin(Math.PI * t)
+        const head = age / 0.29
+        // Follow the actual shell arc. Segments stay joined even on a long
+        // artillery flight, and there is no line stretching past the muzzle.
         for (let i = 0; i < 3; i++) {
-          const f = Math.max(0, t - i * 0.042)
-          place(
-            s.from.x + (s.to.x - s.from.x) * f,
-            h,
-            s.from.y + (s.to.y - s.from.y) * f,
-            0.153 - i * 0.031,
-            i,
-          )
+          const t = head - i * 0.049
+          if (t <= 0) break
+          const prev = Math.max(0, t - 0.049)
+          const mid = 0.5 * (prev + t)
+          travel.set(dx * (t - prev), altitude(t) - altitude(prev), dy * (t - prev))
+          const len = travel.length()
+          const r = (heavy ? 0.135 : 0.098) * (1 - i * 0.28)
+          if (len > 0.0001) dummy.quaternion.setFromUnitVectors(forward, travel.normalize())
+          place(s.from.x + dx * mid, altitude(mid), s.from.y + dy * mid, r, i, Math.max(r, len * 1.48))
         }
       } else {
         const t = (age - 0.29) / 1.11
+        const power = heavy ? 1.68 : 1
+        const drift = Math.sqrt(t)
         for (let i = 0; i < 6; i++) {
-          const angle = i * 2.39 + id
-          const size = 0.329 * (1 - t) * (s.kind === 'artillery' || s.kind === 'bomber' ? 1.65 : 1)
+          const a = i * 2.39 + id
+          const spark = t < 0.39 && i % 2 === 0
+          const spread = drift * power * (spark ? 1.02 : 0.38)
+          const size = power * (spark ? 0.11 : 0.42) * (1 - t)
+          dummy.rotation.set(a, a + t * 3, drift * 2)
           place(
-            s.to.x + 0.33 * t * Math.cos(angle),
-            GROUND + 0.24 + t * (0.44 + i * 0.165),
-            s.to.y + 0.37 * t * Math.sin(angle),
+            s.to.x + Math.cos(a) * spread + t * 0.16,
+            GROUND + 0.18 + t * (0.47 + i * 0.164) + (spark ? 0.49 * Math.sin(t * 8) : 0),
+            s.to.y + Math.sin(a) * spread,
             size,
-            t < 0.19 ? i % 3 : 3 + (i % 3),
+            spark ? i % 3 : t < 0.17 ? 1 + (i % 2) : 3 + (i % 3),
+            spark ? size * 2.8 : size,
           )
         }
       }

@@ -95,9 +95,37 @@
   box-shadow: 0 0 14px #b7f57766;
 }
 .title {
-  text-align: center;
-  padding: 40px 16px 36px;
-  background: radial-gradient(ellipse at top, #44613a44, transparent 70%);
+  position: relative;
+  isolation: isolate;
+  padding: clamp(27px, 4vw, 64px) clamp(28px, 4vw, 60px);
+  background: radial-gradient(ellipse at left, #38532988, transparent 70%);
+  overflow: hidden;
+}
+.title::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  width: max(70%, 680px);
+  aspect-ratio: 7/3;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: -1;
+  background: url("/games/xarmy-covers.webp") no-repeat 99.5% 1% / 202% auto;
+  mask-image: linear-gradient(90deg, transparent 1%, black 44%);
+}
+.title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(0deg, #101e1a, transparent 28%),
+    linear-gradient(90deg, #101e1aab 32%, transparent 65%);
+}
+.title > p,
+.title h1 {
+  text-shadow: 0 3px 17px #0d2113;
 }
 .title > p:first-child {
   font-size: 10px;
@@ -106,7 +134,7 @@
   font-weight: 800;
 }
 .title h1 {
-  font-size: clamp(38px, 7vw, 80px);
+  font-size: clamp(38px, 6.5vw, 78px);
   font-weight: 950;
   letter-spacing: -5px;
   line-height: 1.2;
@@ -120,6 +148,7 @@
   letter-spacing: 0;
   background: #f7bd6d;
   color: #263426;
+  text-shadow: none;
   padding: 6px 8px;
   border-radius: 7px;
   margin-left: 10px;
@@ -128,6 +157,7 @@
   top: 12px;
 }
 .title > p:last-child {
+  color: #d1e3d3;
   font-size: 14px;
   line-height: 1.8;
 }
@@ -189,91 +219,41 @@
   background: #30472e;
   box-shadow: inset 0 0 0 1px #b7f57744;
 }
+/* Small transparent WebGL portraits rendered from the three playable rigs. */
 .avatar {
   display: block;
-  position: relative;
-  width: 58px;
-  height: 78px;
-  filter: drop-shadow(0 8px 5px #0005);
+  width: 100%;
+  height: 96px;
+  background: no-repeat center bottom / contain;
+  filter: drop-shadow(0 5px 5px #0006);
+  transition: transform 0.18s;
 }
-.avatar i {
-  position: absolute;
-  display: block;
-  left: 14px;
-  top: 0;
-  width: 30px;
-  height: 27px;
-  background: #e9bf8b;
-  border-radius: 11px 11px 13px 13px;
-  box-shadow: inset -5px -4px #c99864;
+.scout {
+  background-image: url("/games/color-hide/scout.webp");
 }
-.avatar i:after {
-  content: "• •";
-  position: absolute;
-  color: #26362e;
-  font-size: 18px;
-  white-space: pre;
-  left: 6px;
-  top: 1px;
+.fox {
+  background-image: url("/games/color-hide/fox.webp");
 }
-.avatar b {
-  position: absolute;
-  display: block;
-  left: 10px;
-  top: 28px;
-  width: 38px;
-  height: 33px;
-  background: #8daf69;
-  border-radius: 13px 13px 9px 9px;
-  box-shadow: inset -6px -4px #6e8e4f;
+.robot {
+  background-image: url("/games/color-hide/robot.webp");
 }
-.avatar em {
-  display: block;
-  position: absolute;
-  left: 12px;
-  top: 59px;
-  background: #536358;
-  width: 14px;
-  height: 19px;
-  border-radius: 3px 3px 5px 5px;
-}
-.avatar em:last-child {
-  left: 32px;
-}
-.fox i {
-  background: #eda65f;
-  box-shadow: inset -5px -4px #c57f45;
-}
-.fox i:before {
-  content: "";
-  position: absolute;
-  top: -8px;
-  left: 0;
-  width: 30px;
-  height: 18px;
-  background: linear-gradient(
-    55deg,
-    transparent 20%,
-    #eda65f 20% 45%,
-    transparent 45% 55%,
-    #eda65f 55% 80%,
-    transparent 80%
+.root .character {
+  padding-top: 8px;
+  background-image: radial-gradient(
+    ellipse at 50% 48%,
+    #b3e1a526,
+    transparent 66%
   );
-  z-index: -1;
 }
-.fox b {
-  background: #cf8955;
-  box-shadow: inset -6px -4px #ac6c3c;
+.root .character.selected {
+  background:
+    radial-gradient(ellipse at 50% 45%, #6f994f77, transparent 65%), #293f2e;
 }
-.robot i {
-  background: #b0cbd0;
-  border-radius: 7px;
-  box-shadow: inset -5px -4px #81a5ae;
-}
-.robot b {
-  background: #8db7b7;
-  border-radius: 7px;
-  box-shadow: inset -6px -4px #5b8e94;
+@media (prefers-reduced-motion: no-preference) {
+  .character:hover .avatar,
+  .selected .avatar {
+    transform: translateY(-2px) scale(1.05);
+  }
 }
 .roomPanel p {
   font-size: 13px;
@@ -1161,7 +1141,16 @@
     padding: 20px;
   }
   .title {
-    padding: 28px 14px;
+    padding: 28px 24px;
+  }
+  .title::before {
+    right: -6%;
+    width: max(65%, 510px);
+  }
+  .title::after {
+    background:
+      linear-gradient(0deg, #101e1a, transparent 50%),
+      linear-gradient(90deg, #101e1ae6 35%, transparent 90%);
   }
   .title h1 {
     letter-spacing: -3px;
@@ -1400,5 +1389,30 @@
   .root * {
     animation-duration: 0.01ms !important;
     transition: none !important;
+  }
+}
+
+@media (max-width: 570px) {
+  .title {
+    padding: 34vw 12px 24px;
+    text-align: center;
+  }
+  .title::before {
+    inset: 0 0 auto;
+    width: 100%;
+    transform: none;
+    mask-image: linear-gradient(0deg, transparent, black 44%);
+  }
+  .title::after {
+    background: linear-gradient(0deg, #101e1a 37%, transparent 69%);
+  }
+  .title h1 {
+    margin: 9px 0 10px;
+  }
+  .title > p:first-child {
+    letter-spacing: 2px;
+  }
+  .title > p:last-child {
+    font-size: 13px;
   }
 }

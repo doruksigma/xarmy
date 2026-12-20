@@ -143,10 +143,27 @@ type MapDetails = { terrain: boolean; readiness: boolean };
 const MAP_BACKGROUND = (
   <>
     <defs>
-      <radialGradient id="sea-glow">
-        <stop stopColor="#687995" />
-        <stop offset=".65" stopColor="#4c617e" />
-        <stop offset="1" stopColor="#263a56" />
+      <radialGradient id="sea-glow" cx="53%" cy="44%" r="62%">
+        <stop stopColor="#1d4256" />
+        <stop offset=".59" stopColor="#0f263f" />
+        <stop offset="1" stopColor="#050b19" />
+      </radialGradient>
+      {[
+        ["allied", "#537084", "#243b4c", "#152737"],
+        ["friendly", "#55715b", "#294637", "#122a24"],
+        ["hostile", "#8a5b50", "#653932", "#382423"],
+        ["chosen", "#859460", "#4a653b", "#1f3728"],
+      ].map(([kind, rim, paint, shade]) => (
+        <linearGradient key={kind} id={`counter-${kind}`} x2="0" y2="1">
+          <stop stopColor={rim} />
+          <stop offset=".29" stopColor={paint} />
+          <stop offset="1" stopColor={shade} />
+        </linearGradient>
+      ))}
+      <radialGradient id="capital-brass" cx="33%" cy="24%" r="82%">
+        <stop stopColor="#fff5c6" />
+        <stop offset=".62" stopColor="#ebbc76" />
+        <stop offset="1" stopColor="#ad7543" />
       </radialGradient>
       <radialGradient id="night-city-glow">
         <stop stopColor="#ffe7b9" stopOpacity=".7" />
@@ -553,14 +570,25 @@ function WarMap({
           ),
         );
         // Use the same connected landmass and long axis as the 3D atlas.
-        // A small perpendicular offset keeps the national name off its city.
-        const offset = detailed ? 18 : 14;
+        // Leave room for the capital and its division counters along the
+        // country's short axis. Keep the displacement bounded for small states.
+        const capital = GEOGRAPHY[country.capital];
+        const d = capital
+          ? (capital.x - label.x) * label.axisY - (capital.y - label.y) * label.axisX
+          : 0;
+        const offset =
+          detailed && label.span > 125
+            ? Math.min(48, Math.max(18, d + 32 * scale))
+            : 14;
         return {
           country,
           name,
           x: label.x + label.axisY * offset,
           y: label.y - label.axisX * offset,
-          angle: (Math.atan2(label.axisY, label.axisX) * 180) / Math.PI,
+          // Browser and Node trigonometry can differ in their last digits.
+          angle: Number(
+            ((Math.atan2(label.axisY, label.axisX) * 180) / Math.PI).toFixed(5),
+          ),
           axisX: label.axisX,
           axisY: label.axisY,
           fontSize,
@@ -836,8 +864,8 @@ function WarMap({
             key={c.id}
             d={c.path}
             fill="#132039"
-            stroke="#7284a0"
-            strokeWidth="6"
+            stroke="#75c6c3"
+            strokeWidth="3"
             strokeLinejoin="round"
             opacity=".13"
           />
@@ -852,14 +880,14 @@ function WarMap({
         <path
           d={strategicBorders.country}
           fill="none"
-          stroke="#282833"
+          stroke="#161925"
           strokeWidth={2.2 * strokeScale}
           data-testid="strategic-country-borders"
         />
         <path
           d={strategicBorders.country}
           fill="none"
-          stroke="#c4b6c4"
+          stroke="#efd3a3"
           strokeWidth={0.55 * strokeScale}
           opacity=".45"
         />
@@ -872,7 +900,7 @@ function WarMap({
         <path
           d={strategicBorders.hostile}
           fill="none"
-          stroke="#d78787"
+          stroke="#ff9673"
           strokeWidth={1.3 * strokeScale}
           data-testid="strategic-hostile-borders"
         />
@@ -940,7 +968,7 @@ function WarMap({
             pointerEvents="none"
             data-testid="terrain-overlay"
             className={atlas.terrainRelief}
-            opacity={mode === "military" || mode === "supply" ? 0.3 : 0.52}
+            opacity={mode === "political" ? 0.64 : mode === "terrain" ? 0.82 : 0.38}
           />
         )}
         <g pointerEvents="none">
@@ -1090,14 +1118,15 @@ function WarMap({
                     transform={`translate(${p.x} ${p.y}) scale(${markerSize})`}
                   >
                     <circle
-                      r="5.2"
-                      fill="#182337"
-                      stroke="#f5e7ca"
-                      strokeWidth="1"
+                      r="6.3"
+                      fill="url(#capital-brass)"
+                      stroke="#221e25"
+                      strokeWidth="1.1"
                     />
                     <path
                       d="M0-3L.8-1 3-1 1.2.5 2 3 0 1.5-2 3-1.2.5-3-1-.8-1Z"
-                      fill="#fff1d6"
+                      transform="scale(1.32)"
+                      fill="#252435"
                     />
                   </g>
                 ) : (
@@ -1711,12 +1740,12 @@ function WarMap({
                 rx="1.5"
                 fill={
                   own
-                    ? "#243d2d"
+                    ? "url(#counter-friendly)"
                     : player.allies.includes(a.country)
-                      ? "#304957"
-                      : "#624842"
+                      ? "url(#counter-allied)"
+                      : "url(#counter-hostile)"
                 }
-                stroke={chosen ? "#fff0b8" : "#99967b"}
+                stroke={chosen ? "#fff0b8" : "#cec4a6"}
                 strokeWidth={chosen ? 2.1 : 1.3}
                 data-counter-face="true"
               />
@@ -1726,6 +1755,13 @@ function WarMap({
                 width="3"
                 height="20"
                 fill={world.countries[a.country].color}
+              />
+              <path
+                d="M3 1H28M3 16H28"
+                stroke="#fff3c6"
+                strokeOpacity=".42"
+                strokeWidth=".55"
+                pointerEvents="none"
               />
               <MilitaryIcon
                 name={unitIcon(a.type)}
@@ -1838,9 +1874,18 @@ function WarMap({
               >
                 <circle
                   r="12"
-                  fill="#352c22"
+                  fill="#2f2422"
+                  stroke="#170f10"
+                  strokeWidth="3.5"
+                />
+                <circle
+                  r="12"
+                  fill="none"
+                  pathLength="100"
                   stroke={battleColor}
-                  strokeWidth="2"
+                  strokeWidth="2.5"
+                  transform="rotate(-90)"
+                  strokeDasharray={`${ratio * 100} 100`}
                 />
                 <path
                   d="M-4-5L5 5M-5 5L5-5M-5-4L-3-6M4 6L6 4M-6 4L-4 6M3-6L5-4"

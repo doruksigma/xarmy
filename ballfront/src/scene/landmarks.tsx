@@ -11,7 +11,8 @@ import {
   MeshBasicMaterial,
   MeshLambertMaterial,
   Object3D,
-  type BufferGeometry,
+  BufferGeometry,
+  Float32BufferAttribute,
 } from 'three'
 import { regions, rivers } from '../atlas'
 import type { Game, Point, Region } from '../contract'
@@ -29,13 +30,61 @@ function inside(p: Point, ring: Point[]) {
 // One object per tile would make even a zoomed-out view prohibitively
 // expensive. Shared meshes batch every seed, with an extra detail pass
 // reserved for close views. Instances don't participate in pointer picking.
-type Form = 'cube' | 'peak' | 'pine' | 'shade' | 'roof' | 'foliage'
+// Snow lines follow the breaks in the rock, rather than overlapping a
+// second, slightly larger cone. One indexed batch shares each silhouette.
+function summit(snow: boolean) {
+  const points: number[] = [],
+    tints: number[] = []
+  const side = [0.56, 0.45, 0.53, 0.33, 0.57, 0.44, 0.61, 0.37, 0.5]
+  const seam = [0.73, 0.62, 0.69, 0.81, 0.61, 0.55, 0.73, 0.6, 0.72]
+  function vertex(i: number, height: number, tone: string) {
+    const theta = (2 * Math.PI * i) / side.length + 0.11 * Math.sin(i * 17.4)
+    const size = side[i] * (1 - height)
+    points.push(
+      Math.cos(theta) * size + 0.085 * height,
+      height - 0.5,
+      Math.sin(theta) * size - 0.064 * height,
+    )
+    const color = new Color(tone)
+    tints.push(color.r, color.g, color.b)
+  }
+  for (let i = 0; i < side.length; i++) {
+    const j = (i + 1) % side.length
+    const rock = i % 3 === 0 ? '#a69884' : i % 2 ? '#90847b' : '#8a8e98'
+    const base = '#665d5b'
+    vertex(i, 0, base)
+    vertex(i, seam[i], rock)
+    vertex(j, 0, base)
+    vertex(j, 0, base)
+    vertex(i, seam[i], rock)
+    vertex(j, seam[j], rock)
+    vertex(i, seam[i], snow ? '#ced9e3' : rock)
+    vertex(i, 1, snow ? '#fffcea' : '#c9bda9')
+    vertex(j, seam[j], snow ? '#e4e8ee' : rock)
+  }
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute(points, 3))
+  geometry.setAttribute('color', new Float32BufferAttribute(tints, 3))
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+function penumbra() {
+  const disc = new CircleGeometry(0.5, 12).rotateX(-Math.PI / 2)
+  const opacity = new Float32Array(disc.getAttribute('position').count * 4).fill(1)
+  for (let i = 7; i < opacity.length; i += 4) opacity[i] = 0
+  disc.setAttribute('color', new Float32BufferAttribute(opacity, 4))
+  return disc
+}
+
+type Form = 'cube' | 'snow' | 'peak' | 'pine' | 'shade' | 'roof' | 'foliage'
 type Item = { x: number; y: number; z: number; w: number; h: number; d: number; c: string; yaw: number }
 const shape: Record<Form, () => BufferGeometry> = {
   cube: () => new BoxGeometry(),
   pine: () => new ConeGeometry(0.5, 1, 6),
-  peak: () => new ConeGeometry(0.5, 1, 7),
-  shade: () => new CircleGeometry(0.5, 9).rotateX(-Math.PI / 2),
+  peak: () => summit(false),
+  snow: () => summit(true),
+  shade: penumbra,
   roof: () => new ConeGeometry(0.707, 1, 4).rotateY(Math.PI / 4),
   foliage: () => new DodecahedronGeometry(0.5, 0),
 }
@@ -62,7 +111,7 @@ function kit() {
     bucket.items.push({ x, y: y + GROUND, z, w, h, d, c, yaw })
   }
   function shade(x: number, z: number, size: number) {
-    part('shade', x + size * 0.095, 0.008, z + 0.09 * size, size, 1, size * 0.83, '#101d30')
+    part('shade', x + size * 0.135, 0.008, z - 0.085 * size, size * 1.56, 1, size * 1.3, '#101d30')
   }
   function done() {
     const group = new Group()
@@ -71,8 +120,8 @@ function kit() {
       const geometry = shape[name]()
       const material =
         name === 'shade'
-          ? new MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false })
-          : new MeshLambertMaterial({ flatShading: true })
+          ? new MeshBasicMaterial({ transparent: true, opacity: 0.61, depthWrite: false, vertexColors: true })
+          : new MeshLambertMaterial({ flatShading: true, vertexColors: name === 'peak' || name === 'snow' })
       const mesh = new InstancedMesh(geometry, material, items.length)
       items.forEach((i, j) => {
         obj.position.set(i.x, i.y, i.z)
@@ -123,8 +172,17 @@ function decorate(quality: number) {
         const h = 0.43 + 0.91 * rand(),
           w = h * (1.19 + 0.51 * rand())
         k.shade(x, z, w * 1.1)
-        k.part('peak', x, h * 0.5, z, w, h, w * 0.88, rand() < 0.6 ? '#89887b' : '#8c8378', yaw)
-        if (h > 0.72) k.part('peak', x, h * 0.805, z, w * 0.404, h * 0.405, w * 0.358, '#fff7df', yaw)
+        k.part(
+          h > 0.72 ? 'snow' : 'peak',
+          x,
+          h * 0.5,
+          z,
+          w,
+          h,
+          w * 0.88,
+          rand() < 0.6 ? '#fffdf9' : '#eee6e2',
+          yaw,
+        )
       } else {
         const h = 0.27 + rand() * 0.27,
           w = h * (0.56 + 0.14 * rand())

@@ -15,6 +15,7 @@ class Canvas {
   state: Record<string, unknown> = {};
   context = new Proxy(this.state, {
     get: (state, key: string) => {
+      if (key === "createRadialGradient") return () => ({ addColorStop() {} });
       if (key === "createImageData") return (width: number, height: number) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) });
       if (key === "measureText") return (text: string) => ({ width: text.length * Number(String(state.font ?? "12px").match(/[\d.]+(?=px)/)?.[0] ?? 12) * .52 });
       return state[key] ?? ((...args: unknown[]) => this.calls.push({ method: key, args, fill: state.fillStyle, stroke: state.strokeStyle, font: state.font }));
@@ -941,11 +942,36 @@ test("world city labels, effects and disposal remain bounded and do not advance 
   const texts = env.canvases[4].calls.filter(call => call.method === "fillText");
   assert.ok(texts.length > 0 && texts.length <= 93, "909 cities never produce 909 labels in one viewport");
   assert.ok(canvas.calls.some(call => call.method === "quadraticCurveTo"));
+  const impacts = () => canvas.calls.filter(call => call.method === "drawImage" && (call.args[0] as Canvas).width === 64);
+  assert.equal(impacts().length, 1, "one cached hit sprite is painted during the flash");
   game.elapsed = .8; canvas.calls = [];
   renderer.paint(game, view, new Set(), null, null, [], [flash]);
   assert.equal(canvas.calls.some(call => call.method === "quadraticCurveTo"), false);
   assert.equal(canvas.state.globalAlpha, 1);
+  assert.equal(impacts().length, 0, "expired impacts leave no persistent trace");
   renderer.dispose(); const count = canvas.calls.length;
   renderer.paint(game, view, new Set(), null, null, [], []); renderer.paintSelection(view, "turkey");
   assert.equal(canvas.calls.length, count);
+});
+
+test("phone capital labels leave space for the country names on a crowded European map", t => {
+  const env = environment(t), canvas = new Canvas();
+  const renderer = createWorldRenderer(canvas.element(), null);
+  t.after(() => renderer.dispose());
+  const view = viewOf(336, 460, { x: 290.1, y: 71.46, zoom: 12 });
+  renderer.paintSelection(view, "germany");
+  const labels = env.canvases[4].calls.filter(call => call.method === "fillText").map(call => {
+    const size = Number(String(call.font).match(/[\d.]+(?=px)/)![0]) * view.scale;
+    const width = String(call.args[0]).length * size * .52;
+    const city = call.fill === "#f6f0dc";
+    const left = Number(call.args[1]) * view.scale + view.x - (city ? 0 : width / 2);
+    const y = Number(call.args[2]) * view.scale + view.y;
+    return { city, left, right: left + width, top: y - size / 2, bottom: y + size / 2 };
+  });
+  assert.ok(labels.some(label => label.city) && labels.some(label => !label.city));
+  for (const label of labels.filter(label => label.city)) {
+    for (const other of labels) if (label !== other) {
+      assert.ok(label.right < other.left || label.left > other.right || label.top > other.bottom || label.bottom < other.top);
+    }
+  }
 });

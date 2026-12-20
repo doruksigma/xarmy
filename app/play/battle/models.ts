@@ -588,6 +588,22 @@ export function createCharacter(color: number, weapon: WeaponId) {
     10,
   ).rotation.z = Math.PI / 2;
   box(torsoParts, [0.022, 0.26, 0.019], steel, 0.13, 1.35, 0.32, 0.004);
+  // Field webbing and rescue identifier on the side facing the chase camera.
+  const rescue = material("rescue", 0xf39337, 0.1, 0.52, true);
+  for (const side of [-1, 1]) {
+    box(torsoParts, [0.024, 0.3, 0.016], straps, side * 0.102, 1.3, 0.299);
+    box(torsoParts, [0.039, 0.032, 0.014], steel, side * 0.102, 1.37, 0.313);
+    box(
+      torsoParts,
+      [0.043, 0.009, 0.008],
+      rescue,
+      side * 0.056,
+      1.23,
+      0.354,
+    ).rotation.z = -side * 0.43;
+  }
+  box(torsoParts, [0.087, 0.04, 0.01], rescue, 0, 1.37, 0.307);
+  cylinder(torsoParts, 0.005, 0.39, steel, -0.15, 1.49, 0.21, 0);
   const torso = bake(torsoParts, false, `torso-${color}`);
   body.add(torso);
 
@@ -616,6 +632,8 @@ export function createCharacter(color: number, weapon: WeaponId) {
   }
   cylinder(headParts, 0.011, 0.07, steel, 0.12, 0.035, -0.08, Math.PI / 3);
   sphere(headParts, 0.014, eye, 0.12, 0.006, -0.113);
+  box(headParts, [0.19, 0.04, 0.036], straps, 0, 0.183, 0.15);
+  box(headParts, [0.083, 0.025, 0.012], rescue, 0, 0.183, 0.17);
   const head = bake(headParts, true, "operator-head");
   headPivot.add(head);
 
@@ -884,15 +902,15 @@ export function createCharacter(color: number, weapon: WeaponId) {
 export function createParachute(): THREE.Group {
   const g = new THREE.Group();
   g.name = "ram-air-parachute";
-  const green = material("chute-olive", 0x7d9160, 0, 0.9, true);
-  const stripe = material("chute-stripe", 0xd3c6a4, 0, 0.9, true);
+  const green = material("chute-olive", 0x244a50, 0, 0.9, true);
+  const stripe = material("chute-stripe", 0xf28f32, 0, 0.9, true);
   const rope = material("chute-lines", 0xb8c5ba, 0, 0.9);
   for (let i = 0; i < 9; i++) {
     const rib = new THREE.Group();
     const canopy = box(
       rib,
       [0.48, 0.38, 1.7],
-      i === 2 || i === 6 ? stripe : green,
+      i === 1 || i === 7 ? stripe : green,
       (i - 4) * 0.46,
       3.9 + Math.cos((i - 4) / 4) * 0.3,
       0,
@@ -932,53 +950,111 @@ export function createParachute(): THREE.Group {
 export function createPlane(): THREE.Group {
   const g = new THREE.Group(),
     m = M();
-  const paint = material("aircraft-paint", 0x5b6659, 0.42, 0.49);
-  const markings = material("aircraft-marking", 0xb8b79d, 0.28, 0.6);
+  const paint = material("aircraft-paint", 0x57727a, 0.58, 0.42);
+  const markings = material("aircraft-marking", 0xffbe52, 0.28, 0.45);
+  const propellers: THREE.Group[] = [];
   // Long ellipsoidal fuselage, swept wings, engines and vertical tail.
   sphere(g, 1, paint, 0, 0, 0, 1.1, 1.02, 6.5);
   sphere(g, 1, m.glass, 0, 0.64, -4.55, 0.78, 0.47, 1.3);
   for (const side of [-1, 1]) {
-    const wing = box(g, [7.5, 0.18, 1.85], paint, side * 3.8, 0.12, 0.4, 0.07);
-    wing.rotation.y = side * 0.16;
-    const stabilizer = box(
-      g,
-      [2.5, 0.13, 0.9],
-      paint,
-      side * 1.55,
-      0.75,
-      4.7,
-      0.04,
+    const wing = new THREE.Group();
+    wing.position.set(side * 3.8, 0.18, 0.4);
+    wing.rotation.y = -side * 0.16;
+    wing.rotation.z = side * 0.055;
+    g.add(wing);
+    box(wing, [7.5, 0.26, 2.15], paint, 0, 0, 0, 0.1);
+    box(wing, [6.7, 0.17, 0.14], m.edge, 0, 0, -1.07);
+    for (const band of [-0.26, 0.26])
+      box(wing, [0.235, 0.272, 2.16], markings, side * (2.1 + band), 0, 0);
+    for (let i = 0; i < 4; i++)
+      box(
+        wing,
+        [1.65, 0.115, 0.38],
+        i === 3 ? markings : paint,
+        side * (i * 1.72 - 2.5),
+        -0.03,
+        1.24,
+      ).rotation.x = 0.05;
+    box(wing, [0.14, 0.32, 2.07], markings, side * 3.72, 0, 0);
+    const beacon = side === 1 ? 0x00ffd0 : 0xff2b0a;
+    sphere(
+      wing,
+      0.102,
+      material("lamp" + side, beacon, 0, 0.1, false, beacon),
+      side * 3.81,
+      0,
+      -0.91,
     );
-    stabilizer.rotation.y = side * 0.25;
+    const stabilizer = box(g, [2.8, 0.17, 1.04], paint, side * 1.54, 0.75, 4.7);
+    stabilizer.rotation.y = -side * 0.25;
     for (const x of [2.3, 4.8]) {
+      const z = (x - 3.8) * 0.16;
+      const y = -0.11 + (x - 3.8) * 0.055;
       cylinder(
         g,
-        0.46,
-        2.05,
+        0.33,
+        2.45,
         paint,
         side * x,
-        -0.25,
-        -0.5,
+        y,
+        z - 0.35,
         Math.PI / 2,
-        0.38,
-        16,
+        0.52,
+        18,
       );
-      cylinder(g, 0.33, 0.06, m.rubber, side * x, -0.25, -1.56);
-      cylinder(g, 0.12, 0.1, m.edge, side * x, -0.25, -1.61);
-      const prop = new THREE.Group();
-      prop.position.set(side * x, -0.25, -1.68);
+      cylinder(g, 0.53, 0.22, markings, side * x, y, z - 1.5);
+      cylinder(g, 0.41, 0.13, m.rubber, side * x, y, z - 1.63);
+      cylinder(g, 0.29, 0.25, m.steel, side * x, y, z + 0.91);
+      cylinder(g, 0.21, 0.08, m.rubber, side * x, y, z + 1.03);
+      sphere(g, 0.23, m.edge, side * x, y, z - 1.78, 1, 1, 1.8);
+      const blades = new THREE.Group();
+      for (let k = 0; k < 2; k++) {
+        box(blades, [0.12, 2.22, 0.06], m.dark, 0, 0, 0).rotation.z =
+          (k * Math.PI) / 2;
+        for (const tip of [-1.12, 1.12])
+          box(
+            blades,
+            [0.12, 0.16, 0.061],
+            markings,
+            k ? tip : 0,
+            k ? 0 : tip,
+            0,
+          );
+      }
+      const prop = bake(blades);
+      prop.position.set(side * x, y, z - 1.76);
       prop.name = "propeller";
-      for (let k = 0; k < 4; k++)
-        box(prop, [0.1, 1.05, 0.035], m.dark, 0, 0, 0, 0.008).rotation.z =
-          (k * Math.PI) / 4;
-      g.add(prop);
+      propellers.push(prop);
     }
-    box(g, [0.03, 0.3, 1.3], markings, side * 1.08, 0.12, 1.5, 0.005);
+    for (let i = 0; i < 10; i++) {
+      const z = -3.5 + i * 0.72;
+      const x = Math.sqrt(1 - (z / 6.5) ** 2) * 1.1;
+      box(g, [0.15, 0.24, 0.28], m.glass, side * x, 0.04, z, 0.06);
+    }
+    for (const sign of [-1, 1])
+      box(g, [0.2, 1.17, 0.17], markings, side * 0.024, 2.04, 4.76).rotation.x =
+        sign * 0.7;
   }
-  const tail = box(g, [0.16, 2.6, 1.4], paint, 0, 1.5, 4.6, 0.06);
+  const tail = box(g, [0.19, 2.6, 1.54], paint, 0, 1.5, 4.6, 0.06);
   tail.rotation.x = 0.22;
-  box(g, [1.4, 0.05, 1.3], markings, 0, 1.03, 1.3, 0.005);
-  return g;
+  box(g, [0.195, 0.205, 1.54], markings, 0, 2.69, 4.87).rotation.x = 0.22;
+  for (const z of [1.89, 2.27])
+    cylinder(
+      g,
+      Math.sqrt(1 - (z / 6.5) ** 2) * 1.116,
+      0.18,
+      markings,
+      0,
+      0,
+      z,
+      Math.PI / 2,
+      undefined,
+      28,
+    ).scale.z = 0.93;
+  // Keep moving components independent. All fixed details share a draw per finish.
+  const hull = bake(g);
+  hull.add(...propellers);
+  return hull;
 }
 
 export const RARITY_COLORS: Record<Rarity, number> = {

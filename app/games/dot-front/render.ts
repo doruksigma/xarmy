@@ -1,3 +1,4 @@
+import { enamel, impact } from "./field-art";
 import { CAPTURE, GRACE, HEIGHT, RADIUS, WIDTH, units } from "./config";
 import type { Point } from "./config";
 import type { Flash, Match, Unit } from "./engine";
@@ -114,6 +115,7 @@ function supportFlash(ctx: CanvasRenderingContext2D, flash: Flash, remaining: nu
   // Damage is authoritative at the shot; its destination flashes immediately.
   // A bounded expanding ring communicates the area strike without particles.
   const radius = (artillery ? .38 : .28) + progress * (artillery ? 1.4 : 1);
+  impact(ctx, flash.to, Math.max(radius * 1.2, 11 / scale));
   ctx.strokeStyle = artillery ? "#ffb33c" : "#ffea96";
   ctx.lineWidth = Math.max(.11, 1.8 / scale); circle(ctx, flash.to, radius); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(flash.to.x - radius * .65, flash.to.y); ctx.lineTo(flash.to.x + radius * .65, flash.to.y);
@@ -131,8 +133,8 @@ export function landscapeCanvas(mapId: MapId = "valley") {
   canvas.height = HEIGHT * RASTER_SCALE;
   const ctx = canvas.getContext("2d", { alpha: false })!;
   ctx.scale(RASTER_SCALE, RASTER_SCALE);
-  // Flat, run-length painted terrain preserves the exact passability layout.
-  // No per-tile noise, tree sprites or high-resolution texture buffers are needed.
+  // This immediate flat layer doubles as the tactical minimap. The active
+  // battlefield uses a single pre-rendered illustrated plate once decoded.
   for (let y = 0; y < HEIGHT; y++) {
     let x = 0;
     while (x < WIDTH) {
@@ -410,7 +412,7 @@ function visibleBounds(view: View): Bounds {
   return { left: Math.max(0, -view.x / view.scale), top: Math.max(0, -view.y / view.scale),
     right: Math.min(WIDTH, (view.width - view.x) / view.scale), bottom: Math.min(HEIGHT, (view.height - view.y) / view.scale) };
 }
-function drawVisible(ctx: CanvasRenderingContext2D, source: HTMLCanvasElement, bounds: Bounds) {
+function drawVisible(ctx: CanvasRenderingContext2D, source: HTMLCanvasElement | HTMLImageElement, bounds: Bounds) {
   const width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
   if (width <= 0 || height <= 0) return;
   ctx.drawImage(source, bounds.left * source.width / WIDTH, bounds.top * source.height / HEIGHT,
@@ -590,7 +592,7 @@ export function render(
   canvas: HTMLCanvasElement, mini: HTMLCanvasElement | null, terrain: HTMLCanvasElement,
   view: View, match: Match, selected: Set<number>, selectedCity: number | null, flashes: Flash[], box: Box | null,
   routePreview: readonly Point[] = [], effectTime = match.elapsed,
-  reservedOverlays: readonly Bounds[] = [],
+  reservedOverlays: readonly Bounds[] = [], plate?: HTMLImageElement,
 ) {
   // A restored match always paints its own map, even if a caller supplies an old cache.
   if (terrain.dataset.dotFrontMap !== match.map) terrain = landscapeCanvas(match.map);
@@ -605,7 +607,7 @@ export function render(
   ctx.save();
   ctx.translate(view.x, view.y);
   ctx.scale(view.scale, view.scale);
-  drawVisible(ctx, terrain, bounds);
+  drawVisible(ctx, plate ?? terrain, bounds);
   if (territory) drawVisible(ctx, territory, bounds);
   drawFront(ctx, field, view.scale);
   for (const city of match.cities) {
@@ -626,10 +628,13 @@ export function render(
       ctx.stroke();
     }
     circle(ctx, city, ownerRadius);
+    ctx.strokeStyle = "#16221ee0"; ctx.lineWidth = Math.max(.13, 1.9 / view.scale); ctx.stroke();
     ctx.fillStyle = colors[city.owner]; ctx.fill();
     circle(ctx, city, cityRadius);
     ctx.fillStyle = CITY_COLOR; ctx.fill(); ctx.strokeStyle = "#000000";
     ctx.lineWidth = Math.max(.075, 1 / view.scale); ctx.stroke();
+    enamel(ctx, city, cityRadius);
+    ctx.strokeStyle = "#171c1b"; ctx.lineWidth = Math.max(.09, 1.2 / view.scale);
     ctx.beginPath();
     if (city.owner === 1) {
       ctx.moveTo(city.x, city.y - cityRadius * .38);
@@ -685,7 +690,9 @@ export function render(
       circle(ctx, unit, radius);
       ctx.fillStyle = colors[unit.team]; ctx.fill(); ctx.strokeStyle = "#000000";
       ctx.lineWidth = Math.max(unit.kind === "heavy" ? .18 : .07, (unit.kind === "heavy" ? 2.5 : 1) / view.scale); ctx.stroke();
+      if (view.scale >= 11 || unit.kind === "heavy") enamel(ctx, unit, radius);
       if (unit.kind === "heavy") {
+        ctx.strokeStyle = "#000000";
         circle(ctx, unit, radius + Math.max(.21, 2.5 / view.scale));
         ctx.lineWidth = Math.max(.075, 1 / view.scale); ctx.stroke();
       }
@@ -716,6 +723,7 @@ export function render(
     ctx.moveTo(flash.from.x, flash.from.y);
     ctx.lineTo(flash.to.x, flash.to.y);
     ctx.stroke();
+    impact(ctx, flash.to, Math.max(.48, 6 / view.scale));
     circle(ctx, flash.to, 0.17);
     ctx.stroke();
   }

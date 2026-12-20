@@ -54,12 +54,12 @@ export function surfaceMaps(kind: SurfaceKind) {
  * the arena, so neither low quality nor cloud movement changes player cover. */
 export function createAtmosphere() {
   const group = new THREE.Group();
-  const skyGeometry = new THREE.SphereGeometry(130, 24, 12);
+  const skyGeometry = new THREE.SphereGeometry(123, 32, 16);
   const skyMaterial = new THREE.ShaderMaterial({
     uniforms: {
       horizon: { value: new THREE.Color("#d9eee0") },
       zenith: { value: new THREE.Color("#66a9c9") },
-      sunDirection: { value: new THREE.Vector3(-23, 36, 19).normalize() },
+      sunDirection: { value: new THREE.Vector3(-31, 25, -41).normalize() },
     },
     vertexShader: `varying vec3 vDirection;
       void main() { vDirection = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -67,10 +67,11 @@ export function createAtmosphere() {
       uniform vec3 horizon; uniform vec3 zenith; uniform vec3 sunDirection;
       void main() {
         vec3 direction = normalize(vDirection);
-        float elevation = pow(max(direction.y, 0.0), 0.65);
+        float elevation = 1.0 - exp(-max(direction.y, 0.0) * 4.1);
         vec3 colour = mix(horizon, zenith, elevation);
         float facing = max(dot(direction, sunDirection), 0.0);
-        colour += vec3(1.0, 0.76, 0.39) * (pow(facing, 40.0) * 0.18 + smoothstep(0.9985, 0.9993, facing) * 0.7);
+        colour += vec3(1.0, 0.58, 0.25) * (pow(facing, 7.0) * 0.30 + pow(facing, 52.0) * 0.65 + pow(facing, 540.0)*1.6);
+        colour += vec3(8.0, 6.0, 3.2) * smoothstep(0.9988, 0.999, facing);
         gl_FragColor = vec4(colour, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -84,23 +85,24 @@ export function createAtmosphere() {
   sky.renderOrder = -100;
   group.add(sky);
   const cloudGeometry = new THREE.SphereGeometry(1, 10, 6);
-  const cloudMaterial = new THREE.MeshBasicMaterial({
-    color: "#eaf2e5",
+  const cloudMaterial = new THREE.MeshLambertMaterial({
+    color: "#ffece6",
+    emissive: "#948ba0",
     fog: false,
   });
-  const clouds = new THREE.InstancedMesh(cloudGeometry, cloudMaterial, 35);
+  const clouds = new THREE.InstancedMesh(cloudGeometry, cloudMaterial, 60);
   const matrix = new THREE.Object3D();
-  for (let cluster = 0; cluster < 7; cluster++) {
-    const angle = (cluster / 7) * Math.PI * 2;
+  for (let cluster = 0; cluster < 12; cluster++) {
+    const angle = (cluster / 12) * Math.PI * 2;
     for (let puff = 0; puff < 5; puff++) {
       matrix.position.set(
         Math.sin(angle) * 57 + (puff - 2) * 3.3,
-        25 + noise(cluster, 8) * 8 + Math.sin(puff * 1.1) * 1.3,
+        12 + noise(cluster, 8) * 14 + Math.sin(puff * 1.1) * 1.3,
         Math.cos(angle) * 57 + Math.sin(puff * 1.4) * 2,
       );
       matrix.scale.set(
-        4 + noise(cluster, puff) * 3,
-        1.7 + noise(puff, cluster),
+        5 + noise(cluster, puff) * 4,
+        1.35 + noise(puff, cluster) * 1.6,
         3.7,
       );
       matrix.updateMatrix();
@@ -112,8 +114,10 @@ export function createAtmosphere() {
   return {
     group,
     palette(horizon: string, forest: boolean) {
-      skyMaterial.uniforms.horizon.value.set(horizon);
-      skyMaterial.uniforms.zenith.value.set(forest ? "#6daebc" : "#6faacb");
+      skyMaterial.uniforms.horizon.value
+        .set(horizon)
+        .lerp(new THREE.Color("#ffdfbc"), 0.56);
+      skyMaterial.uniforms.zenith.value.set(forest ? "#1b819a" : "#285f9f");
     },
     quality(low: boolean) {
       clouds.visible = !low;

@@ -1027,9 +1027,9 @@
   z-index: 7;
   background: linear-gradient(
     90deg,
-    #0d1917f2 0%,
-    #0e1c19e6 35%,
-    #0e1c1940 75%
+    #0d1917 0,
+    #0e1c19fa min(40vw, 530px),
+    #09192526 min(78vw, 860px)
   );
   overflow-y: auto;
   padding: 35px 6vw;

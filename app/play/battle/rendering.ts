@@ -61,26 +61,88 @@ function atmosphericSky() {
   return sky;
 }
 
-/** A soft, irregular cloud mask made locally; no external texture downloads. */
-function cloudTexture() {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 256;
-  const context = canvas.getContext("2d")!;
-  for (let i = 0; i < 34; i++) {
-    const a = i * 2.399;
-    const x = 128 + Math.cos(a) * (i % 7) * 11;
-    const y = 128 + Math.sin(a) * (i % 9) * 7;
-    const radius = 25 + ((i * 17) % 47);
-    const gradient = context.createRadialGradient(x, y, 0, x, y, radius);
-    gradient.addColorStop(0, "rgba(255,255,255,0.4)");
-    gradient.addColorStop(0.45, "rgba(255,255,255,0.23)");
-    gradient.addColorStop(1, "rgba(255,255,255,0)");
-    context.fillStyle = gradient;
-    context.fillRect(0, 0, 256, 256);
+// Bake tileable cloud density once. The sky pass samples it from two
+// directions for self-shadow and silver lining, without transparent cards.
+function cloudDensity() {
+  const side = 256;
+  const field = new Float32Array(side * side);
+  let seed = 8188;
+  let amplitude = 0.46;
+  for (let n = 4; n <= 128; n *= 2) {
+    const grid = new Float32Array(n * n);
+    for (let i = 0; i < grid.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      grid[i] = seed / 4294967296;
+    }
+    for (let row = 0; row < side; row++) {
+      const y = (row * n) / side;
+      const ty = THREE.MathUtils.smoothstep(y % 1, 0, 1);
+      const a = Math.floor(y) * n;
+      const b = (a + n) % grid.length;
+      for (let col = 0; col < side; col++) {
+        const x = (col * n) / side;
+        const tx = THREE.MathUtils.smoothstep(x % 1, 0, 1);
+        const i = Math.floor(x),
+          j = (i + 1) % n;
+        field[row * side + col] +=
+          amplitude *
+          THREE.MathUtils.lerp(
+            THREE.MathUtils.lerp(grid[a + i], grid[a + j], tx),
+            THREE.MathUtils.lerp(grid[b + i], grid[b + j], tx),
+            ty,
+          );
+      }
+    }
+    amplitude *= 0.59;
   }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
+  const map = new THREE.DataTexture(
+    Uint8Array.from(field, (f) => Math.min(255, 240 * f)),
+    side,
+    side,
+    THREE.RedFormat,
+  );
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.LinearMipMapLinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return map;
+}
+
+function addWeather(sky: Sky, map: THREE.DataTexture) {
+  const uniforms = {
+    clouds: { value: map },
+    drift: { value: 0 },
+    storm: { value: 0 },
+    skyLight: { value: 1 },
+  };
+  Object.assign(sky.material.uniforms, uniforms);
+  sky.material.fragmentShader =
+    `
+    uniform sampler2D clouds;
+    uniform float drift, storm, skyLight;
+  ` +
+    sky.material.fragmentShader.replace(
+      "gl_FragColor = vec4( retColor * radianceScale, 1.0 );",
+      `float height = max(direction.y, 0.0);
+     vec2 point = direction.xz * (0.18 / (height + 0.085)) + vec2(drift, 0.);
+     float softness = smoothstep(0.0, 0.115, height);
+     float body = texture2D(clouds, point).r;
+     body += .23 * (texture2D(clouds, point * 3.7 - drift * 1.6).r - 0.5);
+     float shadow = texture2D(clouds, point + vSunDirection.xz * 0.022).r;
+     float cover = smoothstep(.46, .68, body + storm * .17) * softness;
+     float silver = smoothstep(-.11, .19, body - shadow) * (1.0 - storm*.65);
+     float warmth = 1. - smoothstep(.12,.54,vSunDirection.y);
+     float sunward = pow(max(0.,cosTheta), 7.);
+     vec3 sunlight = mix(vec3(1., .98, .94), vec3(1., .62, .32), warmth);
+     vec3 shaded = mix(vec3(.12, .21, .28), vec3(.43, .47, .55), 1. - storm);
+     vec3 cloud = mix(shaded, sunlight * (1.65 + 2.7 * sunward), silver);
+     cloud *= .033 + .97 * skyLight;
+     vec3 skyColor = retColor * radianceScale * vec3(.65,.87,1.);
+     skyColor += sunlight * warmth * skyLight * (sunward * .48 + 2.1 * pow(max(0.,cosTheta), 125.));
+     gl_FragColor = vec4(mix(skyColor, cloud, cover), 1.);`,
+    );
+  return uniforms;
 }
 
 function moonTexture() {
@@ -174,6 +236,8 @@ export function createRendering(
     // default resets on each pass and would report only the final fullscreen quad.
     renderer.info.autoReset = false;
     renderer.shadowMap.enabled = true;
+    // Only the beauty pass needs fresh shadows, not the normals pass.
+    renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = "block";
     renderer.domElement.style.width = "100%";
@@ -196,7 +260,7 @@ export function createRendering(
     sky.frustumCulled = false;
     owned.add(sky);
 
-    const sunVector = new THREE.Vector3(-0.5, 0.57, -0.62).normalize();
+    const sunVector = new THREE.Vector3(0.65, 0.27, -0.62).normalize();
     sky.material.uniforms.sunPosition.value.copy(sunVector);
     // Bake an HDR image-based environment once, rather than rerender a cubemap
     // every frame. Direct sunlight and sky visuals still follow the day cycle.
@@ -226,7 +290,7 @@ export function createRendering(
     // Keep a direct-light LDR path on GPUs without float color attachments.
     const pmrem = keep(new THREE.PMREMGenerator(renderer));
     const environment = hdr
-      ? keep(pmrem.fromScene(environmentScene, 0.06, 0.1, 1000))
+      ? keep(pmrem.fromScene(environmentScene, 0.035, 0.1, 1000))
       : null;
     scene.environment = environment?.texture ?? null;
     scene.environmentIntensity = 0.65;
@@ -260,34 +324,9 @@ export function createRendering(
     moon.scale.set(45, 45, 1);
     owned.add(moon);
 
-    const fog = new THREE.FogExp2(0xa9c6d3, 0.0011);
+    const fog = new THREE.FogExp2(0xb6afaa, 0.00138);
     scene.fog = fog;
-    const cloudMap = keep(cloudTexture());
-    const clouds: THREE.Sprite[] = [];
-    for (let i = 0; i < 22; i++) {
-      const material = keep(
-        new THREE.SpriteMaterial({
-          map: cloudMap,
-          color: 0xfff3dc,
-          transparent: true,
-          opacity: 0.52,
-          depthWrite: false,
-          fog: false,
-        }),
-      );
-      const cloud = new THREE.Sprite(material);
-      cloud.position.set(
-        ((i * 173) % 1100) - 550,
-        135 + ((i * 31) % 95),
-        ((i * 313) % 1100) - 550,
-      );
-      const size = 90 + ((i * 23) % 100);
-      cloud.scale.set(size * 1.8, size * 0.65, 1);
-      cloud.rotation.z = i * 0.3;
-      cloud.frustumCulled = false;
-      clouds.push(cloud);
-      owned.add(cloud);
-    }
+    const skyWeather = addWeather(sky, keep(cloudDensity()));
 
     const rainGeometry = keep(new THREE.BufferGeometry());
     const rainPositions = new Float32Array(1400 * 6);
@@ -408,11 +447,11 @@ export function createRendering(
     cleanups.push(() => observer.disconnect());
     observer.observe(container);
 
-    const skyWarm = new THREE.Color(0xd9c6a4);
+    const skyWarm = new THREE.Color(0xc0aba1);
     const skyDay = new THREE.Color(0xa9c6d3);
     const skyNight = new THREE.Color(0x1c304b);
     const stormColor = new THREE.Color(0x879b9f);
-    const sunWarm = new THREE.Color(0xffc787);
+    const sunWarm = new THREE.Color(0xffbd7b);
     const sunDay = new THREE.Color(0xfff2d7);
     const temp = new THREE.Vector3();
     const fogTarget = new THREE.Color();
@@ -445,9 +484,9 @@ export function createRendering(
             camera.projectionMatrixInverse,
           );
         }
-        const angle = time * ((Math.PI * 2) / 420) + 0.9;
+        const angle = time * ((Math.PI * 2) / 420) + 0.295;
         const elevation = Math.sin(angle) * 0.72;
-        sunVector.set(Math.cos(angle) * -0.8, elevation, -0.62).normalize();
+        sunVector.set(Math.cos(angle) * 0.65, elevation, -0.62).normalize();
         const daylight = THREE.MathUtils.smoothstep(elevation, -0.12, 0.18);
         const weatherDarkness =
           weather === "storm" ? 0.48 : weather === "rain" ? 0.7 : 1;
@@ -469,7 +508,7 @@ export function createRendering(
           0.6,
         );
         sun.color.copy(sunWarm).lerp(sunDay, elevationWarmth);
-        sun.intensity = (0.2 + daylight * 3.1) * weatherDarkness;
+        sun.intensity = (0.2 + daylight * 4.2) * weatherDarkness;
         // Snap the shadow focus to stable world units so slow strafing doesn't
         // produce shimmering texels on floors, weapon silhouettes, or foliage.
         const snap = (SETTINGS[quality].distance * 2) / sun.shadow.mapSize.x;
@@ -501,7 +540,7 @@ export function createRendering(
               ? 0.005
               : weather === "rain"
                 ? 0.003
-                : 0.0011;
+                : 0.00138;
         fog.density = THREE.MathUtils.lerp(
           fog.density,
           density,
@@ -512,22 +551,13 @@ export function createRendering(
           daylight > 0.2 ? 0.9 : 1.25,
           Math.min(1, dt * 0.25),
         );
-        for (let i = 0; i < clouds.length; i++) {
-          const cloud = clouds[i];
-          cloud.position.x =
-            ((i * 173 + time * (0.65 + (i % 3) * 0.1)) % 1100) -
-            550 +
-            player.x * 0.3;
-          cloud.position.z = ((i * 313) % 1100) - 550 + player.z * 0.3;
-          const material = cloud.material;
-          material.color
-            .copy(sunWarm)
-            .lerp(sunDay, 0.6)
-            .lerp(stormColor, weather === "clear" ? 0 : 0.75);
-          material.opacity =
-            (weather === "clear" ? 0.43 : 0.72) * (0.3 + daylight * 0.7);
-          cloud.visible = quality !== "low" || i < 9;
-        }
+        skyWeather.drift.value = time * 0.0012;
+        skyWeather.skyLight.value = daylight;
+        skyWeather.storm.value = THREE.MathUtils.lerp(
+          skyWeather.storm.value,
+          weather === "storm" ? 1 : weather === "clear" ? 0 : 0.62,
+          Math.min(1, dt * 0.4),
+        );
         rainAmount = THREE.MathUtils.lerp(
           rainAmount,
           weather === "rain" || weather === "storm" ? 1 : 0,
@@ -546,6 +576,9 @@ export function createRendering(
           }
           rainGeometry.attributes.position.needsUpdate = true;
         }
+        // Skip sub-pixel ground occlusion at flight altitude.
+        ao.enabled = hdr && SETTINGS[quality].ao && player.y < 60;
+        renderer.shadowMap.needsUpdate = true;
         composer.render(dt);
       },
       dispose: cleanup,

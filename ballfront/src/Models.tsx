@@ -2,6 +2,7 @@ import { memo, useId, useRef } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import type { ThreeElements } from '@react-three/fiber'
 import {
+  AdditiveBlending,
   CanvasTexture,
   Color,
   Group,
@@ -9,10 +10,12 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   PlaneGeometry,
+  SpriteMaterial,
 } from 'three'
 import type { Kind } from './contract'
 import { asset, ballGeometry, eyes, hat, paint, pi, weapon } from './models/geometry'
 import { extra, vehicle, levelMarks, treads, treadPhases } from './models/vehicles'
+import { enamel } from './models/enamel'
 import { flagSkin } from './models/flags'
 export { flagURL } from './models/flags'
 
@@ -66,18 +69,41 @@ function groundEffect(wake = false) {
   }
   return effectMaterials.get(wake)!
 }
+let glimmer: SpriteMaterial | undefined
+function lampGlow() {
+  if (!glimmer) {
+    const image = document.createElement('canvas')
+    image.width = image.height = 64
+    const ctx = image.getContext('2d')!
+    const fade = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)
+    fade.addColorStop(0, '#fff')
+    fade.addColorStop(0.17, 'rgba(255,250,200,.96)')
+    fade.addColorStop(0.38, 'rgba(255,193,84,.28)')
+    fade.addColorStop(1, 'rgba(255,170,40,0)')
+    ctx.fillStyle = fade
+    ctx.fillRect(0, 0, 64, 64)
+    glimmer = new SpriteMaterial({
+      map: new CanvasTexture(image),
+      blending: AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+    })
+  }
+  return glimmer
+}
+
 function face(country: string) {
   if (!inks.has(country)) {
     const map = flagSkin(country)
     inks.set(
       country,
-      new MeshStandardMaterial({
-        map,
-        roughness: 0.59,
-        metalness: 0.015,
-        emissiveMap: map,
-        emissive: new Color(0.16, 0.16, 0.16),
-      }),
+      enamel(
+        new MeshStandardMaterial({
+          map,
+          emissiveMap: map,
+          emissive: new Color(0.12, 0.12, 0.12),
+        }),
+      ),
     )
   }
   return inks.get(country)!
@@ -221,6 +247,15 @@ export const Model = memo(function Model({
         {!tank && character}
         {tank && (
           <>
+            {hero &&
+              [-1, 1].map((side) => (
+                <sprite
+                  key={side}
+                  material={lampGlow()}
+                  position={[side * 0.32, 0.377, 0.465]}
+                  scale={[0.276, 0.276, 1]}
+                />
+              ))}
             {full && <mesh ref={tread} geometry={treads(heavy, 0)} material={paint} />}
             <group ref={turret}>
               <mesh geometry={extra('turret', full, heavy)} material={paint} castShadow={hero} />

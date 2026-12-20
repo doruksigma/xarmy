@@ -28,8 +28,8 @@
   top: 0;
   pointer-events: none;
   white-space: nowrap;
-  color: #e4e8ef;
-  font-family: "Arial Narrow", Arial, sans-serif;
+  color: #fff2d5;
+  font-family: Georgia, "Times New Roman", serif;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-shadow:
@@ -79,8 +79,10 @@
   min-width: 31px;
   min-height: 24px;
   border: 1px solid #c8c7a6;
-  background: var(--army-color, #526e51);
-  box-shadow: 0 2px 5px #000a;
+  background:
+    linear-gradient(#ffffff25, transparent 35%, #07131e66),
+    var(--army-color, #526e51);
+  box-shadow: 0 2px 5px #000a, inset 0 0 0 1px #15182170;
   color: white;
 }
 .labels :global(.map3d-unit-health) {

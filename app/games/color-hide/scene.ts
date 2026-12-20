@@ -1,3 +1,4 @@
+import { canopy, groundMap, skyline, verge } from "./scenery";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -85,23 +86,25 @@ export function createScene(
     outline: "none",
   });
   container.appendChild(renderer.domElement);
-  const hemisphere = new THREE.HemisphereLight(0xdaf1ff, 0x6b664c, 2.1);
-  const sun = new THREE.DirectionalLight(0xffe5bf, 3.1);
-  sun.position.set(-23, 36, 19);
+  const hemisphere = new THREE.HemisphereLight(0xbddfff, 0xb19891, 1.97);
+  const sun = new THREE.DirectionalLight(0xffd394, 3.55);
+  sun.position.set(-31, 25, -41);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, {
-    left: -37,
-    right: 37,
+    left: -45,
+    right: 45,
     top: 37,
     bottom: -37,
     near: 0.1,
-    far: 100,
+    far: 111,
   });
   sun.shadow.bias = -0.0003;
   sun.shadow.normalBias = 0.04;
   sun.shadow.radius = 3;
-  scene.add(hemisphere, sun, sun.target);
+  const fill = new THREE.DirectionalLight(0xffead6, 0.94);
+  fill.position.set(12, 16, 25);
+  scene.add(hemisphere, sun, sun.target, fill);
   const resources = {
     geometries: new Set<THREE.BufferGeometry>(),
     materials: new Set<THREE.Material>(),
@@ -131,6 +134,18 @@ export function createScene(
     "cylinder",
     () => new THREE.CylinderGeometry(1, 1, 1, 10),
   );
+  const crown = geo("crown", canopy);
+  const horizon = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const meadow = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  });
+  resources.materials.add(horizon);
+  resources.materials.add(meadow);
   const cone = geo("cone", () => new THREE.ConeGeometry(1, 1, 5));
   const leafTile = geo("leaf-tile", () =>
     new THREE.CircleGeometry(1, 5).rotateX(-Math.PI / 2),
@@ -320,45 +335,8 @@ export function createScene(
   gunRig.visible = false;
 
   function groundTexture(def: MapDefinition) {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 256;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.fillStyle = def.ground;
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 1400; i++) {
-      const x = seed(i + 2) * 256,
-        y = seed(i + 7) * 256;
-      ctx.fillStyle = i % 2 ? "rgba(255,255,230,.055)" : "rgba(30,42,29,.055)";
-      ctx.fillRect(x, y, seed(i + 11) * 3 + 1, seed(i + 17) * 3 + 1);
-    }
-    if (def.id === "forest") {
-      ctx.strokeStyle = "rgba(32,60,29,.13)";
-      ctx.lineWidth = 1;
-      for (let i = 0; i < 100; i++) {
-        const x = seed(i * 3) * 256,
-          y = seed(i * 7) * 256;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + 2, y - 5);
-        ctx.stroke();
-      }
-    } else if (def.id === "school") {
-      ctx.strokeStyle = "rgba(60,70,55,.12)";
-      ctx.lineWidth = 1;
-      for (let i = 0; i <= 256; i += 64) {
-        ctx.beginPath();
-        ctx.moveTo(i, 0);
-        ctx.lineTo(i, 256);
-        ctx.moveTo(0, i);
-        ctx.lineTo(256, i);
-        ctx.stroke();
-      }
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(16, 16);
+    const tex = groundMap(def, low);
+    if (!tex) return null;
     tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
     resources.textures.add(tex);
     return tex;
@@ -418,23 +396,57 @@ export function createScene(
     }
     const colors =
       mapId === "forest"
-        ? ["#739957", "#648e55", "#86a65d"]
-        : ["#6e9e82", "#8baa77", "#789b83"];
-    for (let i = 0; i < 5; i++) {
-      const a = (i * Math.PI * 2) / 5;
-      part(
+        ? ["#74a949", "#447844", "#abc14d", "#448954"]
+        : ["#468779", "#e4a551", "#a9b15b", "#76a06c"];
+    const offset = seed(x * 14 + z);
+    for (let i = 0; i < 11; i++) {
+      const a = i * 2.4 + offset * 5;
+      const reach = i === 10 ? 0 : i < 5 ? 1.42 : 1;
+      const r = 1.04 + seed(x + i * 49) * 0.66;
+      const mat = material(colors[(i + Math.floor(offset * 4)) % 4], 0.98);
+      mat.vertexColors = true;
+      const clump = part(
         parent,
-        ball,
-        material(colors[i % 3]),
-        x + Math.sin(a) * 1.25,
-        h + 0.1 + (i % 2) * 0.55,
-        z + Math.cos(a) * 1.1,
-        1.5,
-        1.35,
-        1.5,
+        crown,
+        mat,
+        x + Math.sin(a) * reach,
+        h + 0.14 + Math.floor(i / 5) * 0.85 + seed(z + i) * 0.5,
+        z + Math.cos(a) * reach,
+        r,
+        r * 0.89,
+        r,
       );
+      clump.rotation.y = a;
     }
   }
+  function windows() {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext("2d")!;
+    const gradient = ctx.createLinearGradient(0, 0, 0, 128);
+    gradient.addColorStop(0, "#29627c");
+    gradient.addColorStop(0.6, "#82c8dc");
+    gradient.addColorStop(0.63, "#5395aa");
+    gradient.addColorStop(1, "#194b70");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = "#ffffee4a";
+    ctx.transform(1, 0, -0.66, 1, 0, 0);
+    ctx.fillRect(100, 0, 22, 128);
+    ctx.fillRect(130, 0, 7, 128);
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    resources.textures.add(map);
+    const mat = new THREE.MeshStandardMaterial({
+      map,
+      roughness: 0.19,
+      emissiveMap: map,
+      emissive: "#525755",
+    });
+    resources.materials.add(mat);
+    return mat;
+  }
+  let glass: THREE.MeshStandardMaterial | undefined;
   function wall(parent: THREE.Group, o: MapObject) {
     const { x, z, width: w, depth: d, height: h } = o,
       y = o.y ?? 0;
@@ -499,9 +511,10 @@ export function createScene(
           1.35,
           wide ? 0.08 : 1.35,
         );
-        block(
+        part(
           parent,
-          "#719eab",
+          box,
+          (glass ??= windows()),
           px + (!wide ? side * 0.05 : 0),
           2.05,
           pz + (wide ? side * 0.05 : 0),
@@ -529,6 +542,23 @@ export function createScene(
           0.045,
           wide ? 0.025 : 1.13,
         );
+        if (mapId === "city") {
+          for (let stripe = -2; stripe <= 2; stripe++) {
+            const span = stripe * 0.34;
+            const awning = block(
+              parent,
+              stripe % 2 ? "#ffebc7" : x < 0 ? "#d64948" : "#277b88",
+              px + (wide ? span : side * 0.28),
+              2.86,
+              pz + (wide ? side * 0.28 : span),
+              wide ? 0.34 : 0.7,
+              0.065,
+              wide ? 0.7 : 0.34,
+            );
+            if (wide) awning.rotation.x = side * 0.33;
+            else awning.rotation.z = -side * 0.33;
+          }
+        }
         // Window sills are decorative relief on an already opaque wall.
         block(
           parent,
@@ -714,7 +744,38 @@ export function createScene(
             0.03,
           );
         }
-        block(parent, "#8a9b9d", x, 0.46, z - d / 2, w * 0.8, 0.12, 0.15);
+        for (const side of [-1, 1]) {
+          block(
+            parent,
+            "#afbbb5",
+            x,
+            0.46,
+            z + (side * d) / 2,
+            w * 0.8,
+            0.12,
+            0.15,
+          );
+          block(
+            parent,
+            "#f9d98f",
+            x,
+            0.7,
+            z + side * (d / 2 + 0.02),
+            0.48,
+            0.19,
+            0.03,
+          );
+          block(
+            parent,
+            "#3c4b54",
+            x + side * w * 0.427,
+            1.27,
+            z + 0.17,
+            0.05,
+            0.5,
+            0.08,
+          );
+        }
         break;
       }
       case "desk":
@@ -879,7 +940,15 @@ export function createScene(
     mapId = def.id;
     scene.background = new THREE.Color(def.sky);
     atmosphere.palette(def.sky, def.id === "forest");
-    scene.fog = new THREE.Fog(def.sky, 35, 105);
+    scene.fog = new THREE.Fog(
+      def.id === "forest"
+        ? "#a0dbd5"
+        : def.id === "school"
+          ? "#ffd7b2"
+          : "#b2c6de",
+      11,
+      102,
+    );
     let ground = groundCache.get(def.id);
     if (!ground) {
       ground = new THREE.MeshStandardMaterial({
@@ -893,8 +962,6 @@ export function createScene(
     const staticGroup = new THREE.Group();
     part(staticGroup, box, ground, 0, -0.25, 0, 67, 0.5, 67);
     if (def.id === "city") {
-      block(staticGroup, "#687b83", 0, 0.007, 0, 12, 0.012, 63);
-      block(staticGroup, "#687b83", 0, 0.01, 0, 63, 0.012, 7);
       for (let z = -29; z < 29; z += 6)
         block(staticGroup, "#e9d8a0", 0, 0.025, z, 0.12, 0.01, 2.5);
       for (const x of [-7.2, 7.2])
@@ -922,7 +989,71 @@ export function createScene(
         }
       }
     } else if (def.id === "school") {
-      block(staticGroup, "#e2d8bc", 0, 0.015, -3, 11, 0.025, 54);
+      // The landmark is outside the rear boundary. No new hiding spots.
+      block(staticGroup, "#ca7641", 0, 6, -37, 6.4, 13, 5.8);
+      for (const y of [5.1, 8.6, 12.6])
+        block(staticGroup, "#eee3ca", 0, y, -37, 6.8, 0.38, 6.2);
+      for (const x of [-2.8, 2.8])
+        block(staticGroup, "#eee3ca", x, 8, -34, 0.33, 9, 0.34);
+      const spire = part(
+        staticGroup,
+        geo("spire", () => new THREE.ConeGeometry(1, 1, 4)),
+        material("#2b6a72"),
+        0,
+        15,
+        -37,
+        5,
+        5,
+        5,
+      );
+      spire.rotation.y = Math.PI / 4;
+      part(
+        staticGroup,
+        ball,
+        material("#edb942"),
+        0,
+        17.6,
+        -37,
+        0.39,
+        0.39,
+        0.39,
+      );
+      part(
+        staticGroup,
+        cylinder,
+        material("#fff1c7"),
+        0,
+        10.6,
+        -34,
+        1.5,
+        0.26,
+        1.5,
+      ).rotation.x = Math.PI / 2;
+      for (const a of [-1, 0.76]) {
+        block(
+          staticGroup,
+          "#483529",
+          Math.sin(a) * 0.53,
+          10.6 + Math.cos(a) * 0.53,
+          -33.81,
+          0.15,
+          1.26,
+          0.12,
+        ).rotation.z = -a;
+      }
+      for (const x of [-12, 12])
+        for (const z of [-15, 0, 12])
+          part(
+            staticGroup,
+            cylinder,
+            material("#5d534a"),
+            x,
+            4.95,
+            z,
+            0.055,
+            1.82,
+            0.055,
+          );
       block(staticGroup, "#b8a082", 18, 0.025, 8, 15.6, 0.03, 15.6);
       for (const x of [11, 25])
         block(staticGroup, "#ecdfbd", x, 0.05, 8, 0.07, 0.01, 13);
@@ -956,28 +1087,9 @@ export function createScene(
       for (const x of [-5.35, 5.35])
         block(staticGroup, "#a2b59a", x, 0.032, -3, 0.09, 0.004, 52);
     } else {
-      for (let z = -30; z < 30; z++)
-        block(
-          staticGroup,
-          "#a49a6c",
-          Math.sin(z * 0.1) * 2,
-          0.006,
-          z,
-          4.4,
-          0.012,
-          1.05,
-        );
-      for (let x = -28; x < 29; x++)
-        block(
-          staticGroup,
-          "#a49a6c",
-          x,
-          0.009,
-          7 + Math.sin(x * 0.09) * 2,
-          1.05,
-          0.012,
-          2.5,
-        );
+      const grass = new THREE.Mesh(geo("grass", verge), meadow);
+      grass.receiveShadow = true;
+      world.add(grass);
       for (let i = 0; i < 95; i++) {
         const x = seed(i * 5 + 3) * 59 - 29.5,
           z = seed(i * 7 + 4) * 59 - 29.5;
@@ -1045,28 +1157,43 @@ export function createScene(
       mesh.receiveShadow = true;
       world.add(mesh);
     }
-    // A distant silhouette gives the finite arena a landscape, without adding
-    // collision or hiding spots outside its explicit boundary.
-    for (let i = 0; i < 12; i++) {
-      const a = (i * Math.PI) / 6,
-        r = 47;
-      const g = def.id === "forest" ? cone : box;
-      const mountain = part(
-        world,
-        g,
-        material(def.id === "forest" ? "#83a397" : "#a0b6b5"),
-        Math.sin(a) * r,
-        4 + seed(i) * 3,
-        Math.cos(a) * r,
-        6 + seed(i + 8) * 5,
-        8 + seed(i) * 6,
-        7,
-      );
-      mountain.castShadow = false;
-    }
+    const ridge = new THREE.Mesh(
+      geo("rim-" + def.id, () => skyline(def)),
+      horizon,
+    );
+    world.add(ridge);
     applyQuality();
   }
 
+  // Paintable details are baked as relative tint, never absolute team colours.
+  // Each rigid body section renders once per paint rather than once per stitch.
+  function sew(group: THREE.Group, key: string, colors: Actor["colors"]) {
+    for (const [paint, mat] of Object.entries(colors)) {
+      const pieces = group.children.filter(
+        (m): m is THREE.Mesh => m instanceof THREE.Mesh && m.material === mat,
+      );
+      if (!pieces.length) continue;
+      const assembled = geo(key + "-" + paint, () => {
+        const parts = pieces.map((piece) => {
+          piece.updateMatrix();
+          const g = piece.geometry.index
+            ? piece.geometry.toNonIndexed()
+            : piece.geometry.clone();
+          g.applyMatrix4(piece.matrix);
+          const count = g.getAttribute("position").count;
+          const c = new Float32Array(count * 3);
+          c.fill(piece.userData.shade ?? 1);
+          g.setAttribute("color", new THREE.BufferAttribute(c, 3));
+          return g;
+        });
+        const merged = mergeGeometries(parts, false)!;
+        for (const p of parts) p.dispose();
+        return merged;
+      });
+      group.remove(...pieces);
+      part(group, assembled, mat, 0, 0, 0);
+    }
+  }
   function makeActor(view: PlayerView): Actor {
     const root = new THREE.Group(),
       torso = new THREE.Group(),
@@ -1080,7 +1207,9 @@ export function createScene(
       Object.entries(view.paint).map(([key, value]) => {
         const m = new THREE.MeshStandardMaterial({
           color: value,
-          roughness: 0.83,
+          vertexColors: true,
+          roughness: view.character === "robot" ? 0.45 : 0.83,
+          metalness: view.character === "robot" ? 0.16 : 0,
           map:
             view.character === "robot" ? null : surface("#ffffff", "cloth").map,
           bumpMap:
@@ -1093,6 +1222,10 @@ export function createScene(
         return [key, m];
       }),
     ) as Actor["colors"];
+    const stitch = (mesh: THREE.Mesh, shade = 0.48) => {
+      mesh.userData.shade = shade;
+      return mesh;
+    };
     const soft = view.character === "robot" ? round : ball;
     torso.position.y = 1.02;
     root.add(torso);
@@ -1123,6 +1256,81 @@ export function createScene(
         0.025,
       );
     }
+    // Twin buckled straps, central compass and a bedroll above the pack.
+    stitch(
+      part(torso, round, colors.body, 0, 0.27, 0.22, 0.5, 0.08, 0.22),
+      0.35,
+    );
+    stitch(
+      part(torso, cylinder, colors.body, 0, 0.365, 0.24, 0.098, 0.54, 0.098),
+      1.4,
+    ).rotation.z = Math.PI / 2;
+    for (const s of [-1, 1]) {
+      stitch(
+        part(
+          torso,
+          box,
+          colors.body,
+          s * 0.138,
+          0.095,
+          0.32,
+          0.044,
+          0.37,
+          0.023,
+        ),
+        0.4,
+      );
+      stitch(
+        part(
+          torso,
+          box,
+          colors.body,
+          s * 0.138,
+          0.195,
+          0.34,
+          0.072,
+          0.054,
+          0.027,
+        ),
+        1.7,
+      );
+      stitch(
+        part(
+          torso,
+          cylinder,
+          colors.body,
+          s * 0.138,
+          0.365,
+          0.24,
+          0.102,
+          0.057,
+          0.102,
+        ),
+        0.4,
+      ).rotation.z = Math.PI / 2;
+      stitch(
+        part(
+          torso,
+          round,
+          colors.body,
+          s * 0.19,
+          0.1,
+          -0.224,
+          0.045,
+          0.53,
+          0.017,
+        ),
+      );
+    }
+    stitch(
+      part(torso, round, colors.body, 0, -0.042, 0.327, 0.19, 0.115, 0.05),
+      1.35,
+    );
+    stitch(
+      part(torso, box, colors.body, 0, 0.085, 0.328, 0.08, 0.08, 0.025),
+      1.82,
+    ).rotation.z = Math.PI / 4;
+    stitch(part(torso, round, colors.body, 0, -0.216, 0, 0.64, 0.09, 0.4), 0.4);
     head.position.set(0, 0.62, 0);
     torso.add(head);
     part(
@@ -1174,6 +1382,40 @@ export function createScene(
     part(head, ball, colors.head, 0, -0.06, -0.247, 0.05, 0.04, 0.045);
     if (view.character === "fox") {
       for (const s of [-1, 1]) {
+        stitch(
+          part(
+            head,
+            cone,
+            colors.head,
+            s * 0.18,
+            0.3,
+            -0.041,
+            0.083,
+            0.222,
+            0.076,
+          ),
+          0.31,
+        ).rotation.z = -s * 0.2;
+        stitch(
+          part(
+            head,
+            ball,
+            colors.head,
+            s * 0.107,
+            -0.072,
+            -0.194,
+            0.112,
+            0.082,
+            0.08,
+          ),
+          1.5,
+        );
+      }
+      stitch(
+        part(head, ball, colors.head, 0, -0.056, -0.327, 0.055, 0.036, 0.045),
+        0.15,
+      );
+      for (const s of [-1, 1]) {
         const ear = part(
           head,
           cone,
@@ -1211,10 +1453,71 @@ export function createScene(
       );
       tail.rotation.x = 0.75;
     } else if (view.character === "scout") {
-      part(head, cylinder, colors.head, 0, 0.24, 0, 0.3, 0.12, 0.28);
-      part(head, ball, colors.head, 0, 0.29, 0.025, 0.24, 0.16, 0.22);
+      stitch(
+        part(head, cylinder, colors.head, 0, 0.24, 0, 0.345, 0.052, 0.345),
+        0.48,
+      );
+      stitch(
+        part(head, cylinder, colors.head, 0, 0.303, 0, 0.264, 0.074, 0.245),
+        0.27,
+      );
+      stitch(
+        part(head, ball, colors.head, 0, 0.31, 0, 0.25, 0.156, 0.226),
+        0.67,
+      );
+      stitch(
+        part(head, box, colors.head, 0, 0.309, -0.254, 0.105, 0.105, 0.03),
+        1.32,
+      ).rotation.z = Math.PI / 4;
+      for (const s of [-1, 1]) {
+        part(head, ball, colors.head, s * 0.257, 0.012, 0, 0.043, 0.072, 0.05);
+        stitch(
+          part(
+            head,
+            ball,
+            colors.head,
+            s * 0.22,
+            0.14,
+            0.1,
+            0.054,
+            0.12,
+            0.072,
+          ),
+          0.28,
+        );
+      }
+      stitch(
+        part(head, ball, colors.head, 0, 0.125, 0.14, 0.247, 0.13, 0.127),
+        0.28,
+      );
     } else {
-      part(head, cylinder, colors.head, 0, 0.31, 0, 0.025, 0.19, 0.025);
+      stitch(
+        part(head, round, colors.head, 0, 0.035, -0.223, 0.465, 0.229, 0.025),
+        0.105,
+      );
+      for (let i = -2; i <= 2; i++)
+        stitch(
+          part(
+            head,
+            box,
+            colors.head,
+            i * 0.07,
+            -0.025,
+            0.224,
+            0.036,
+            0.136,
+            0.02,
+          ),
+          0.26,
+        );
+      stitch(
+        part(head, round, colors.head, 0, 0.159, 0.222, 0.25, 0.04, 0.021),
+        1.5,
+      );
+      stitch(
+        part(head, cylinder, colors.head, 0, 0.31, 0, 0.025, 0.19, 0.025),
+        0.4,
+      );
       part(head, ball, colors.head, 0, 0.42, 0, 0.065, 0.065, 0.065);
       for (const s of [-1, 1])
         part(
@@ -1236,6 +1539,11 @@ export function createScene(
       group.position.set(side * 0.39, 0.22, 0);
       torso.add(group);
       part(group, round, colors.body, 0, -0.23, 0, 0.2, 0.48, 0.22);
+      stitch(part(group, round, colors.body, 0, -0.405, 0, 0.21, 0.084, 0.23));
+      stitch(
+        part(group, round, colors.body, 0, -0.11, 0, 0.222, 0.16, 0.24),
+        1.18,
+      );
       part(group, ball, colors.head, 0, -0.49, 0, 0.105, 0.13, 0.11);
     }
     for (const [group, side] of [
@@ -1246,6 +1554,26 @@ export function createScene(
       root.add(group);
       part(group, round, colors.legs, 0, -0.3, 0, 0.245, 0.62, 0.25);
       part(group, round, colors.legs, 0, -0.68, -0.065, 0.26, 0.2, 0.38);
+    }
+    for (const leg of [leftLeg, rightLeg]) {
+      stitch(
+        part(leg, round, colors.legs, 0, -0.72, -0.065, 0.267, 0.092, 0.388),
+        0.34,
+      );
+      stitch(
+        part(leg, round, colors.legs, 0, -0.546, -0.015, 0.264, 0.11, 0.296),
+        1.58,
+      );
+    }
+    for (const [index, joint] of [
+      torso,
+      head,
+      leftArm,
+      rightArm,
+      leftLeg,
+      rightLeg,
+    ].entries()) {
+      sew(joint, view.character + "-" + index, colors);
     }
     const gun = shotgun(torso);
     gun.position.set(0.27, -0.05, -0.34);
@@ -1583,6 +1911,11 @@ export function createScene(
       actor.leftLeg.scale.y = actor.rightLeg.scale.y = crouch;
       actor.leftLeg.position.y = actor.rightLeg.position.y = 0.78 * crouch;
       const gait = p.moving ? Math.sin(now * 0.012) * 0.5 : 0;
+      if (p.moving) {
+        actor.torso.position.y += Math.abs(gait) * 0.027 * Math.min(dt * 60, 1);
+        actor.leftLeg.position.y += Math.max(0, gait) * 0.105;
+        actor.rightLeg.position.y += Math.max(0, -gait) * 0.105;
+      }
       actor.leftLeg.rotation.x = gait;
       actor.rightLeg.rotation.x = -gait;
       actor.leftArm.rotation.x = p.team === "seeker" ? 1.1 : -gait * 0.8;
@@ -1654,6 +1987,7 @@ export function createScene(
       }
       confetti.instanceMatrix.needsUpdate = true;
     }
+    atmosphere.group.position.copy(camera.position);
     renderer.render(scene, camera);
   }
 

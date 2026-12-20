@@ -9,7 +9,7 @@ import {
   type CSSProperties,
 } from "react";
 import { Chess, type Color, type Square } from "chess.js";
-import { Chessboard, type Arrow } from "react-chessboard";
+import { Chessboard, type Arrow, type PieceRenderObject } from "react-chessboard";
 import { useChessCoach } from "./use-chess-coach";
 import ChessReviewPanel from "./review-panel";
 import TrainerAdvice from "./trainer-advice";
@@ -29,32 +29,56 @@ type Session = { code: string; token: string };
 type Promotion = { from: string; to: string };
 const SESSION_KEY = "xarmy-chess-room";
 const APPEARANCE_KEY = "xarmy-chess-appearance-v1";
+// The atlas has six columns (pawn to king), with ivory above obsidian.
+// Keep these components stable during position updates and drag operations.
+const PIECE_ATLAS = "/games/chess/club.webp";
+const clubPieces: PieceRenderObject = Object.fromEntries(
+  ["w", "b"].flatMap((side) =>
+    Array.from("PNBRQK", (type, index) => [
+      side + type,
+      function ClubPiece() {
+        return (
+          <span
+            aria-hidden="true"
+            data-figure={side + type}
+            className={styles.figure}
+            style={{
+              backgroundImage: `url(${PIECE_ATLAS})`,
+              backgroundPosition: `${index * 20}% ${side === "w" ? 0 : 100}%`,
+            }}
+          />
+        );
+      },
+    ]),
+  ),
+);
+
+const PreviewKnight = clubPieces.wN;
+
 const BOARD_THEMES = {
   emerald: {
     name: "Zümrüt",
     description: "Yumuşak yeşil, açık taş yüzey",
-    dark: "#638575",
-    light: "#e4e9da",
-    rim: "#294738",
-    grain:
-      "linear-gradient(135deg, rgba(255,255,255,.07), transparent 55%, rgba(0,0,0,.05))",
+    dark: "#44776a",
+    light: "#e5e2d2",
+    rim: "#193e38",
+    grain: "url('/games/chess/stone.webp')",
   },
   walnut: {
     name: "Ceviz",
     description: "Sıcak ahşap, klasik kulüp tahtası",
-    dark: "#99724f",
-    light: "#f0ddbd",
-    rim: "#503b2b",
-    grain:
-      "repeating-linear-gradient(97deg, transparent 0 9px, rgba(73,35,13,.035) 10px 12px, transparent 13px 21px)",
+    dark: "#996147",
+    light: "#e8c092",
+    rim: "#4c241a",
+    grain: "url('/games/chess/walnut.webp')",
   },
   midnight: {
     name: "Gece",
     description: "Serin mavi, belirgin kareler",
-    dark: "#576d91",
-    light: "#dce4ef",
-    rim: "#293c5b",
-    grain: "linear-gradient(150deg, rgba(255,255,255,.06), transparent 65%)",
+    dark: "#496699",
+    light: "#c7d5eb",
+    rim: "#193052",
+    grain: "url('/games/chess/stone.webp')",
   },
 } as const;
 type BoardTheme = keyof typeof BOARD_THEMES;
@@ -62,11 +86,13 @@ type Appearance = {
   theme: BoardTheme;
   animations: boolean;
   coordinates: boolean;
+  sculpted: boolean;
 };
 const DEFAULT_APPEARANCE: Appearance = {
   theme: "emerald",
   animations: true,
   coordinates: true,
+  sculpted: true,
 };
 const button =
   "rounded-xl px-4 py-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-400";
@@ -173,6 +199,7 @@ export default function ChessArena() {
   const [appearanceLoaded, setAppearanceLoaded] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const appearanceDialog = useRef<HTMLDialogElement | null>(null);
+  const [atlasReady, setAtlasReady] = useState(false);
   const boardTheme = BOARD_THEMES[appearance.theme];
   const workerRef = useRef<Worker | null>(null);
   const botRequest = useRef(0);
@@ -196,6 +223,7 @@ export default function ChessArena() {
             typeof value.animations === "boolean"
               ? value.animations
               : DEFAULT_APPEARANCE.animations,
+          sculpted: value.sculpted !== false,
           coordinates:
             typeof value.coordinates === "boolean"
               ? value.coordinates
@@ -212,6 +240,18 @@ export default function ChessArena() {
     motion.addEventListener("change", updateMotion);
     return () => motion.removeEventListener("change", updateMotion);
   }, []);
+
+  useEffect(() => {
+    if (!appearanceLoaded || !appearance.sculpted || atlasReady) return;
+    // Use the built-in SVG set until the local art is available, including
+    // when a device is offline or cannot load WebP.
+    const atlas = new Image();
+    atlas.onload = () => setAtlasReady(true);
+    atlas.src = PIECE_ATLAS;
+    return () => {
+      atlas.onload = null;
+    };
+  }, [appearanceLoaded, appearance.sculpted, atlasReady]);
 
   useEffect(() => {
     if (!appearanceLoaded) return;
@@ -558,17 +598,20 @@ export default function ChessArena() {
     const styles: Record<string, CSSProperties> = {};
     if (lastMove)
       for (const square of [lastMove.from, lastMove.to])
-        styles[square] = { backgroundColor: "rgba(250, 204, 21, .3)" };
+        styles[square] = { backgroundColor: "rgba(255, 198, 38, .4)" };
     if (selected && canMove) {
-      styles[selected] = { backgroundColor: "rgba(52, 211, 153, .65)" };
+      styles[selected] = {
+        backgroundColor: "rgba(52, 211, 153, .6)",
+        boxShadow: "inset 0 0 0 3px #087859",
+      };
       for (const move of game.moves({
         square: selected as Square,
         verbose: true,
       })) {
         styles[move.to] = {
           background: move.captured
-            ? "radial-gradient(transparent 58%, rgba(15,23,42,.35) 59%)"
-            : "radial-gradient(rgba(15,23,42,.3) 22%, transparent 24%)",
+            ? "radial-gradient(transparent 58%, rgba(132,31,17,.86) 59% 68%, transparent 69%)"
+            : "radial-gradient(rgba(8,31,44,.56) 20%, rgba(255,255,255,.75) 21% 23%, transparent 25%)",
         };
       }
     }
@@ -791,12 +834,12 @@ export default function ChessArena() {
           </div>
         </div>
       ) : (
-        <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
+        <div className={styles.heading}>
           <div>
-            <div className="mb-2 text-xs font-bold uppercase tracking-[.25em] text-emerald-400">
+            <div className={styles.eyebrow}>
               XARMY · Satranç kulübü
             </div>
-            <h1 className="text-3xl font-black tracking-tight sm:text-4xl">
+            <h1 className={styles.title}>
               Bir hamle öne geç.
             </h1>
             <p className="mt-2 text-sm text-slate-400">
@@ -817,7 +860,7 @@ export default function ChessArena() {
       >
         <section
           aria-label="Satranç tahtası"
-          className={`${showReview ? styles.reviewBoard : ""} min-w-0 rounded-2xl border border-slate-800 bg-slate-900/40 p-3 sm:p-5 lg:sticky lg:top-20`}
+          className={`${styles.table} ${showReview ? styles.reviewBoard : ""} min-w-0 rounded-2xl border border-slate-800 bg-slate-900/40 p-3 sm:p-5 lg:sticky lg:top-20`}
         >
           {showReview ? (
             <div className="mb-2 flex items-center justify-between gap-2 text-xs text-slate-400">
@@ -882,6 +925,8 @@ export default function ChessArena() {
               key={showReview ? "review" : "live"}
               options={{
                 id: "arena",
+                pieces:
+                  appearance.sculpted && atlasReady ? clubPieces : undefined,
                 position: displayedGame.fen(),
                 arrows: boardArrows,
                 allowDrawingArrows: !showReview,
@@ -904,6 +949,15 @@ export default function ChessArena() {
                 lightSquareNotationStyle: {
                   color: boardTheme.rim,
                   fontWeight: 700,
+                },
+                alphaNotationStyle: {
+                  fontSize: "clamp(9px, 2cqi, 13px)",
+                  right: 2,
+                  bottom: 0,
+                },
+                numericNotationStyle: {
+                  fontSize: "clamp(9px, 2cqi, 13px)",
+                  top: 0,
                 },
                 showNotation: appearance.coordinates,
                 showAnimations:
@@ -1007,7 +1061,7 @@ export default function ChessArena() {
           )}
         </section>
         <aside
-          className={`${showReview ? styles.reviewSidebar : ""} space-y-4`}
+          className={`${styles.sidebar} ${showReview ? styles.reviewSidebar : ""} space-y-4`}
         >
           {mode === "coach" && isActive && !isFinished && (
             <TrainerAdvice
@@ -1484,12 +1538,16 @@ export default function ChessArena() {
                   className={styles.themePreview}
                   style={{
                     backgroundColor: theme.light,
-                    backgroundImage: `conic-gradient(${theme.dark} 25%, ${theme.light} 0 50%, ${theme.dark} 0 75%, ${theme.light} 0)`,
+                    backgroundImage: `${theme.grain}, conic-gradient(${theme.dark} 25%, ${theme.light} 0 50%, ${theme.dark} 0 75%, ${theme.light} 0)`,
                     borderColor: theme.rim,
                   }}
                   aria-hidden="true"
                 >
-                  <b>♞</b>
+                  {appearance.sculpted && atlasReady ? (
+                    <PreviewKnight />
+                  ) : (
+                    <b>♞</b>
+                  )}
                 </span>
                 <strong>{theme.name}</strong>
                 <small>{theme.description}</small>
@@ -1499,6 +1557,22 @@ export default function ChessArena() {
               </button>
             ))}
           </div>
+          <label className={styles.appearanceToggle}>
+            <span>
+              <strong>İşlemeli taşlar</strong>
+              <small>Altın detaylı takımı veya sade taşları kullan.</small>
+            </span>
+            <input
+              type="checkbox"
+              checked={appearance.sculpted}
+              onChange={(event) =>
+                setAppearance((previous) => ({
+                  ...previous,
+                  sculpted: event.target.checked,
+                }))
+              }
+            />
+          </label>
           <label className={styles.appearanceToggle}>
             <span>
               <strong>Kare koordinatları</strong>

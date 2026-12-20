@@ -47,12 +47,7 @@ function Character({
       <span
         className={`${styles.avatar} ${styles[character.id]}`}
         aria-hidden="true"
-      >
-        <i />
-        <b />
-        <em />
-        <em />
-      </span>
+      />
       <strong>{character.name}</strong>
       <small>{character.description}</small>
     </button>

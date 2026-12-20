@@ -43,3 +43,23 @@ mülkiyetinde, Britanya kontrolündedir. Panama Kanal Bölgesi ABD'ye,
 Cebelitarık Britanya'ya aittir. Oyun bütün ülkeleri barış halinde başlatabilir;
 bu başlangıç diplomasi kuralı 1936'da gerçekte hiçbir savaş olmadığı anlamına
 gelmez. HOI4 oyun dosyası, doku veya modeli kullanılmaz.
+
+## Arazi çizimleri
+
+Dünya Seferi'nin kabartma katmanı, kamu malı Natural Earth **Shaded Relief
+50m, 2.0.0** verisinden üretilir. Kaynak https://naturalearth.s3.amazonaws.com/50m_raster/SR_50M.zip
+SHA-256 `ff810f5f2747463fd8ffa612b23e5f5e5d593a345218976872b6749610976ab7`.
+Gölgelendirme atlasın 85° K – 65° G aralığına uyarlanır. Deniz tonları kıyıya
+uzaklıktan türetilir. Bu katmanlar hareket ve ikmal hesaplarını değiştirmez.
+
+Altı klasik haritadaki yerleşim, tarla, yol, dağ, orman ve köprüler oyuna özgü
+çizimlerdir. Kaynak, oyundaki hücreler ve şehir konumlarıdır. Yol ve tarlaların
+harekete etkisi yoktur. İki çizim betiği de yalnızca geliştirme sırasında kullanılır.
+Önceden hazırlanmış WebP dosyalarıyla oynamak için haricî servis gerekmez.
+
+Depo kökünde, Node.js 24 ve proje bağımlılıklarıyla yeniden üretmek için
+```sh
+node app/games/dot-front/art/atlas.mjs /tmp/SR_50M.tif
+node_modules/.bin/tsc app/games/dot-front/terrain.ts --target ES2022 --module commonjs --skipLibCheck --outDir /tmp/df-art-gen
+node app/games/dot-front/art/fields.mjs /tmp/df-art-gen
+```

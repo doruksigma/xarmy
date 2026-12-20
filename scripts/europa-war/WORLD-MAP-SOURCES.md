@@ -74,3 +74,21 @@ doğrular. Aynı dizine `world-map-data-report.json` yazar. Bu rapor veri
 içerir. Normal uygulama derlemesi üreticiyi çalıştırmaz.
 
 Harita, doku veya model üretiminde HOI4 oyun dosyaları kullanılmaz.
+
+## Gölgelendirilmiş arazi
+
+2D ve 3D haritalar ortak bir kabartma dokusu kullanır. Kaynak, kamu malı
+[Natural Earth Shaded Relief](https://www.naturalearthdata.com/downloads/10m-raster-data/10m-shaded-relief/)
+2.0.0 verisidir. `SR_HR.tif` dosyasının SHA-256 özeti
+`18d7e9171f860abd1108a5ac064946d15ad9b5b68d0644e97194e47ee4e93f5a`.
+Üretici kabartmayı dünya haritasının izdüşümüne taşır. Kıyılardaki tonlar
+oyunun kara sınırına uzaklıktan hesaplanır. Deniz derinliğini göstermez.
+Doku sunum amaçlıdır. Hareket, ikmal ve muharebelerde senaryo verisi kullanılır.
+
+```sh
+node scripts/europa-war/engrave-relief.cjs /path/to/SR_HR.tif
+```
+
+Bu komut çevrimdışı oyun paketine de dahil olan WebP dosyasını ve
+`map-assets.json` kaydını üretir. Eski çizgisel desenlerin üreticisi
+`render-terrain.cjs` aynı kaydın üzerine yazar.

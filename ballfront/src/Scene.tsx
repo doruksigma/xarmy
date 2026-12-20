@@ -1,7 +1,7 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { NoToneMapping, type OrthographicCamera } from 'three'
-import { height, width, regions } from './atlas'
+import { regions } from './atlas'
 import type { Point, SceneProps } from './contract'
 import { reachable } from './ground-routes'
 import { isLand } from './scene/spacing'
@@ -10,6 +10,7 @@ import { bindControls, cameraTick, unproject, viewState } from './scene/camera'
 import { Parade } from './scene/hero'
 import { inside, Landmarks } from './scene/landmarks'
 import { Ocean } from './scene/ocean'
+import { useSurface } from './scene/surface'
 import { Forces, type Hit } from './scene/forces'
 
 const bounds = regions.map((r) => ({
@@ -27,6 +28,7 @@ function tile(p: Point) {
 }
 function BoardGame({ props, overlay }: { props: SceneProps; overlay: RefObject<HTMLCanvasElement | null> }) {
   const view = useMemo(viewState, [])
+  const surface = useSurface(props.quality, props.mode === 'menu')
   const canvas = useThree((s) => s.gl.domElement)
   const g = props.game
   const frontier = useMemo(() => {
@@ -125,11 +127,11 @@ function BoardGame({ props, overlay }: { props: SceneProps; overlay: RefObject<H
   return (
     <>
       <color attach="background" args={['#287e9b']} />
-      <hemisphereLight args={['#fffae9', '#bbc9ef', 1.83]} />
-      <directionalLight position={[-5, 9, 4]} color="#fff5d8" intensity={2.18} />
-      <directionalLight position={[4, 3, -5]} color="#ffe28a" intensity={1.52} />
-      <Ocean width={width} height={height} menu={props.mode === 'menu'} />
-      <Board props={props} front={frontier} hovered={hover} />
+      <hemisphereLight args={['#e3f2ff', '#939dc1', 1.65]} />
+      <directionalLight position={[-6, 8, 4]} color="#ffebc8" intensity={2.55} />
+      <directionalLight position={[4, 3, -5]} color="#ffe6a8" intensity={1.88} />
+      <Ocean surface={surface} />
+      <Board surface={surface} props={props} front={frontier} hovered={hover} />
       <Landmarks quality={props.quality} game={g} />
       {props.mode === 'menu' ? (
         <Parade v={view} country={props.country} />
@@ -154,7 +156,10 @@ export default function Scene(props: SceneProps) {
       <Canvas
         orthographic
         camera={{ near: 0.1, far: 610, position: [0, 230, 100] }}
-        dpr={Math.min(window.devicePixelRatio || 1, [0.8, 1, 1.5, 2][props.quality])}
+        dpr={Math.min(
+          window.devicePixelRatio || 1,
+          [props.mode === 'menu' ? 1 : 0.8, 1, 1.5, 2][props.quality],
+        )}
         gl={{
           antialias: props.quality > 0,
           alpha: false,

@@ -29,3 +29,7 @@ curl -fL "$base/ne_50m_rivers_lake_centerlines.geojson" -o /tmp/bf-rivers.geojso
 curl -fL "$base/ne_10m_admin_1_states_provinces.geojson" -o /tmp/bf-prov.geojson
 /tmp/bf-atlas/bin/python ballfront/tools/atlas.py /tmp/bf-rivers.geojson /tmp/bf-earth.geojson /tmp/bf-prov.geojson
 ```
+
+## Üç boyutlu harita yüzeyi
+
+[Tom Patterson ve Natural Earth, Shaded Relief, 1:10m](https://www.naturalearthdata.com/downloads/10m-raster-data/10m-shaded-relief/) kamu malıdır. [SR_HR.zip](https://naturalearth.s3.amazonaws.com/10m_raster/SR_HR.zip) dosyasını açtıktan sonra GDAL kurulu ortamda `ballfront` klasöründen `sh tools/board-textures.sh /dizin/SR_HR.tif` komutunu çalıştırın. Araç, mevcut atlasın enlem ve boylam aralığında bir gölgelendirme katmanı üretir. Kıyıya uzaklığı gösteren ikinci katmanı oyun sınırlarından hesaplar. Bu veriler yalnızca çizimde kullanılır ve oyun kurallarını değiştirmez.

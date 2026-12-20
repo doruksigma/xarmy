@@ -48,7 +48,19 @@ function panzer(k: Kit, heavy: boolean) {
     if (k.detailed) {
       for (const z of [-0.415, -0.21, 0.21, 0.415]) k.box(paint, [x, 0.293, z], [0.227, 0.022, 0.056])
       k.cylinder(black, [x, 0.35, 0.391], 0.054, 0.054, 0.081, gun)
-      k.cylinder('#ffdf84', [x, 0.35, 0.438], 0.04, 0.04, 0.021, gun)
+      k.cylinder(brass, [x, 0.35, 0.438], 0.045, 0.045, 0.012, gun, 16)
+      k.orb(glint, [x, 0.35, 0.445], [0.037, 0.037, 0.014])
+      k.box(white, [x - 0.012, 0.361, 0.458], [0.018, 0.014, 0.005])
+      // Slatted side stowage with folded leather straps and pressed latches.
+      k.box(shadeGreen, [x, 0.329, -0.224], [0.179, 0.072, 0.335], undefined, 0.017)
+      k.box(heavy ? '#9b9e70' : trim, [x, 0.369, -0.224], [0.168, 0.021, 0.319], undefined, 0.006)
+      for (const z of [-0.32, -0.138]) {
+        k.box('#503e34', [x, 0.339, z], [0.181, 0.086, 0.022])
+        k.box(brass, [x + side * 0.092, 0.342, z], [0.008, 0.03, 0.027])
+      }
+      k.box(steel, [x, 0.266, 0.502], [0.204, 0.017, 0.012])
+      for (const z of [0.33, 0.411, -0.434])
+        k.cylinder(trim, [x + side * 0.084, 0.309, z], 0.009, 0.012, 0.014, undefined, 6)
       k.box(red, [x, 0.305, -0.48], [0.099, 0.062, 0.022])
     }
   }
@@ -68,6 +80,13 @@ function panzer(k: Kit, heavy: boolean) {
     }
     k.box(brass, [0, 0.321, 0.437], [0.078, 0.139, 0.033], [-0.61, 0, 0])
     k.box('#152833', [0, 0.348, 0.438], [0.121, 0.034, 0.028])
+    // Two part glacis and reinforced towing eyes.
+    for (const side of [-1, 1]) {
+      k.box(shadeGreen, [side * 0.158, 0.37, 0.408], [0.157, 0.027, 0.104], [-0.61, 0, 0], 0.008)
+      k.box(steel, [side * 0.158, 0.392, 0.427], [0.097, 0.017, 0.019], [-0.61, 0, 0])
+      k.cylinder(black, [side * 0.135, 0.239, 0.46], 0.021, 0.021, 0.062, gun, 8)
+      k.cylinder(steel, [side * 0.135, 0.239, 0.493], 0.017, 0.017, 0.009, gun, 8)
+    }
   }
 }
 
@@ -83,6 +102,14 @@ function turret(k: Kit, heavy: boolean) {
     for (const side of [-1, 1]) {
       const x = side * (heavy ? 0.245 : 0.222)
       k.box('#314958', [x, 0.488, 0.002], [0.015, 0.119, 0.227])
+      for (const z of [-0.136, -0.067, 0, 0.071, 0.127]) {
+        k.cylinder(steel, [x * 0.8, 0.597, z], 0.011, 0.014, 0.012, undefined, 6)
+      }
+      for (const y of [0.455, 0.527])
+        k.cylinder(trim, [x + side * 0.009, y, 0.091], 0.01, 0.012, 0.007, axle, 6)
+      k.box(shadeGreen, [side * 0.167, 0.492, 0.192], [0.117, 0.129, 0.026], undefined, 0.009)
+      for (const offset of [-0.042, 0.042])
+        k.cylinder(steel, [side * 0.167, 0.492 + offset, 0.211], 0.011, 0.012, 0.012, gun, 6)
       k.box(white, [x + side * 0.012, 0.487, 0], [0.012, 0.114, 0.027])
       k.box(white, [x + side * 0.012, 0.487, 0], [0.012, 0.027, 0.111])
       k.box(brass, [x + side * 0.012, 0.487, -0.076], [0.012, 0.116, 0.02])
@@ -91,8 +118,8 @@ function turret(k: Kit, heavy: boolean) {
     k.orb('#e1912b', [0.184, 0.945, -0.163], [0.017, 0.017, 0.017])
     k.box(shade, [0.153, 0.634, 0.1], [0.056, 0.112, 0.053])
     k.box(glass, [0.153, 0.67, 0.13], [0.044, 0.028, 0.021])
-    k.box('#16252d', [-0.121, 0.5, 0.194], [0.104, 0.038, 0.019])
-    k.box(glass, [-0.121, 0.5, 0.207], [0.076, 0.024, 0.013])
+    k.box('#16252d', [-0.131, 0.5, 0.206], [0.104, 0.038, 0.019])
+    k.box(glass, [-0.131, 0.5, 0.218], [0.076, 0.024, 0.013])
   }
 }
 
@@ -102,6 +129,11 @@ function tankCannon(k: Kit, heavy: boolean) {
   k.cylinder('#334753', [0.036, 0.485, 0.217 + d * 0.5], r, r, d, gun, 16)
   k.cylinder('#1e3139', [0.036, 0.485, 0.28], r * 1.4, r * 1.4, 0.142, gun)
   k.cylinder(steel, [0.036, 0.485, 0.283], r * 1.44, r * 1.44, 0.068, gun)
+  if (k.detailed) {
+    for (const z of [0.35, 0.381, d + 0.13])
+      k.cylinder(shade, [0.036, 0.485, z], r * 1.12, r * 1.12, 0.022, gun, 18)
+    k.cylinder('#26313b', [0.036, 0.485, d + 0.227], r * 1.385, r * 1.385, 0.014, gun, 18)
+  }
   k.cylinder(black, [0.036, 0.485, 0.206 + d], r * 1.36, r * 1.36, 0.1, gun, 16)
   k.cylinder(gold, [0.036, 0.485, 0.176 + d], r * 1.39, r * 1.39, 0.02, gun, 16)
   k.cylinder(shade, [0.036, 0.485, 0.258 + d], r * 1.02, r * 1.02, 0.013, gun, 16)
@@ -202,6 +234,15 @@ function plane(k: Kit, bomber: boolean) {
     k.cylinder(white, [side * w * 0.7, 0.275, 0.072], 0.051, 0.051, 0.012, undefined, 18)
     k.cylinder(red, [side * w * 0.7, 0.284, 0.072], 0.034, 0.034, 0.012, undefined, 18)
     if (k.detailed) {
+      k.box(
+        side > 0 ? '#69fdbb' : red,
+        [side * w * 0.963, 0.236, 0.081],
+        [0.036, 0.028, 0.073],
+        undefined,
+        0.008,
+      )
+      k.box(brass, [side * 0.169, 0.27, 0.06], [0.019, 0.016, 0.227])
+      k.box(white, [side * 0.044, 0.396, 0.087], [0.041, 0.009, 0.058], [-0.16, 0, 0.48 * side])
       k.box('#20343a', [side * 0.287, 0.261, 0.056], [0.047, 0.027, 0.22])
       k.box(white, [side * 0.246, 0.262, 0.056], [0.036, 0.026, 0.22])
       k.cylinder(shade, [side * 0.416, 0.206, 0.159], 0.014, 0.014, 0.157, gun, 6)
@@ -258,7 +299,7 @@ function ship(k: Kit, kind: 'destroyer' | 'submarine' | 'battleship') {
 }
 export function vehicle(kind: Exclude<Kind, 'infantry'>, full: boolean) {
   return asset(kind + full, () => {
-    const k = new Kit(full)
+    const k = new Kit(full, kind === 'tank' || kind === 'heavy')
     if (kind === 'tank' || kind === 'heavy') panzer(k, kind === 'heavy')
     else if (kind === 'motor') lorry(k)
     else if (kind === 'artillery') fieldGun(k)

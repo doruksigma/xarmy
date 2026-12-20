@@ -18,7 +18,7 @@ class Canvas {
   contextOptions: (CanvasRenderingContext2DSettings | undefined)[] = [];
   private state: Record<string, unknown> = {};
   context = new Proxy(this.state, {
-    get: (state, key: string) => state[key] ?? ((...args: unknown[]) => {
+    get: (state, key: string) => key === "createRadialGradient" ? () => ({ addColorStop() {} }) : state[key] ?? ((...args: unknown[]) => {
       this.calls.push({ method: key, args, fill: state.fillStyle, stroke: state.strokeStyle, width: state.lineWidth, alpha: state.globalAlpha, font: state.font });
     }),
     set: (state, key: string, value) => { state[key] = value; return true; },

@@ -5,14 +5,16 @@ import {
   heightAt,
   provincePolygons,
 } from "./map3d-geometry";
+import type { createReliefSheet } from "./map3d-relief";
 import type { World } from "./types";
 
 export { CARTOGRAPHIC_TERRAINS } from "./map3d-cartography-palette";
 
 /** A cold engraved atlas surface, generated in the material's local space.
- * No texture downloads, simulation RNG or per-frame CPU texture uploads. */
+ * The optional local atlas adds relief without any per-frame uploads. */
 export function configureCartographicTerrain(
   material: THREE.MeshStandardMaterial,
+  sheet?: ReturnType<typeof createReliefSheet>["uniforms"],
 ) {
   const previousCompile = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey;
@@ -20,6 +22,11 @@ export function configureCartographicTerrain(
   material.onBeforeCompile = (shader, renderer) => {
     previousCompile.call(material, shader, renderer);
     shader.uniforms.cartographicWash = terrainWash;
+    shader.uniforms.reliefSheet = sheet?.reliefSheet ?? { value: null };
+    shader.uniforms.reliefStrength = sheet?.reliefStrength ?? { value: 0 };
+    shader.uniforms.reliefExtent = {
+      value: new THREE.Vector2(MAP.width, MAP.height),
+    };
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -39,6 +46,9 @@ cartographicTerrain = terrainType;`,
         "#include <common>",
         `#include <common>
 uniform float cartographicWash;
+uniform sampler2D reliefSheet;
+uniform float reliefStrength;
+uniform vec2 reliefExtent;
 varying vec3 cartographicPosition;
 varying float cartographicTerrain;
 float atlasHash(vec2 p) { return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
@@ -52,6 +62,8 @@ float atlasNoise(vec2 p) {
         "#include <color_fragment>",
         `#include <color_fragment>
 vec2 atlas = cartographicPosition.xz;
+vec2 reliefUV = vec2(.5) + atlas / reliefExtent * vec2(1., -1.);
+float relief = (texture2D(reliefSheet, reliefUV).r - .5) * reliefStrength;
 float broad = atlasNoise(atlas*.043);
 float detail = atlasNoise(atlas*.29);
 float paper = atlasHash(floor(atlas*3.4));
@@ -64,6 +76,8 @@ float grove = smoothstep(.36,.7,broad) * smoothstep(.28,.6,detail) * forest;
 float ridge = smoothstep(.38,.88,folds) * mountain;
 float grain = .76 + broad*.23 + detail*.085 + (paper-.5)*.024;
 grain -= grove*.19 + mountain*(1.0-folds)*.18;
+float cartographicDetail = mix(.75, 1.85, smoothstep(.0,.07,cartographicWash));
+grain *= clamp(1. + relief * cartographicDetail, .32, 1.85);
 // Values below are linear-light colours, matching Three's vertex colour space.
 // The political wash is deliberately weak: a black country must stay black,
 // and supply/diplomacy overlays retain the meaning of their categorical hue.
@@ -79,7 +93,7 @@ float snow = smoothstep(27.,36.,cartographicPosition.y+folds*3.0) * (.25+folds*.
 diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.46,.51,.60),snow);`,
       );
   };
-  material.customProgramCacheKey = () => "xarmy-original-night-cartography-v2";
+  material.customProgramCacheKey = () => "xarmy-relief-cartography-v3";
   material.needsUpdate = true;
   return {
     setMode(mode: string) {
@@ -303,12 +317,12 @@ export function createPoliticalBorders(
         if (edge.kind === "coast") {
           stats.coastSegments++;
           ribbon(edge, 0.64, 0x070d18, 0.18);
-          ribbon(edge, 0.19, 0x34465c, 0.21);
+          ribbon(edge, 0.19, 0x639399, 0.21);
         } else {
           if (edge.kind === "front") stats.frontSegments++;
           else stats.countrySegments++;
           ribbon(edge, 0.82, 0x080c12, 0.27);
-          ribbon(edge, 0.18, edge.kind === "front" ? 0xbd6d62 : 0x47505f, 0.3);
+          ribbon(edge, 0.18, edge.kind === "front" ? 0xe38064 : 0xab9672, 0.3);
         }
       }
       const geometry = new THREE.BufferGeometry()

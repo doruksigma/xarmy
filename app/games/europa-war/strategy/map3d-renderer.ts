@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createReliefSheet } from "./map3d-relief";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MAP, GEOGRAPHY, localSupply, supplyNetwork } from "./world";
 import { SEA_ZONES } from "./advanced-catalog";
@@ -147,6 +148,7 @@ export class Map3DRenderer {
   private unitProjection = new THREE.Matrix4();
   private unitBounds = new THREE.Sphere();
   private visibleUnits: Formation[] = [];
+  private relief = createReliefSheet(() => this.markDirty());
   private sea: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   private sun = new THREE.DirectionalLight(0xc8d7ef, 1.7);
   private selection: THREE.LineSegments | null = null;
@@ -275,7 +277,10 @@ export class Map3DRenderer {
         bumpMap: this.noise,
         bumpScale: 0.32,
       });
-      this.cartography = configureCartographicTerrain(this.terrainMaterial);
+      this.cartography = configureCartographicTerrain(
+        this.terrainMaterial,
+        this.relief.uniforms,
+      );
       this.land = new THREE.Mesh(this.terrain.geometry, this.terrainMaterial);
       this.land.receiveShadow = true;
       this.scene.add(this.land);
@@ -308,6 +313,8 @@ export class Map3DRenderer {
         ),
         new THREE.ShaderMaterial({
           uniforms: {
+            ...this.relief.uniforms,
+            extent: { value: new THREE.Vector2(MAP.width, MAP.height) },
             time: { value: 0 },
             detail: { value: quality === "low" ? 0 : 1 },
           },
@@ -315,16 +322,29 @@ export class Map3DRenderer {
             "varying vec3 worldPos;void main(){vec4 p=modelMatrix*vec4(position,1.);worldPos=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}",
           fragmentShader: `
 varying vec3 worldPos;
+uniform vec2 extent;
 uniform float time;
 uniform float detail;
+uniform sampler2D reliefSheet;
+uniform float reliefStrength;
 void main() {
-  float swell = sin(worldPos.x * .008 + worldPos.z * .012 + time * .08)
-              * sin(worldPos.z * .019 - time * .05);
-  float ripple = pow(max(0., sin(worldPos.x * .11 + worldPos.z * .07 + time * .2)), 28.);
-  vec3 deep = vec3(.0015, .0035, .014);
-  vec3 shallow = vec3(.004, .012, .04);
-  vec3 color = mix(deep, shallow, .4 + swell * .22);
-  color += vec3(.0004, .001, .002) * ripple * detail;
+  vec2 p = worldPos.xz;
+  vec2 uv = vec2(.5) + p / extent * vec2(1., -1.);
+  vec3 sheet = texture2D(reliefSheet, uv).rgb;
+  float coverage = step(max(abs(uv.x-.5), abs(uv.y-.5)), .5) * reliefStrength;
+  // Chromatic separation is reserved for the graded shelf on the terrain sheet.
+  float shelf = clamp((sheet.g - sheet.r) * 2.75, 0., 1.) * coverage;
+  float swell = sin(p.x * .008 + p.y * .012 + time * .08)
+              * sin(p.y * .019 - time * .05);
+  float bank = sin(p.x * .05 + .8 * sin(p.y * .031) + time * .12);
+  float crest = sin(p.y * .59 + p.x * .15 + bank * 2. + time * .5);
+  float crossWave = sin(p.x * .33 + p.y * .09 - time * .32);
+  float silk = smoothstep(.67, 1., crest * crossWave);
+  float glint = silk * (.38 + .62 * bank * bank) * detail;
+  vec3 color = mix(vec3(.006, .014, .033), vec3(.009, .044, .075), .48 + swell * .36);
+  color += vec3(.015, .072, .065) * shelf;
+  color += vec3(.024, .066, .084) * glint * (.1 + .65 * shelf);
+  color *= 1. + coverage * (.95 * (sheet.r - .465));
   gl_FragColor = vec4(color, 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -457,6 +477,7 @@ void main() {
     this.sun.shadow.map = null;
     this.sun.shadow.mapSize.set(preset.shadows || 512, preset.shadows || 512);
     this.sun.shadow.needsUpdate = true;
+    this.relief.setQuality(value, this.renderer.capabilities.maxTextureSize);
     this.scenery.setQuality(value);
     this.cityLights.setQuality(value);
     this.publishCityCoverage();
@@ -1580,6 +1601,7 @@ void main() {
     this.coastMaterial.dispose();
     this.borderMaterial?.dispose();
     this.noise?.dispose();
+    this.relief.dispose();
     this.sea?.geometry.dispose();
     this.sea?.material.dispose();
     this.movementArrows?.dispose();
@@ -1589,7 +1611,9 @@ void main() {
     }
     this.sun.shadow.map?.dispose();
     this.renderer?.dispose();
-    this.renderer?.forceContextLoss();
+    // StrictMode and Fast Refresh can remount onto this same canvas. Only
+    // invalidate the GPU context after the element actually leaves the page.
+    if (!this.canvas.isConnected) this.renderer?.forceContextLoss();
     delete this.canvas.dataset.ready;
   }
 }

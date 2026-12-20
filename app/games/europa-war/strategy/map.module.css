@@ -1,5 +1,5 @@
 .atlas {
-  background: #3b506b;
+  background: #050b19;
   isolation: isolate;
   overflow: hidden;
 }
@@ -16,20 +16,20 @@
     serif;
   text-anchor: middle;
   letter-spacing: 3px;
-  fill: #a9b9d0;
-  opacity: 0.4;
+  fill: #b1d5e0;
+  opacity: 0.76;
   pointer-events: none;
   paint-order: stroke;
   stroke: #0b1930;
   stroke-width: 1.6px;
 }
 .nationName {
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: Georgia, "Times New Roman", serif;
   font-weight: 700;
-  fill: #e5e0d4;
+  fill: #fff2d5;
   paint-order: stroke;
-  stroke: #202433eb;
-  stroke-width: 2px;
+  stroke: #111d27bf;
+  stroke-width: 2.35px;
   stroke-linejoin: round;
   text-shadow: 0 1px 1px #18202e;
 }
@@ -43,9 +43,8 @@
   stroke-linejoin: round;
 }
 .terrainRelief {
-  /* Tone one cached bitmap; avoid an SVG filter for every relief feature. */
-  filter: grayscale(1) contrast(0.75) brightness(1.2);
-  mix-blend-mode: multiply;
+  /* A single baked relief sheet. Mid-grey leaves political colours intact. */
+  mix-blend-mode: overlay;
 }
 .theaterOrders {
   position: absolute;
@@ -99,7 +98,7 @@
   stroke-width: 2;
 }
 .selectedArmy > [data-counter-face] {
-  fill: #405b3a;
+  fill: url(#counter-chosen);
 }
 .airCounter,
 .seaCounter {

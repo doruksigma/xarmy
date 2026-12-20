@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="560" viewBox="0 0 400 560" fill="none">
+  <defs>
+    <pattern id="grid" patternUnits="userSpaceOnUse" width="52" height="52">
+      <path d="M26 19V33M19 26H33" stroke="#feefd3" opacity=".33"/>
+      <path d="M0 26H52M26 0V52" stroke="#feefd3" opacity=".1"/>
+    </pattern>
+    <marker id="point" markerWidth="7" markerHeight="7" refX="4" refY="3.5" orient="auto"><path fill="#ffe29f" d="M0 0L7 3.5L0 7L1.8 3.5Z"/></marker>
+  </defs>
+  <path d="M0 0H400V560H0Z" fill="url(#grid)"/>
+  <g transform="rotate(-12 200 280)" stroke="#fff1bd">
+    <g transform="translate(211 243)" opacity=".78">
+      <circle r="132" opacity=".3"/>
+      <circle r="115" stroke-dasharray="1 5.02" stroke-width="4"/>
+      <circle r="96" stroke-dasharray="100 5 8 5"/>
+      <circle r="73" opacity=".45"/>
+      <circle r="24"/>
+      <circle r="6" stroke-width="3"/>
+      <path d="M0-146V-18M0 18V146M-146 0H-18M18 0H146" opacity=".65"/>
+    </g>
+    <g stroke-width="3" stroke="#ffe29f">
+      <path stroke-dasharray="9 5" marker-end="url(#point)" d="M78 467Q165 446 162 380T195 278"/>
+      <path stroke-dasharray="9 5" marker-end="url(#point)" d="M7 121Q62 180 115 185T176 226"/>
+      <circle cx="78" cy="467" r="10" fill="#163856"/>
+      <circle cx="7" cy="121" r="10" fill="#163856"/>
+    </g>
+  </g>
+</svg>

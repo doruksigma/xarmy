@@ -25,12 +25,39 @@ function createShade() {
   return new CanvasTexture(canvas)
 }
 
+// One blurred silhouette projects the pair onto the relief. Bake in
+// aircraft-local coordinates once and steer it with the formation.
+function airShadow() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 256
+  const c = canvas.getContext('2d')!
+  c.filter = 'blur(5px)'
+  c.fillStyle = '#ffffff'
+  function silhouette(x: number, y: number, size: number) {
+    for (const [z, w, d] of [
+      [-0.08, 0.11, 0.51],
+      [0.08, 0.69, 0.145],
+      [-0.405, 0.258, 0.09],
+    ]) {
+      c.beginPath()
+      c.ellipse(x, y + z * size, w * size, d * size, 0, 0, Math.PI * 2)
+      c.fill()
+    }
+  }
+  silhouette(160, 171, 106)
+  silhouette(91, 79, 64)
+  return new CanvasTexture(canvas)
+}
+
 // A diorama built with the playable models. Keep the characters in the
 // open portion of the atlas as the menu changes from a column to a drawer.
 export function Parade({ v, country }: { v: View; country: string }) {
   const cast = useRef<Group>(null)
   const flight = useRef<Group>(null)
   const shadow = useMemo(createShade, [])
+  const planes = useRef<Group>(null)
+  const silhouette = useMemo(airShadow, [])
+  useEffect(() => () => silhouette.dispose(), [silhouette])
   useEffect(() => () => shadow.dispose(), [shadow])
   useFrame(({ clock }) => {
     if (!cast.current || !flight.current) return
@@ -49,6 +76,14 @@ export function Parade({ v, country }: { v: View; country: string }) {
     )
     wing.rotation.y = Math.atan2(Math.cos(time) * 6.8, -Math.sin(time) * 1.63)
     wing.rotation.z = 0.16 * Math.sin(time)
+    if (planes.current) {
+      planes.current.position.set(
+        wing.position.x + wing.position.y * 0.74,
+        0.028,
+        wing.position.z - wing.position.y * 0.43,
+      )
+      planes.current.rotation.y = wing.rotation.y
+    }
   })
   return (
     <group ref={cast} position={[58, GROUND + 0.035, 55.5]}>
@@ -86,6 +121,12 @@ export function Parade({ v, country }: { v: View; country: string }) {
         rotation={[0, -0.57, 0]}
         hero
       />
+      <group ref={planes}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-1.18, 0, -1.59]} renderOrder={7}>
+          <planeGeometry args={[9.46, 9.46]} />
+          <meshBasicMaterial color="#1c2a42" map={silhouette} transparent depthWrite={false} opacity={0.29} />
+        </mesh>
+      </group>
       <group ref={flight}>
         <Model kind="fighter" country="uk" rotation={[0, 0, -0.29]} scale={3.92} hero moving />
         <Model
