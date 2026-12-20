@@ -1,10 +1,12 @@
 import Link from "next/link";
 import styles from "./home.module.css";
 
-type ArtworkKind = "battle" | "chess" | "europa" | "hide" | "front";
+type ArtworkKind = "battle" | "chess" | "europa" | "hide" | "front" | "ballfront";
 
-// Original, lightweight vector artwork; playable renderers load on game routes.
+// Only the game routes load playable renderers.
 function Artwork({ kind }: { kind: ArtworkKind }) {
+  if (kind === "ballfront")
+    return <div className={styles.ballfrontArtwork} aria-hidden="true" />;
   if (kind === "front")
     return (
       <div className={styles.frontArtwork} aria-hidden="true">
@@ -327,6 +329,16 @@ const games = [
     tags: ["Her şehirde üretim", "Oda koduyla oyna", "Yerel kayıt"],
     action: "Cepheye git",
   },
+  {
+    id: "ballfront" as const,
+    href: "/games/ballfront",
+    eyebrow: "GERÇEK ZAMANLI STRATEJİ · 3D",
+    name: "Ballfront 1936",
+    description:
+      "35 ülkeden birini seç. Sınırlarını savun, müttefikler bul ve kara, hava, deniz kuvvetlerinle Avrupa’da ilerle.",
+    tags: ["3D Avrupa haritası", "Diplomasi", "10 birlik türü"],
+    action: "Sefere başla",
+  },
 ];
 
 export default function HomePage() {
@@ -356,7 +368,7 @@ export default function HomePage() {
             X
           </span>
           <span>
-            Beş farklı deneyim.
+            Altı farklı deneyim.
             <br />
             <strong>Tek bir arena.</strong>
           </span>
@@ -369,12 +381,12 @@ export default function HomePage() {
       >
         <div className={styles.collectionHeading}>
           <h2 id="collection-title">Oyunlar</h2>
-          <span>01 — 05</span>
+          <span>01 — {String(games.length).padStart(2, "0")}</span>
         </div>
         <div className={styles.grid}>
           {games.map((game) => (
             <Link
-              prefetch={game.id === "front" ? false : undefined}
+              prefetch={game.id === "front" || game.id === "ballfront" ? false : undefined}
               key={game.id}
               href={game.href}
               className={`${styles.card} ${styles[game.id]}`}

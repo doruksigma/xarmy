@@ -1,0 +1,387 @@
+import { nation, regions, nations } from '../atlas'
+import { localBattles } from './battles'
+import { stats } from '../balance'
+import { flagURL } from '../Models'
+import { isLand, type Pose } from './spacing'
+import { groundSpeed } from '../ground-front'
+import { gateway, travelTime } from '../ground-routes'
+import type { Point, SceneProps, Entity, Kind } from '../contract'
+import { GROUND, locate, type View } from './camera'
+
+export type Hit = Point & { id: number; radius: number; region: number }
+const cityRegions = regions
+  .filter((r) => r.city || r.capital)
+  .sort((a, b) => Number(!!b.capital) - Number(!!a.capital))
+const flags = new Map<string, HTMLImageElement>()
+const glyph: Record<Kind, string> = {
+  infantry: '×',
+  motor: '»',
+  artillery: '●',
+  tank: '▰',
+  heavy: '▣',
+  bomber: '✈',
+  fighter: '✈',
+  destroyer: '◆',
+  battleship: '⚓',
+  submarine: '⌁',
+}
+const labelPositions = nations
+  .map((n) => {
+    // Keep the initial name over the mainland, not between overseas
+    // territories. A capital's connected component covers its home region.
+    const connected = new Set([n.capital])
+    for (const i of connected)
+      for (const j of regions[i].neighbors) {
+        if (regions[j].home === n.id) connected.add(j)
+      }
+    const r = [...connected].map((i) => regions[i])
+    const base = regions[n.capital]
+    const x = r.reduce((s, p) => s + p.x, 0) / r.length,
+      y = r.reduce((s, p) => s + p.y, 0) / r.length
+    const score = (p: Point) => Math.hypot(p.x - x, p.y - y) + Math.hypot(p.x - base.x, p.y - base.y) * 0.27
+    const best = r.sort((a, b) => score(a) - score(b))[0] ?? base
+    return { id: n.id, r: best, count: r.length }
+  })
+  .sort((a, b) => b.count - a.count)
+function flagFor(country: string) {
+  if (!flags.has(country)) {
+    const image = new Image()
+    image.src = flagURL(country)
+    flags.set(country, image)
+  }
+  return flags.get(country)!
+}
+type C = CanvasRenderingContext2D
+const battleCache = new WeakMap<
+  NonNullable<SceneProps['game']>,
+  { seat: string; shares: Map<number, number> }
+>()
+function drawFlag(ctx: C, country: string, x: number, y: number, w: number) {
+  if (!nation[country]) return
+  const pic = flagFor(country)
+  if (!pic.complete || !pic.naturalWidth) return
+  ctx.fillStyle = '#132437'
+  ctx.fillRect(x - 1, y - 1, w + 2, w * 0.64 + 2)
+  ctx.drawImage(pic, x, y, w, w * 0.64)
+}
+function title(c: C, x: number, y: number, label: string, color: string, size: number) {
+  c.font = 'bold ' + size + 'px Barlow, sans-serif'
+  c.lineWidth = 3
+  c.strokeStyle = '#172c40d9'
+  c.strokeText(label, x, y)
+  c.fillStyle = color
+  c.fillText(label, x, y)
+}
+function marker(c: C, p: Point, text: string, green = false) {
+  c.font = '700 12px Barlow, sans-serif'
+  const w = c.measureText(text).width + 16
+  c.fillStyle = green ? '#0e4937ed' : '#152236eb'
+  c.beginPath()
+  c.roundRect(p.x - w / 2, p.y - 9, w, 19, 5)
+  c.fill()
+  c.fillStyle = green ? '#aaffc9' : '#ffda74'
+  c.fillText(text, p.x, p.y)
+}
+function route(c: C, v: View, path: Entity, clock: number, airborne: boolean, eta?: number) {
+  const points = [locate(path.x, path.y, v)]
+  let from = path.region
+  for (const id of path.path) {
+    const p = airborne ? regions[id] : gateway(path, from, id)
+    if (p) points.push(locate(p.x, p.y, v))
+    from = id
+  }
+  if (path.tx !== undefined && path.ty !== undefined) points.push(locate(path.tx, path.ty, v))
+  if (points.length < 2) return
+  c.save()
+  c.beginPath()
+  c.moveTo(points[0].x, points[0].y)
+  for (const p of points.slice(1)) c.lineTo(p.x, p.y)
+  c.strokeStyle = '#273044bc'
+  c.lineWidth = 5
+  c.stroke()
+  c.strokeStyle = '#ffdf61'
+  c.setLineDash([9, 6])
+  c.lineDashOffset = -clock * 23
+  c.lineWidth = 2.8
+  c.stroke()
+  c.setLineDash([])
+  const b = points[points.length - 1]
+  let a = points[0]
+  for (let i = points.length - 2; i >= 0; i--)
+    if (Math.hypot(b.x - points[i].x, b.y - points[i].y) > 4) {
+      a = points[i]
+      break
+    }
+  c.translate(b.x, b.y)
+  c.rotate(Math.atan2(b.y - a.y, b.x - a.x))
+  c.beginPath()
+  c.moveTo(6, 0)
+  c.lineTo(-9, 6)
+  c.lineTo(-6, 0)
+  c.lineTo(-9, -6)
+  c.closePath()
+  c.fillStyle = '#ffdf61'
+  c.strokeStyle = '#293246'
+  c.lineWidth = 2
+  c.stroke()
+  c.fill()
+  c.restore()
+  if (eta !== undefined && eta > 0) {
+    const text = Math.floor(Math.ceil(eta) / 60) + ':' + String(Math.ceil(eta) % 60).padStart(2, '0')
+    marker(c, { x: b.x, y: b.y - 23 }, text)
+  }
+}
+function bars(c: C, x: number, y: number, progress: number, width: number, hue: string) {
+  c.fillStyle = '#0e1c2fcb'
+  c.fillRect(x - width * 0.5 - 1, y - 1, width + 2, 5)
+  c.fillStyle = hue
+  c.fillRect(x - width * 0.5, y, width * progress, 3)
+}
+const fontTR = (p: SceneProps) => p.lang === 'tr'
+export function paintHUD(
+  el: HTMLCanvasElement,
+  props: SceneProps,
+  v: View,
+  hits: Hit[],
+  poses: Map<number, Pose>,
+  models: Set<number>,
+  clock: number,
+) {
+  const dpr = Math.min(window.devicePixelRatio || 1, props.quality === 0 ? 1 : 1.5)
+  const w = Math.round(v.sw * dpr),
+    h = Math.round(v.sh * dpr)
+  if (el.width !== w || el.height !== h) {
+    el.width = w
+    el.height = h
+  }
+  const c = el.getContext('2d')
+  if (!c) return
+  c.setTransform(dpr, 0, 0, dpr, 0, 0)
+  c.clearRect(0, 0, v.sw, v.sh)
+  c.textAlign = 'center'
+  c.textBaseline = 'middle'
+  c.lineJoin = 'round'
+  c.lineCap = 'round'
+  const g = props.game,
+    z = v.zoom
+  const occupiedCities = new Map<number, number>()
+  for (const p of poses.values()) {
+    const id = p.entity.region
+    if (regions[id].city && isLand(p.entity))
+      occupiedCities.set(id, Math.max(occupiedCities.get(id) ?? 0, p.screen.y + p.radius + 6))
+  }
+  const taken = new Set<number>()
+  const onMap = (p: Point, m = 40) => p.x > -m && p.x < v.sw + m && p.y > -m && p.y < v.sh + m
+  if (z < 23 || props.mode === 'select') {
+    for (const { id, r, count } of labelPositions) {
+      const current = g?.provinces[r.id]?.owner ?? id
+      if (current !== id) continue
+      const p = locate(r.x, r.y, v)
+      if (!onMap(p, 1)) continue
+      const selected = id === props.country
+      if (!selected && Math.sqrt(count) * z < Math.min(38, 27 + z * 0.68)) continue
+      const k = Math.floor(p.y / 24) * 1000 + Math.floor(p.x / 64)
+      if (!selected && (taken.has(k) || taken.has(k + 1) || taken.has(k - 1))) continue
+      taken.add(k)
+      const text = nation[id][props.lang].toLocaleUpperCase(fontTR(props) ? 'tr' : 'en')
+      const size = selected ? 16 : Math.max(10, Math.min(16, Math.sqrt(count) * z * 0.13))
+      title(c, p.x, p.y, text, selected ? '#ffed99' : '#fffceb', size)
+      if (selected || (props.mode === 'select' && z > 7)) drawFlag(c, id, p.x - 11, p.y - 27, 22)
+    }
+  }
+  if (z >= 17 || props.mode === 'select')
+    for (const r of cityRegions) {
+      if (!r.capital && z < 26) continue
+      const p = locate(r.x, r.y, v)
+      if (!onMap(p)) continue
+      const province = g?.provinces[r.id],
+        country = province?.owner ?? r.home
+      const occupied = occupiedCities.get(r.id)
+      if (occupied) {
+        const below = Math.max(p.y + z * 0.62, occupied) + 12
+        drawFlag(c, country, p.x - 43, below - 5, 14)
+        title(c, p.x + 10, below, (r.capital ? '★ ' : '') + (r.city || ''), '#fff4b6', 13)
+        continue
+      }
+      const y = p.y - (r.capital ? 0.77 : 0.4) * z * v.lift
+      if (z < 22 && props.mode === 'select') {
+        c.beginPath()
+        c.arc(p.x, p.y, 2.5, 0, Math.PI * 2)
+        c.fillStyle = '#fff2b6'
+        c.fill()
+        continue
+      }
+      if (!r.capital && z < 38 && taken.has(Math.floor(y / 24) * 1000 + Math.floor(p.x / 64))) continue
+      taken.add(Math.floor(y / 24) * 1000 + Math.floor(p.x / 64))
+      c.strokeStyle = '#2b3748'
+      c.lineWidth = 1.8
+      c.beginPath()
+      c.moveTo(p.x, y - 19)
+      c.lineTo(p.x, y)
+      c.stroke()
+      drawFlag(c, country, p.x + 1, y - 20, r.capital ? 17 : 13)
+      title(
+        c,
+        p.x,
+        p.y + 12,
+        (r.capital ? '★ ' : '') + (r.city || nation[r.home]?.[props.lang] || ''),
+        r.capital ? '#fff4b6' : '#ffffff',
+        r.capital ? 13 : 11,
+      )
+      if (z > 35 && g && province?.visible !== false) {
+        const f = province?.build
+        if (f) {
+          const tags = [
+            f.airfield ? '✈' : '',
+            f.port ? '⚓' : '',
+            f.armor ? '▰' : '',
+            f.factory ? '⚙' : '',
+          ].filter(Boolean)
+          if (tags.length) title(c, p.x, p.y + 26, tags.join(' '), '#ffffff', 11)
+        }
+      }
+    }
+  hits.length = 0
+  if (!g) return
+  const ids = new Set(props.unitIds ?? [])
+  let paths = 0
+  if (ids.size) {
+    const leaders = new Map(g.commanders.map((a) => [a.id, a]))
+    for (const pose of poses.values()) {
+      if (!pose.members.some((u) => ids.has(u.id))) continue
+      const u = pose.entity
+      const estimate = isLand(u) ? travelTime(u, groundSpeed(leaders.get(u.commander ?? -1), u)) : undefined
+      if (paths++ < 18) route(c, v, u, clock, !isLand(u), estimate)
+    }
+  }
+  for (const [key, p] of poses) {
+    const u = p.entity,
+      ground = isLand(u),
+      own = u.owner === props.country
+    if (!onMap(p.screen, 100)) continue
+    const chosen = own && p.members.some((m) => ids.has(m.id))
+    const { x, y } = p.screen,
+      r = p.radius,
+      size = 2 * r
+    const actual = models.has(key)
+    if (chosen) {
+      c.beginPath()
+      c.arc(x, y, r + 2, 0, Math.PI * 2)
+      c.strokeStyle = '#57380b'
+      c.lineWidth = 4
+      c.stroke()
+      c.strokeStyle = '#ffed69'
+      c.lineWidth = 2.4
+      c.stroke()
+    }
+    if (own) hits.push({ id: u.id, x, y, radius: r + 1, region: u.region })
+    if (!actual) {
+      c.save()
+      c.beginPath()
+      c.arc(x, y, r, 0, Math.PI * 2)
+      c.fillStyle = nation[u.owner]?.color ?? '#ffffff'
+      c.fill()
+      if (ground) {
+        const flag = flagFor(u.owner)
+        c.save()
+        c.clip()
+        if (flag.complete && flag.naturalWidth) c.drawImage(flag, x - r * 1.35, y - r, r * 2.7, r * 2)
+        c.restore()
+      }
+      c.strokeStyle = '#172233'
+      c.lineWidth = r < 4 ? 1 : 1.6
+      c.stroke()
+      if (!ground) title(c, x, y + 0.25, glyph[u.kind], '#ffe66c', 10)
+      c.restore()
+    }
+    // All ground types use the same national miniature. A small insignia
+    // distinguishes their role even when two adjacent balls have the same flag.
+    if (ground && r >= 5 && u.kind !== 'infantry') {
+      const d = Math.min(10, Math.max(5, r * 0.45)),
+        a = x + r * 0.68,
+        b = y + r * 0.65
+      c.beginPath()
+      c.arc(a, b, d, 0, Math.PI * 2)
+      c.fillStyle = '#122539'
+      c.fill()
+      c.strokeStyle = u.kind === 'artillery' ? '#ffab64' : u.kind === 'motor' ? '#78dfeb' : '#ffdf73'
+      c.lineWidth = 1.2
+      c.stroke()
+      c.fillStyle = '#fff'
+      c.font = 'bold ' + Math.round(d * 1.6) + 'px sans-serif'
+      c.fillText(u.kind === 'artillery' ? '✛' : glyph[u.kind], a, b)
+    }
+    if (p.members.length > 1) {
+      const n = String(p.members.length)
+      const h = r > 17 ? 16 : 13,
+        w = Math.max(h, 5 + n.length * 7)
+      const a = x + r * 0.67,
+        b = y - r * 0.66
+      c.beginPath()
+      c.roundRect(a - w / 2, b - h / 2, w, h, h * 0.4)
+      c.fillStyle = '#ffdb73'
+      c.fill()
+      c.strokeStyle = '#182238'
+      c.lineWidth = 1.6
+      c.stroke()
+      c.font = 'bold ' + (h - 2) + 'px Barlow, sans-serif'
+      c.fillStyle = '#101c2d'
+      c.fillText(n, a, b)
+      if (own) hits.push({ id: u.id, x: a, y: b, radius: h * 0.5, region: u.region })
+    }
+    const hp =
+      p.members.reduce((sum, m) => sum + m.hp, 0) / p.members.reduce((sum, m) => sum + stats[m.kind].hp, 0)
+    if (hp < 0.995 || chosen)
+      bars(
+        c,
+        x,
+        y - r - 6,
+        Math.min(1, hp),
+        Math.max(13, Math.min(42, size)),
+        hp < 0.35 ? '#fd5343' : '#7bee8b',
+      )
+    if (p.members.some((m) => m.supplied === false)) title(c, x - r * 0.76, y - r * 0.8, '!', '#ff995a', 15)
+  }
+  for (let i = 0; i < g.provinces.length; i++) {
+    const province = g.provinces[i]
+    if (!province.capture && !province.estimated) continue
+    const r = regions[i],
+      p = locate(r.x, r.y, v, GROUND)
+    if (!onMap(p)) continue
+    if (province.capture) {
+      marker(
+        c,
+        { x: p.x, y: p.y + 35 },
+        Math.floor(province.capture) + '%',
+        province.attacker === props.country,
+      )
+      bars(c, p.x, p.y + 46, Math.min(1, province.capture / 100), 41, '#ffd156')
+    } else if (province.estimated && z > 17 && province.visible === false) {
+      title(c, p.x, p.y, '≈' + province.estimated + ' ?', '#dbc4b8', 12)
+    }
+  }
+  let battles = battleCache.get(g)
+  if (!battles || battles.seat !== props.country) {
+    battles = { seat: props.country, shares: localBattles(g, props.country) }
+    battleCache.set(g, battles)
+  }
+  for (const [id, strength] of battles.shares) {
+    const r = regions[id],
+      point = locate(r.x, r.y, v)
+    if (!onMap(point)) continue
+    const y = point.y + (z > 20 ? 38 : 20)
+    marker(c, { x: point.x, y }, '⚔ ' + strength + '%', strength >= 50)
+    c.fillStyle = '#dd5248'
+    c.fillRect(point.x - 24, y + 10, 48, 5)
+    c.fillStyle = '#64e9a7'
+    c.fillRect(point.x - 24, y + 10, (48 * strength) / 100, 5)
+  }
+  for (const s of g.shots.slice(-42)) {
+    const age = g.elapsed - s.time
+    if (age < 0 || age > 1.4) continue
+    const p = locate(s.to.x, s.to.y, v, GROUND + 0.54)
+    c.globalAlpha = Math.max(0, 1 - age * 0.72)
+    title(c, p.x, p.y - 11 - age * 24, '−' + Math.round(s.damage), '#ffbd69', 14)
+  }
+  c.globalAlpha = 1
+}

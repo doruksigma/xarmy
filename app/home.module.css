@@ -312,6 +312,13 @@
 .front {
   --accent: #9ed8fc;
 }
+.ballfront {
+  --accent: #ffd274;
+}
+.ballfrontArtwork {
+  height: 100%;
+  background: #293e49 url("/games/ballfront-1936.jpg") center / cover no-repeat;
+}
 .frontArtwork {
   position: relative;
   height: 100%;

@@ -1,0 +1,328 @@
+import { useState } from 'react'
+import {
+  Anchor,
+  Castle,
+  Factory,
+  Fuel,
+  Coins,
+  Users,
+  Timer,
+  MapPin,
+  Plane,
+  Shield,
+  Crosshair,
+  Wrench,
+} from 'lucide-react'
+import { nation, regions } from './atlas'
+import { stats } from './balance'
+import { buildings, kinds, techs } from './contract'
+import type { Building, Kind, Tech } from './contract'
+import {
+  buildingCost,
+  jobState,
+  maxBatch,
+  maxQueue,
+  productionDuration,
+  researchCost,
+  researchDuration,
+} from './economy'
+import { label, tr } from './labels'
+import type { EconomyProps } from './panels'
+import { send } from './store'
+
+const symbols = {
+  barracks: Shield,
+  armor: Wrench,
+  factory: Factory,
+  port: Anchor,
+  airfield: Plane,
+  fort: Castle,
+}
+const technology = {
+  infantry: Shield,
+  armor: Wrench,
+  artillery: Crosshair,
+  air: Plane,
+  navy: Anchor,
+  industry: Factory,
+  supply: Fuel,
+}
+
+export default function Economy({ game: g, country, selected, focus, select, lang, mode }: EconomyProps) {
+  const t = tr(lang)
+  const [kind, change] = useState<Kind>('infantry')
+  const [qty, amount] = useState(1)
+  const c = g.countries[country],
+    research = c.research
+  const [coin, people, oil] = [t('Para', 'Money'), t('İnsan gücü', 'Manpower'), t('Petrol', 'Oil')]
+  const trTech = (tech: Tech) => (tech === 'armor' ? t('Tank', 'Tanks') : label(tech, lang))
+  const techBonus = (tech: Tech) =>
+    tech === 'supply'
+      ? t('Kuşatmada daha az moral kaybı', 'Slower morale loss when isolated')
+      : tech === 'industry'
+        ? t('Daha fazla gelir ve üretim hızı', 'Increased income and faster production')
+        : t('Daha güçlü saldırı ve savunma', 'Stronger attack and defense')
+  const disabled = c.fallen || !!g.winners
+  const time = (n: number) => Math.ceil(n) + t(' sn', 's')
+  const progress = (duration: number, remaining: number) => (
+    <progress
+      style={{ width: '100%', accentColor: '#f1c461', height: 6 }}
+      max={duration}
+      value={Math.max(0, duration - remaining)}
+    />
+  )
+  if (mode === 'tech')
+    return (
+      <div className="stack">
+        {research && (
+          <div className="gold">
+            {trTech(research.tech)} · {time(research.remaining)}
+            {progress(research.duration, research.remaining)}
+          </div>
+        )}
+        {techs.map((tech) => {
+          const level = c.tech[tech],
+            price = researchCost(level),
+            Icon = technology[tech]
+          return (
+            <div key={tech}>
+              <div className="row">
+                <Icon size={17} />
+                <b style={{ flex: 1 }}>
+                  {trTech(tech)} · {level}/5
+                </b>
+                {level < 5 && (
+                  <button
+                    disabled={disabled || !!research || c.money < price}
+                    aria-label={t('Araştır ', 'Research ') + trTech(tech)}
+                    onClick={() => send({ type: 'research', tech })}
+                  >
+                    <Coins size={14} /> {price}
+                  </button>
+                )}
+              </div>
+              <div className="note">
+                {techBonus(tech)}
+                {level < 5 && ' · ' + time(researchDuration(level))}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    )
+
+  const title = (id: number) => regions[id].city ?? label(regions[id].terrain, lang) + ' #' + (id + 1)
+  const own = regions.filter((r) => g.provinces[r.id].owner === country)
+  const unit = stats[kind]
+  const possible = mode === 'produce' ? own.filter((r) => !!g.provinces[r.id].build[unit.building]) : own
+  const here =
+    possible.find((r) => r.id === selected) ??
+    possible.find((r) => r.id === nation[country].capital) ??
+    possible[0]
+  const site = here && g.provinces[here.id]
+  const duration = here ? productionDuration(g, country, here.id, kind) : 0
+  const low = c.money < unit.cost * qty || c.people < unit.people * qty || c.oil < unit.oil * qty
+  const blocked = !site || !!site.attacker || disabled
+  function pick(id: number) {
+    select(id)
+    focus(id)
+  }
+  function choose(next: Kind) {
+    change(next)
+    const options = own.filter((r) => g.provinces[r.id].build[stats[next].building])
+    if (options.length && !options.some((r) => r.id === selected))
+      pick((options.find((r) => r.capital) ?? options[0]).id)
+  }
+  const benefit = (b: Building) =>
+    b === 'fort'
+      ? t('Savunma ve işgal direnci', 'Defense and occupation resistance')
+      : b === 'factory'
+        ? t('Günlük gelir +17', 'Daily income +17')
+        : b === 'port'
+          ? t('Gemiler, nakliye ve ikmal', 'Ships, transport and supply')
+          : kinds
+              .filter((k) => stats[k].building === b)
+              .map((k) => label(k, lang))
+              .join(', ')
+  const unitHint: Record<Kind, string> = {
+    infantry: t(
+      'Ucuz savunma, açık alanda zırha karşı zayıf.',
+      'Affordable defense. Vulnerable to armor in the open.',
+    ),
+    motor: t('Hızlı takviye, hafif zırh.', 'Rapid reinforcement, light armor.'),
+    tank: t('Ovada güçlü, dağlarda yavaş.', 'Strong on plains, slower in hills.'),
+    heavy: t('Geçitlerde dayanıklı, yavaş hareket eder.', 'Holds passes, moves slowly.'),
+    artillery: t('Uzak ateş desteği, yakında savunmasız.', 'Ranged fire support, vulnerable up close.'),
+    fighter: t('Önleme ve refakat, sınırlı menzil.', 'Interception and escort, limited reach.'),
+    bomber: t(
+      'Bina ve kara hedefleri, avcılara karşı zayıf.',
+      'Attacks ground targets, vulnerable to fighters.',
+    ),
+    destroyer: t('Hızlı denizaltı avcısı, hafif zırhlı.', 'Fast submarine hunter with light armor.'),
+    battleship: t('Güçlü kıyı ateşi, yavaş ve pahalı.', 'Heavy coastal guns, slow and costly.'),
+    submarine: t('Gizli baskın, muhriplere karşı zayıf.', 'Stealth raids, vulnerable to destroyers.'),
+  }
+  const finish = new Map<string, number>()
+  return (
+    <div className="stack">
+      {mode === 'build' && !here && (
+        <div className="note">
+          {t('İnşaat için kontrol ettiğin bir bölge gerekli.', 'You need a controlled province to build.')}
+        </div>
+      )}
+      {mode === 'produce' && (
+        <select
+          aria-label={t('Birlik türü', 'Unit type')}
+          value={kind}
+          onChange={(e) => choose(e.target.value as Kind)}
+        >
+          {kinds.map((k) => (
+            <option key={k} value={k}>
+              {label(k, lang)}
+            </option>
+          ))}
+        </select>
+      )}
+      {here && (
+        <div className="row">
+          <select
+            aria-label={t('Bölge', 'Province')}
+            style={{ minWidth: 0, flex: 1 }}
+            value={here.id}
+            onChange={(e) => pick(Number(e.target.value))}
+          >
+            {possible.map((r) => (
+              <option key={r.id} value={r.id}>
+                {title(r.id)}
+                {r.capital ? ' ★' : ''}
+              </option>
+            ))}
+          </select>
+          <button aria-label={t('Haritada göster', 'Show on map')} onClick={() => pick(here.id)}>
+            <MapPin size={16} />
+          </button>
+        </div>
+      )}
+      {site?.attacker && <div className="note">{t('Bölge saldırı altında.', 'Province under attack.')}</div>}
+      {mode === 'build' && here && (
+        <>
+          {buildings.map((building) => {
+            const Icon = symbols[building],
+              level = site.build[building] ?? 0,
+              price = buildingCost(building, level)
+            const inland = building === 'port' && !here.neighbors.some((n) => regions[n].terrain === 'sea')
+            return (
+              <div key={building}>
+                <div className="row">
+                  <Icon size={17} />
+                  <b style={{ flex: 1 }}>
+                    {label(building, lang)} · {level}/5
+                  </b>
+                  {level < 5 && !inland && (
+                    <button
+                      aria-label={
+                        (level ? t('Yükselt ', 'Upgrade ') : t('İnşa et ', 'Build ')) + label(building, lang)
+                      }
+                      disabled={blocked || c.money < price}
+                      onClick={() => send({ type: 'build', building, region: here.id })}
+                    >
+                      <Coins size={14} /> {price}
+                    </button>
+                  )}
+                </div>
+                <div className="note">
+                  {inland ? t('Kıyı bölgesi gerekli', 'Requires a coastal province') : benefit(building)}
+                </div>
+              </div>
+            )
+          })}
+        </>
+      )}
+      {mode === 'produce' && (
+        <>
+          <div className="note">{unitHint[kind]}</div>
+          <div className="line">
+            {t('Can', 'HP')} {unit.hp} · {t('Saldırı', 'ATK')} {unit.attack} · {t('Savunma', 'DEF')}{' '}
+            {unit.defense}
+          </div>
+          {here ? (
+            <>
+              <div className="line">
+                {label(unit.building, lang)} · {site.build[unit.building]}/5
+              </div>
+              <div className="row">
+                <button aria-label={t('Azalt', 'Less')} disabled={qty === 1} onClick={() => amount(qty - 1)}>
+                  −
+                </button>
+                <b style={{ flex: 1, textAlign: 'center' }}>
+                  {qty} × {time(duration)}
+                </b>
+                <button
+                  aria-label={t('Artır', 'More')}
+                  disabled={qty === maxBatch}
+                  onClick={() => amount(qty + 1)}
+                >
+                  +
+                </button>
+              </div>
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <span title={coin}>
+                  <Coins size={14} /> {qty * unit.cost}
+                </span>
+                <span title={people}>
+                  <Users size={14} /> {qty * unit.people}
+                </span>
+                <span title={oil}>
+                  <Fuel size={14} /> {qty * unit.oil}
+                </span>
+                <span>
+                  <Timer size={14} /> {time(qty * duration)}
+                </span>
+              </div>
+              <button
+                className="success"
+                disabled={blocked || low || c.queue.length >= maxQueue}
+                onClick={() => send({ type: 'produce', kind, qty, region: here.id })}
+              >
+                {low
+                  ? t('Kaynaklar yetersiz', 'Insufficient resources')
+                  : c.queue.length >= maxQueue
+                    ? t('Kuyruk dolu', 'Queue full')
+                    : t('Üretime al', 'Queue production')}
+              </button>
+            </>
+          ) : (
+            <div className="note">
+              {t('Önce bu binayı inşa et', 'Build this facility first')} · {label(unit.building, lang)}
+            </div>
+          )}
+          <b className="gold">
+            {t('Üretim kuyruğu', 'Production queue')} · {c.queue.length}/{maxQueue}
+          </b>
+          {c.queue.map((job, index) => {
+            const state = jobState(g, country, job)
+            const line = job.region + ':' + stats[job.kind].building
+            const seconds = (finish.get(line) ?? 0) + job.remaining + (job.qty - 1) * job.duration
+            finish.set(line, seconds)
+            return (
+              <div key={job.region + '-' + index}>
+                <div className="line">
+                  {label(job.kind, lang)} ×{job.qty} · {time(seconds)}
+                </div>
+                <div className="note">
+                  {title(job.region)} ·{' '}
+                  {state === 'active'
+                    ? t('Üretiliyor', 'In progress')
+                    : state === 'blocked'
+                      ? t('Bölgeyi savun veya tesisi yeniden kur', 'Defend the site or rebuild')
+                      : t('Sırada', 'Waiting')}
+                </div>
+                {progress(job.duration, job.remaining)}
+              </div>
+            )
+          })}
+        </>
+      )}
+    </div>
+  )
+}

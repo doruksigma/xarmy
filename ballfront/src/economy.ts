@@ -1,0 +1,220 @@
+import { air, buildings, kinds, sea, techs } from './contract'
+import type { Building, Command, Country, Game, Kind, Production, Unit } from './contract'
+import { regions } from './atlas'
+import { config, stats } from './balance'
+import { seaSpawn } from './navy'
+import { notify } from './diplomacy'
+import { arrive } from './stack-physics'
+import { offset } from './ground-front'
+
+const basicCost: Record<Building, number> = {
+  barracks: 160,
+  armor: 380,
+  factory: 300,
+  fort: 180,
+  airfield: 410,
+  port: 300,
+}
+const payPeriod = config.day
+export const maxQueue = 24
+export const maxBatch = 10
+export const buildingCost = (building: Building, currentLevel: number) =>
+  currentLevel >= 5 ? 0 : Math.round(basicCost[building] * (1 + currentLevel * 0.55))
+export const researchCost = (currentLevel: number) => (currentLevel >= 5 ? 0 : 250 * currentLevel)
+export const researchDuration = (currentLevel: number) => (currentLevel >= 5 ? 0 : 12 + 12 * currentLevel)
+export function productionDuration(g: Game, country: string, region: number, kind: Kind) {
+  const level = g.provinces[region]?.build[stats[kind].building] ?? 1
+  const industry = g.countries[country].tech.industry
+  return Math.ceil(stats[kind].duration / (1 + 0.18 * (level - 1) + 0.08 * (industry - 1)))
+}
+
+// The factory bonus is based on current ownership, even in occupied territory.
+// Landlocked or oil-poor nations still have a small domestic reserve each day.
+type Yield = { money: number; people: number; oil: number }
+function yields(g: Game) {
+  const result: Record<string, Yield> = {}
+  for (const id of Object.keys(g.countries)) result[id] = { money: 65, people: 45, oil: 8 }
+  for (let id = 0; id < g.provinces.length; id++) {
+    const p = g.provinces[id]
+    if (!p.owner) continue
+    const r = regions[id],
+      y = result[p.owner]
+    const factory = p.build.factory ?? 0
+    y.money += 1 + (r.city ? 9 : 0) + 17 * factory
+    y.people += (r.city ? 3 : 0.12) + (p.build.barracks ?? 0)
+    y.oil += (r.oil ? 6 : 0) + factory * 0.5
+  }
+  for (const id of Object.keys(result)) {
+    const y = result[id],
+      c = g.countries[id]
+    if (c.fallen) {
+      y.money = y.oil = y.people = 0
+      continue
+    }
+    y.money = Math.floor(y.money * (1 + (c.tech.industry - 1) * 0.08))
+    y.oil = Math.floor(y.oil)
+    y.people = Math.floor(y.people)
+  }
+  // A puppet sends a share of its income, never a share of existing savings.
+  for (const [id, c] of Object.entries(g.countries))
+    if (c.master && !g.countries[c.master].fallen) {
+      const tax = Math.floor(result[id].money * 0.2)
+      result[id].money -= tax
+      result[c.master].money += tax
+    }
+  return result
+}
+export const income = (g: Game, country: string) => yields(g)[country]
+export function updateIncome(g: Game, collect = false) {
+  for (const [id, y] of Object.entries(yields(g))) {
+    const country = g.countries[id]
+    country.income = y.money
+    if (collect) {
+      country.money += y.money
+      country.people += y.people
+      country.oil += y.oil
+    }
+  }
+}
+
+export function birth(g: Game, country: string, region: number, kind: Kind): Unit {
+  const naval = (sea as readonly Kind[]).includes(kind)
+  const needsBase = naval || (air as readonly Kind[]).includes(kind)
+  const spawn = naval ? seaSpawn(region) : region
+  if (spawn === undefined) throw new Error('No navigable water beside port')
+  const { x, y } = naval ? regions[spawn] : offset(spawn, g.nextId % 15)
+  const u: Unit = {
+    id: g.nextId++,
+    owner: country,
+    kind,
+    region: spawn,
+    x,
+    y,
+    hp: stats[kind].hp,
+    morale: 100,
+    cooldown: 0,
+    path: [],
+    ...(needsBase ? { base: region } : {}),
+  }
+  g.units.push(u)
+  return u
+}
+
+function owned(g: Game, id: string, region: number) {
+  return Number.isSafeInteger(region) && g.provinces[region]?.owner === id && !g.provinces[region].attacker
+}
+
+export function economyAction(g: Game, id: string, cmd: Command): string | null {
+  const c = g.countries[id]
+  switch (cmd.type) {
+    case 'build': {
+      const { building, region } = cmd
+      if (!buildings.includes(building) || !owned(g, id, region)) return 'Güvenli bir bölgeni seç'
+      if (building === 'port' && seaSpawn(region) === undefined) return 'Denize kıyısı olan bir bölge seç'
+      const p = g.provinces[region],
+        level = p.build[building] ?? 0
+      if (level >= 5) return 'En yüksek seviye'
+      const cost = buildingCost(building, level)
+      if (c.money < cost) return 'Para yetersiz'
+      c.money -= cost
+      p.build[building] = level + 1
+      updateIncome(g)
+      return null
+    }
+    case 'produce': {
+      const { kind, qty, region } = cmd
+      if (!kinds.includes(kind) || !Number.isSafeInteger(qty) || qty < 1 || qty > maxBatch)
+        return 'Geçersiz emir'
+      if (!owned(g, id, region)) return 'Güvenli bir bölgeni seç'
+      const { cost, people, oil, building } = stats[kind]
+      if (!g.provinces[region].build[building]) return 'Gerekli bina yok'
+      if (building === 'port' && seaSpawn(region) === undefined) return 'Denize kıyısı olan bir bölge seç'
+      if (c.queue.length >= maxQueue) return 'Üretim kuyruğu dolu'
+      if (c.money < cost * qty || c.people < people * qty || c.oil < oil * qty) return 'Kaynaklar yetersiz'
+      c.money -= cost * qty
+      c.people -= people * qty
+      c.oil -= oil * qty
+      const duration = productionDuration(g, id, region, kind)
+      c.queue.push({ kind, qty, region, duration, remaining: duration })
+      return null
+    }
+    case 'research': {
+      const tech = cmd.tech
+      if (!techs.includes(tech)) return 'Geçersiz emir'
+      if (c.research) return 'Araştırma sürüyor'
+      const level = c.tech[tech]
+      if (level >= 5) return 'En yüksek seviye'
+      const cost = researchCost(level),
+        duration = researchDuration(level)
+      if (c.money < cost) return 'Para yetersiz'
+      c.money -= cost
+      c.research = { tech, remaining: duration, duration }
+      return null
+    }
+    default:
+      return 'Geçersiz emir'
+  }
+}
+
+export function jobState(g: Game, id: string, job: Production): 'active' | 'waiting' | 'blocked' {
+  const region = g.provinces[job.region],
+    facility = stats[job.kind].building
+  if (!region || region.owner !== id || !region.build[facility] || region.attacker) return 'blocked'
+  for (const entry of g.countries[id].queue) {
+    if (entry === job) return 'active'
+    if (entry.region === job.region && stats[entry.kind].building === facility) return 'waiting'
+  }
+  return 'waiting'
+}
+
+function production(g: Game, id: string, c: Country, dt: number) {
+  // Independent lines advance in parallel. A completed batch can pass only
+  // its unused fraction of this tick to the following job at the same site.
+  const budgets = new Map<string, number>(),
+    keep: Production[] = []
+  for (const job of c.queue) {
+    const site = g.provinces[job.region],
+      building = stats[job.kind].building
+    if (site.owner !== id) continue
+    if (!site.build[building] || site.attacker) {
+      keep.push(job)
+      continue
+    }
+    const line = job.region + ':' + building
+    let available = budgets.get(line) ?? dt
+    while (job.qty && available + 1e-7 >= job.remaining) {
+      available = Math.max(0, available - job.remaining)
+      const recruit = birth(g, id, job.region, job.kind)
+      if (g.players[id]) arrive(g, recruit)
+      job.qty--
+      c.stats.produced++
+      job.remaining = job.duration
+    }
+    if (job.qty) {
+      job.remaining -= available
+      keep.push(job)
+      available = 0
+    }
+    budgets.set(line, available)
+  }
+  c.queue = keep
+}
+
+export function stepEconomy(g: Game, dt: number) {
+  const day = Math.floor((g.elapsed + 1e-7) / payPeriod)
+  if (day !== Math.floor((g.elapsed - dt + 1e-7) / payPeriod)) updateIncome(g, true)
+  for (const [id, c] of Object.entries(g.countries)) {
+    if (c.fallen) continue
+    if (c.research) {
+      c.research.remaining -= dt
+      if (c.research.remaining <= 1e-7) {
+        const tech = c.research.tech
+        c.tech[tech]++
+        delete c.research
+        if (tech === 'industry') updateIncome(g)
+        notify(g, 'Araştırma tamamlandı.', 'Research completed.', id)
+      }
+    }
+    if (c.queue.length) production(g, id, c, dt)
+  }
+}

@@ -1,0 +1,281 @@
+import { memo, useId, useRef } from 'react'
+import { Canvas, useFrame } from '@react-three/fiber'
+import type { ThreeElements } from '@react-three/fiber'
+import {
+  CanvasTexture,
+  Color,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  PlaneGeometry,
+} from 'three'
+import type { Kind } from './contract'
+import { asset, ballGeometry, eyes, hat, paint, pi, weapon } from './models/geometry'
+import { extra, vehicle, levelMarks, treads, treadPhases } from './models/vehicles'
+import { flagSkin } from './models/flags'
+export { flagURL } from './models/flags'
+
+export type ModelProps = ThreeElements['group'] & {
+  kind: Kind | 'commander'
+  country: string
+  moving?: boolean
+  firing?: boolean
+  damaged?: boolean
+  aim?: number
+  level?: number
+  detail?: 'high' | 'low'
+  hero?: boolean
+}
+const inks = new Map<string, MeshStandardMaterial>()
+const whiteEyes = new MeshBasicMaterial({ vertexColors: true, toneMapped: false })
+const effectMaterials = new Map<boolean, MeshBasicMaterial>()
+function groundEffect(wake = false) {
+  if (!effectMaterials.has(wake)) {
+    const image = document.createElement('canvas')
+    image.width = image.height = 128
+    const c = image.getContext('2d')!
+    if (wake) {
+      for (const sign of [-1, 1])
+        for (let i = 0; i < 9; i++) {
+          c.strokeStyle = 'rgba(224,252,255,' + (0.62 - i * 0.05) + ')'
+          c.lineWidth = i < 3 ? 3 : 1
+          c.beginPath()
+          c.moveTo(64 + sign * (14 - i), 9)
+          c.bezierCurveTo(64 + sign * 26, 56, 64 + sign * (33 - i), 85, 64 + sign * (59 - i * 4), 125 - i * 4)
+          c.stroke()
+        }
+    } else {
+      const gradient = c.createRadialGradient(64, 64, 0, 64, 64, 64)
+      gradient.addColorStop(0, 'rgba(16,24,29,.68)')
+      gradient.addColorStop(0.45, 'rgba(16,24,29,.50)')
+      gradient.addColorStop(0.8, 'rgba(16,24,29,.12)')
+      gradient.addColorStop(1, 'rgba(16,24,29,0)')
+      c.fillStyle = gradient
+      c.fillRect(0, 0, 128, 128)
+    }
+    effectMaterials.set(
+      wake,
+      new MeshBasicMaterial({
+        transparent: true,
+        map: new CanvasTexture(image),
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    )
+  }
+  return effectMaterials.get(wake)!
+}
+function face(country: string) {
+  if (!inks.has(country)) {
+    const map = flagSkin(country)
+    inks.set(
+      country,
+      new MeshStandardMaterial({
+        map,
+        roughness: 0.59,
+        metalness: 0.015,
+        emissiveMap: map,
+        emissive: new Color(0.16, 0.16, 0.16),
+      }),
+    )
+  }
+  return inks.get(country)!
+}
+const plane = asset('ground', () => new PlaneGeometry())
+const hitting = new MeshBasicMaterial({
+  color: '#ff572a',
+  transparent: true,
+  opacity: 0.38,
+  depthWrite: false,
+})
+const muzzle = new MeshBasicMaterial({ color: '#ffe277', toneMapped: false })
+
+// +Z is the forward direction. The game owns heading and world position,
+// including takeoff height. Animation offsets are local to each mini.
+export const Model = memo(function Model({
+  kind,
+  country,
+  moving = false,
+  firing = false,
+  damaged = false,
+  aim,
+  level = 1,
+  detail = 'high',
+  hero = false,
+  ...props
+}: ModelProps) {
+  const full = hero || detail === 'high'
+  const commander = kind === 'commander',
+    troop = commander || kind === 'infantry'
+  const tank = kind === 'tank' || kind === 'heavy',
+    heavy = kind === 'heavy'
+  const flying = kind === 'fighter' || kind === 'bomber'
+  const ship = kind === 'destroyer' || kind === 'battleship' || kind === 'submarine'
+  const body = useRef<Group>(null),
+    sentry = useRef<Group>(null),
+    gaze = useRef<Group>(null)
+  const spinner = useRef<Group>(null),
+    turret = useRef<Group>(null),
+    barrel = useRef<Group>(null)
+  const tread = useRef<Mesh>(null),
+    wake = useRef<Group>(null),
+    hit = useRef<Group>(null)
+  const phase = (parseInt(useId().replace(/[^0-9a-z]/gi, '') || '0', 36) % 100) * 0.132
+  const needsReset = useRef(false)
+  useFrame(({ clock }, dt) => {
+    if (!body.current) return
+    const active = full || moving || damaged || firing || ship || Boolean(aim)
+    if (!active && !needsReset.current) return
+    needsReset.current = active
+    const t = clock.elapsedTime + phase,
+      step = Math.sin(t * 11),
+      slow = Math.sin(t * 2.2)
+    if (sentry.current) {
+      sentry.current.rotation.y = hero ? Math.sin(t * 0.83) * 0.135 : 0
+      sentry.current.rotation.z = moving ? step * 0.058 : slow * 0.019
+      sentry.current.rotation.x = hero ? (tank ? -0.28 : -0.135) + slow * 0.035 : -0.105
+      if (gaze.current) {
+        gaze.current.scale.y = 0.075 + 0.925 * Math.min(1, Math.abs((t % 4.7) - 2) * 16)
+        gaze.current.rotation.y = 0.06 * Math.sin(t * 1.51)
+      }
+    }
+    if (turret.current) {
+      const d = (aim ?? (hero ? Math.sin(t * 0.54) * 0.16 : 0)) - turret.current.rotation.y
+      turret.current.rotation.y += Math.atan2(Math.sin(d), Math.cos(d)) * Math.min(1, dt * 7)
+    }
+    if (barrel.current) barrel.current.position.z = firing ? -0.057 * Math.abs(step) : 0
+    if (tread.current && moving) tread.current.geometry = treads(heavy, Math.floor(t * 33) % treadPhases)
+    if (spinner.current && (moving || hero))
+      for (const blade of spinner.current.children) blade.rotation.z = t * 29
+    if (wake.current) wake.current.scale.x = 1 + 0.047 * Math.sin(t * 5)
+    if (hit.current) hit.current.visible = damaged && Math.sin(t * 24) > 0.1
+    const bob = troop
+      ? moving
+        ? 0.091 * Math.abs(step)
+        : full
+          ? 0.009 * slow
+          : 0
+      : flying
+        ? moving
+          ? 0.05 * slow
+          : 0
+        : ship
+          ? 0.012 * slow
+          : moving
+            ? 0.009 * Math.sin(t * 32)
+            : 0
+    body.current.position.set(
+      damaged ? 0.018 * Math.cos(t * 46) : 0,
+      bob,
+      firing && !tank ? -0.036 * Math.abs(step) : 0,
+    )
+    body.current.rotation.z = ship ? slow * 0.048 : flying && (hero || moving) ? Math.sin(t * 1.25) * 0.21 : 0
+  })
+  const character = (troop || tank || kind === 'motor') && (
+    <group
+      ref={sentry}
+      position={troop ? [0, 0.43, 0] : tank ? [-0.041, 0.706, -0.051] : [0, 0.613, 0.105]}
+      scale={troop ? 1 : tank ? 0.365 : 0.301}
+    >
+      <mesh geometry={ballGeometry(full)} material={face(country)} castShadow={hero} />
+      <mesh geometry={hat(commander, full)} material={paint} castShadow={hero} />
+      <group ref={gaze} position={[0, 0.017, 0]}>
+        <mesh geometry={eyes(full)} material={whiteEyes} />
+      </group>
+      {troop && level > 1 && <mesh geometry={levelMarks(kind, Math.min(5, level - 1))} material={paint} />}
+      {kind === 'infantry' && (
+        <mesh geometry={weapon(full)} material={paint} position={[0.39, -0.114, 0.162]} />
+      )}
+    </group>
+  )
+  const ranks = Math.min(5, Math.max(0, level - 1))
+  return (
+    <group {...props} dispose={null}>
+      {!flying && !ship && (
+        <mesh
+          geometry={plane}
+          material={groundEffect()}
+          rotation={[-pi / 2, 0, 0]}
+          position={[0.055, 0.008, -0.04]}
+          scale={troop ? [1.39, 1.07, 1] : [1.24, 1.59, 1]}
+          raycast={() => {}}
+        />
+      )}
+      {ship && moving && (
+        <group ref={wake}>
+          <mesh
+            geometry={plane}
+            material={groundEffect(true)}
+            rotation={[-pi / 2, 0, pi]}
+            position={[0, 0.034, -0.631]}
+            scale={[1.27, 1.8, 1]}
+            raycast={() => {}}
+          />
+        </group>
+      )}
+      <group ref={body}>
+        {!troop && (
+          <mesh geometry={vehicle(kind, full)} material={paint} castShadow={hero} receiveShadow={hero} />
+        )}
+        {!tank && character}
+        {tank && (
+          <>
+            {full && <mesh ref={tread} geometry={treads(heavy, 0)} material={paint} />}
+            <group ref={turret}>
+              <mesh geometry={extra('turret', full, heavy)} material={paint} castShadow={hero} />
+              <group ref={barrel}>
+                <mesh geometry={extra('tankCannon', full, heavy)} material={paint} castShadow={hero} />
+                {firing && (
+                  <mesh
+                    geometry={ballGeometry(false)}
+                    material={muzzle}
+                    position={[0.036, 0.485, heavy ? 0.91 : 0.78]}
+                    scale={[0.16, 0.16, 0.34]}
+                  />
+                )}
+              </group>
+              {character}
+            </group>
+          </>
+        )}
+        {flying && (
+          <group ref={spinner}>
+            {(kind === 'fighter' ? [0] : [-0.304, 0.304]).map((x) => (
+              <mesh
+                key={x}
+                geometry={extra('propeller', full)}
+                material={paint}
+                position={[x, 0.217, 0.419]}
+              />
+            ))}
+          </group>
+        )}
+        {!troop && ranks > 0 && <mesh geometry={levelMarks(kind, ranks)} material={paint} />}
+        {damaged && (
+          <group ref={hit}>
+            <mesh geometry={ballGeometry(false)} position={[0, 0.35, 0]} material={hitting} scale={1.21} />
+          </group>
+        )}
+      </group>
+    </group>
+  )
+})
+
+// This small independent portrait remains visible while the map camera moves.
+export const Portrait = memo(function Portrait({ country }: { country: string }) {
+  return (
+    <Canvas
+      frameloop="demand"
+      camera={{ position: [0, 0.76, 2.54], fov: 29, near: 0.1, far: 8 }}
+      dpr={[1, 1.5]}
+      gl={{ antialias: true, alpha: true }}
+      onCreated={({ camera }) => camera.lookAt(0, 0.51, 0)}
+    >
+      <hemisphereLight args={['#fff9ed', '#c7d4eb', 1.8]} />
+      <directionalLight position={[-3, 5, 4]} intensity={2.1} />
+      <directionalLight position={[3, 2, -2]} color="#ffdb89" intensity={2} />
+      <Model country={country} kind="commander" rotation={[0, 0.21, 0]} hero />
+    </Canvas>
+  )
+})

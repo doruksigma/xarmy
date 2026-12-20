@@ -1,0 +1,393 @@
+"""Regenerate src/atlas.json with Python 3.12 and shapely==2.1.2."""
+import json, random, math, re, hashlib, sys
+from collections import defaultdict, Counter
+from pathlib import Path
+import shapely as sh
+from shapely import Polygon, Point, MultiPoint, LineString, box
+from shapely.ops import polygonize, nearest_points, transform
+from shapely.algorithms.polylabel import polylabel
+
+GAME = Path(__file__).resolve().parents[1]
+source_atlas = GAME / 'tools/world-data.json'
+if not source_atlas.exists():
+    source_atlas = GAME.parent / 'app/games/dot-front/world/world-data.json'
+DATA = json.loads(source_atlas.read_text())
+OUT = GAME / 'src/atlas.json'
+W, H, EPS = 145, 100, .001
+FIELD = box(0, 0, W, H)
+RNG = random.Random(19360101)
+COUNTRIES = {c['id']: c for c in DATA['countries']}
+EN = dict(zip(list(COUNTRIES)[:29], ('Turkey|Germany|France|United Kingdom|Italy|Soviet Union|Poland|Czechoslovakia|Yugoslavia|Spain|Portugal|Romania|Hungary|Bulgaria|Greece|Albania|Austria|Switzerland|Belgium|Netherlands|Luxembourg|Denmark|Norway|Sweden|Finland|Estonia|Latvia|Lithuania|Ireland').split('|')))
+EN.update(iceland='Iceland', egypt='Egypt', iran='Iran', iraq='Iraq', transjordan='Transjordan',saudi='Saudi Arabia')
+COLORS = ('df655a 73959d 669ddd e18278 8ebe72 c57968 e494b1 a78fda 67b9bb e8b960 68ad86 eacb71 '
+          'd99474 c0cc6c 81c8e1 ae7067 e2bf96 e67e94 f1c577 e99d5d 9dd9bf e88072 83bcb6 80abdb '
+          'b4cfed 89c8d0 b88898 b8b075 80b56d 8eabc6 d8bc75 b0a361 b2c38a b89677 dfa668').split()
+FLAGS = dict(ussr='☭',germany='🇩🇪',yugoslavia='YU',spain='🇪🇸')
+
+def project(lon, lat):
+    return ((lon + 25) * W / 84, (72 - lat) * H / 44)
+
+def atlas(x, y):
+    return project(x / 1.5 - 180, 85 - y / 2.2)
+
+def polys(geom):
+    if geom.geom_type == 'Polygon':
+        if not geom.is_empty: yield geom
+    elif hasattr(geom, 'geoms'):
+        for part in geom.geoms: yield from polys(part)
+
+def source(code):
+    parts = []
+    # Country SVGs use even-odd fill, including exclaves and lakes.
+    for ring in COUNTRIES[code]['path'].split('Z'):
+        values = list(map(float, re.findall(r'-?[0-9.]+', ring)))
+        coords = [atlas(a,b) for a,b in zip(values[::2], values[1::2])]
+        if len(coords) < 3: continue
+        p = Polygon(coords)
+        if not p.intersects(FIELD): continue
+        parts.extend(polys(p.buffer(0).intersection(FIELD)))
+    result = Polygon()
+    for part in parts: result = result.symmetric_difference(part)
+    return sh.set_precision(result,EPS)
+
+def coastline(file):
+    # Restore Turkish coastal detail simplified in the original game map.
+    raw=Path(file).read_bytes()
+    assert hashlib.sha256(raw).hexdigest()=='3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb'
+    return {f['properties']['ADM0_A3']:transform(project,sh.geometry.shape(f['geometry'])).simplify(.012)
+            for f in json.loads(raw)['features'] if f['properties']['ADM0_A3'] in ('TUR','SYR','GRC','ALB','EGY','ISR','PSX','JOR','SAU','KWT','IRQ','LBN','IRN')}
+
+def outlines(file):
+    raw = {code:source(code) for code in EN}
+    ne=coastline(file)
+    hatay=Polygon([project(x,y) for x,y in [(35.75,36.95),(36.16,36.93),(36.74,36.76),(36.62,36.27),(36.37,35.67),(35.7,35.69)]])
+    raw['turkey']=ne['TUR'].difference(hatay)
+    raw['greece']=ne['GRC']
+    raw['albania']=ne['ALB']
+    raw['france']=raw['france'].difference(box(96,74,119,92)).union(ne['SYR']).union(ne['LBN']).union(ne['TUR'].intersection(hatay))
+    raw['uk']=raw['uk'].difference(box(97,86,130,100)).union(ne['PSX']).union(ne['ISR']).union(ne['KWT'])
+    raw['transjordan']=ne['JOR']
+    raw['iraq']=ne['IRQ']
+    raw['iran']=ne['IRN']
+    raw['saudi']=ne['SAU']
+    raw['egypt']=ne['EGY'].difference(LineString(suez).buffer(.08))
+    # The Petsamo corridor gave Finland access to the Arctic until 1944.
+    petsamo = Polygon([project(x,y) for x,y in [(28.7,68.4),(28.7,69.3),(31.6,70.0),(32.25,69.4),(30.2,68)]])
+    raw['finland']=raw['finland'].union(raw['ussr'].intersection(petsamo))
+    raw['ussr']=raw['ussr'].difference(petsamo)
+    # A small piece of the old Soviet Caucasus path crosses the new coast.
+    raw['ussr']=raw['ussr'].difference(raw['turkey'])
+    # Tiny states are represented inside the surrounding country. The
+    # southern map cutoff omits Riyadh and the Arabian peninsula's interior.
+    for code, owner in {'andorra':'spain','liechtenstein':'switzerland','sanmarino':'italy','vatican':'italy',
+                        'monaco':'france','kuwait':'uk','afghanistan':'iran'}.items():
+        raw[owner] = raw[owner].union(source(code))
+    # Rejoin Subcarpathian Ruthenia's historical land connection, and
+    # eastern Galicia, which are split into slivers in the source outlines.
+    ruthenia = Polygon([(79.1,52.0),(81.5,51.9),(82.8,52.5),(84.8,53.6),(84.7,54.9),
+                        (82.6,54.6),(81.3,53.8),(79.4,53.5)])
+    for k in ['hungary','poland','ussr','romania']: raw[k] = raw[k].difference(ruthenia)
+    raw['czechoslovakia'] = raw['czechoslovakia'].union(ruthenia)
+    galicia = box(84.7,53.25,89.3,55.25)
+    raw['poland'] = raw['poland'].union(raw['ussr'].intersection(galicia))
+    raw['ussr'] = raw['ussr'].difference(galicia)
+    covered = Polygon()
+    shapes = {}
+    for code in sorted(raw,key=lambda c:raw[c].area):
+        geom = raw[code].buffer(.019,quad_segs=1).buffer(-.019,quad_segs=1).difference(covered)
+        parts = [Polygon(p.exterior, [r for r in p.interiors if Polygon(r).area>.12]) for p in polys(geom)
+                 if p.area>.12 or code=='uk' and p.area>.035]
+        geom = sh.set_precision(sh.union_all(parts,grid_size=EPS).difference(covered).intersection(FIELD),EPS)
+        covered = covered.union(geom)
+        shapes[code]=geom
+    # Fill inland seams from the source atlas without closing real straits.
+    for p in polys(FIELD.difference(covered)):
+        if p.area > 1: continue
+        owner = max(shapes,key=lambda k:shapes[k].intersection(p).length)
+        shapes[owner] = shapes[owner].union(p)
+    return {k:sh.set_precision(p,EPS) for k,p in shapes.items()}
+
+def point(p):
+    return {'x':round(p[0],3),'y':round(p[1],3)}
+
+channel = [project(x,y) for x,y in [(26.12,40.01),(26.32,40.08),(26.54,40.28),(26.78,40.45),(27.15,40.55),(27.64,40.71),(28.45,40.8),(28.96,40.928),(29.005,41.022),(29.08,41.218),(29.2,41.47)]]
+suez = [project(x,y) for x,y in [(32.31,31.74),(32.31,30.75),(32.34,30.53),(32.56,30.21),(32.56,29.65)]]
+dardanelles = LineString(channel[:4])
+channel += [(103.37,96.90),(103.158,97.73),(103.047,98.38),(102.86,99.14),(102.75,99.83)]
+channel += suez + [(59.65,18.927),(59.95,18.976),(60.341,19.384),(60.575,19.42),(61.313,19.226)]
+def sites(shapes):
+    # Variable-radius blue-noise sampling, followed by clipped Voronoi
+    # partitioning. City positions provide fixed sites for the major cities.
+    land = sh.union_all(list(shapes.values()),grid_size=EPS)
+    sh.prepare(land)
+    points, cities = [], []
+    bins = defaultdict(list)
+    def place(x,y,r):
+        col,row = int(x/4),int(y/4)
+        for a in range(col-1,col+2):
+            for b in range(row-1,row+2):
+                for u,v in bins[(a,b)]:
+                    if (x-u)**2+(y-v)**2<r*r: return False
+        bins[(col,row)].append((x,y))
+        points.append((x,y))
+        return True
+    for c in sorted(DATA['cities'],key=lambda c:c['id'] != COUNTRIES[c['country']]['capital']):
+        k = c['country']
+        if k not in EN: continue
+        capital = c['id'] == COUNTRIES[k]['capital']
+        p=Point(atlas(c['x'],c['y']))
+        name = c['name']
+        if capital and k=='saudi':
+            p=Point(project(36.57,28.38)); name='Tabuk'
+        if not FIELD.contains(p) or shapes[k].distance(p)>.35: continue
+        if not shapes[k].contains(p):
+            p=nearest_points(shapes[k].buffer(-.07),p)[0]
+        if place(p.x,p.y,.05 if capital else 1.52):
+            cities.append((k,p,name,capital,c['port']))
+    # Denser navigation through the Bosporus, Danish Straits and Gibraltar.
+    for lon,lat in [(28.8,41.07),(28.95,41.2),(28.93,40.93),(28.21,40.71),
+                    (27.18,40.43),(26.53,40.26),(26.24,40.04), (10.9,55.6),(11.25,55.03),
+                    (11.2,55.92),(11.35,56.37),(10.8,56.03),(10.4,57.67),
+                    (-5.45,35.97),(-5.65,35.95),(-5.96,35.82),(-5.35,35.93),(-4.8,36.0)]:
+        p=project(lon,lat)
+        if not land.contains(Point(p)): place(*p,.10)
+    for _ in range(28000):
+        x=RNG.random()*W
+        y=RNG.random()*H
+        onland=sh.contains_xy(land,x,y)
+        dense = 25<x<97 and 25<y<83
+        place(x,y,(1.35 if dense else 1.66) if onland else (2.25 if dense else 3.0))
+    # The narrow Dardanelles and Bosporus each need several explicit
+    # channel turns. Seed a short chain of navigation cells along the water.
+    for p in channel:
+        assert not land.contains(Point(p)),p
+        place(*p,0)
+    return points,cities
+
+def tessellate(shapes):
+    points,cities = sites(shapes)
+    # Node the entire overlay once so a shared edge has exactly identical
+    # coordinates on both its owners, even at triple junctions and shorelines.
+    lines=sh.voronoi_polygons(MultiPoint(points),extend_to=FIELD,only_edges=True)
+    layers = [FIELD.boundary,lines.intersection(FIELD)]+[s.boundary for s in shapes.values()]
+    polygons = list(polygonize(sh.union_all(layers, grid_size=EPS)))
+    keys = list(shapes)
+    geoms = list(shapes.values())
+    lookup = sh.STRtree(geoms)
+    def owner(p):
+        candidates = lookup.query(p.representative_point(),predicate='within')
+        return keys[candidates[0]] if len(candidates) else ''
+    pieces = []
+    for p in polygons:
+        if not p.interiors: pieces.append(p); continue
+        # A sea cell encircling an island must remain navigable on either
+        # side. Split at the island latitude instead of painting over it.
+        for ring in p.interiors:
+            mid=round(Polygon(ring).representative_point().y,3)
+            line=LineString([(0,mid),(W,mid)])
+            layers.append(line.intersection(box(*p.bounds).buffer(.01)))
+    if len(pieces)!=len(polygons):
+        pieces=list(polygonize(sh.union_all(layers,grid_size=EPS)))
+    owners = [owner(p) for p in pieces]
+    # Absorb thin provincial fragments into the neighbor with the longest
+    # common edge. No piece ever crosses a country or coastline to merge.
+    lookup = sh.STRtree(pieces)
+    for i,p in enumerate(pieces):
+        if owners[i] or p.area>.04 or dardanelles.intersects(p) or any(p.covers(Point(c)) for c in channel): continue
+        adj=lookup.query(p,predicate='touches')
+        if all(owners[j] or pieces[j].area<.04 for j in adj):
+            owner_edges=[(p.intersection(pieces[j]).length,owners[j]) for j in adj if owners[j]]
+            if owner_edges:owners[i]=max(owner_edges)[1]
+    parent = list(range(len(pieces)))
+    for i in sorted(parent,key=lambda k:pieces[k].area):
+        p=pieces[i]
+        if p.area >= .58: break
+        if not owners[i] and any(p.covers(Point(c)) for c in channel): continue
+        choices=[]
+        for j in lookup.query(p,predicate='touches'):
+            if owners[i]!=owners[j] or (pieces[j].area,j)<=(p.area,i): continue
+            length = p.intersection(pieces[j]).length
+            if length>.001: choices.append((length,j))
+        if choices: parent[i]=max(choices)[1]
+    groups=defaultdict(list)
+    for i,p in enumerate(pieces):
+        while i!=parent[i]: i=parent[i]
+        groups[i].append(p)
+    result=[]
+    for k,group in groups.items():
+        p = sh.coverage_union_all(group) if len(group)>1 else group[0]
+        candidates = [p] if p.geom_type=='Polygon' and not p.interiors and p.is_valid else group
+        for cell in candidates:
+            if cell.area>.0001: result.append((owners[k],cell))
+    result.sort(key=lambda g: (not g[0],g[0],g[1].centroid.y,g[1].centroid.x))
+    return result,cities
+
+def center(cell):
+    c=cell.centroid
+    if not cell.contains(c) or c.distance(cell.boundary) < .17:
+        c=polylabel(cell,tolerance=.04)
+    if not cell.contains(Point(round(c.x,3),round(c.y,3))):
+        c=cell.representative_point()
+    return point((c.x,c.y))
+
+def terrain(x,y):
+    lon = x*84/W -25
+    lat = 72-y*44/H
+    if lat<33.5 and lon<52: return 'desert'
+    if 41.7<lat<47.3 and 5<lon<14.3 or 42<lat<43.45 and -1<lon<3.25 or 64<lat<68 and 13<lon<19: return 'mountain'
+    if 38<lat<41.1 and 39<lon<46 or 42<lat<43.9 and 41<lon<48: return 'mountain'
+    if 55<lat<65 and 14<lon<31 and RNG.random()<.68: return 'forest'
+    index=math.floor((85-lat)*4.4)*1080+math.floor((lon+180)*3)
+    return ['plain','plain','forest','mountain','desert','plain'][TERRAIN[index]]
+
+TERRAIN = bytearray()
+for t,c in zip(DATA['terrainRuns'][::2],DATA['terrainRuns'][1::2]): TERRAIN.extend([t]*c)
+def rivers(file):
+    raw=Path(file).read_bytes()
+    assert hashlib.sha256(raw).hexdigest()=='f286e0ce978fde999ca2d7a78c764be08542e19b63cded52b05c12d5173ccc51'
+    for feature in json.loads(raw)['features']:
+        if feature['properties']['scalerank']>5 and feature['properties']['name_en'] not in {'Thames','Po','Don','Sakarya','Dniester','Kızılırmak','Kama','Garonne','Rhône','Maritsa','Prut'}: continue
+        g = sh.geometry.shape(feature['geometry'])
+        for segment in sh.get_parts(g):
+            ln=LineString([project(*c[:2]) for c in segment.coords]).intersection(FIELD)
+            for l in sh.get_parts(ln):
+                if l.length>.4: yield l.simplify(.075)
+
+def edges(parts):
+    seen={}
+    grouped=defaultdict(list)
+    for i,(_,p) in enumerate(parts):
+        pts=list(p.exterior.coords)
+        for a,b in zip(pts,pts[1:]):
+            key=(a,b) if a<b else (b,a)
+            if key in seen: grouped[(seen.pop(key),i)].append((a,b))
+            else: seen[key]=i
+    for (a,b),segments in grouped.items():
+        if sum(math.dist(*s) for s in segments)<.006: continue
+        yield a,b,sh.get_parts(sh.line_merge(sh.MultiLineString(segments)))
+
+def connect(parts,regions):
+    borders=[]
+    water=sh.union_all([p for k,p in parts if not k], grid_size=EPS).buffer(.0001)
+    sh.prepare(water)
+    def pos(i): return regions[i]['x'],regions[i]['y']
+    def ocean(i,j): return water.covers(LineString([pos(i),pos(j)]))
+    def link(i,j):
+        if j not in regions[i]['neighbors']: regions[i]['neighbors'].append(j)
+        if i not in regions[j]['neighbors']: regions[j]['neighbors'].append(i)
+    for a,b,segments in edges(parts):
+        if not parts[a][0] and not parts[b][0]:
+            if ocean(a,b): link(a,b)
+            continue
+        link(a,b)
+        for seg in segments:
+            borders.append(dict(a=a,b=b,points=list(map(point,seg.coords))))
+    # Coastal navigation is a visibility graph. Connect around concave bays
+    # using nearby sea centers only when the whole segment stays on water.
+    sea=[i for i,(k,_) in enumerate(parts) if not k]
+    index=sh.STRtree([Point(pos(i)) for i in sea])
+    for i in sea:
+        near=index.query(Point(pos(i)),predicate='dwithin',distance=6)
+        for j in near:
+            if i<sea[j] and ocean(i,sea[j]): link(i,sea[j])
+    # Historically established ferry links, treated as land connectors for
+    # operations within Turkey and Denmark. No ocean neighbor crosses land.
+    def ferry(k,a,b):
+        idx=[i for i,(c,p) in enumerate(parts) if k==c]
+        first,second=[min(idx,key=lambda i:parts[i][1].distance(Point(project(*e)))) for e in [a,b]]
+        if first!=second: link(first,second)
+    ferry('turkey',(28.98,41.02),(29.14,40.98))
+    ferry('turkey',(26.26,40.20),(26.49,40.08))
+    ferry('denmark',(9.71,55.64),(9.93,55.44))
+    ferry('denmark',(10.71,55.30),(11.25,55.27))
+    ferry('egypt',(32.1,30.64),(32.64,30.64))
+    for r in regions: r['neighbors'].sort()
+    return borders
+
+def validate(data):
+    regions, nations = data['regions'], data['nations']
+    assert 1500 <= sum(bool(r['home']) for r in regions) <= 3000
+    assert len(nations) >= 30
+    assert len({n['color'] for n in nations}) == len(nations)
+    caps = {n['id']: n['capital'] for n in nations}
+    for key, cap in caps.items():
+        r = regions[cap]
+        assert r['capital'] and r['city'] and r['home'] == key
+    for i,r in enumerate(regions):
+        assert r['id'] == i and r['neighbors']
+        ring = Polygon([(p['x'],p['y']) for p in r['polygon']])
+        assert ring.is_valid and ring.contains(Point(r['x'],r['y'])),i
+        assert all(i in regions[j]['neighbors'] for j in r['neighbors']), i
+    def reach(start, allow):
+        stack, seen = [start], {start}
+        while stack:
+            for j in regions[stack.pop()]['neighbors']:
+                if j not in seen and allow(regions[j]):
+                    seen.add(j)
+                    stack.append(j)
+        return seen
+    assert len(reach(0, lambda r: True)) == len(regions)
+    turkey = reach(caps['turkey'], lambda r:r['home']=='turkey')
+    assert any(regions[j]['home']=='bulgaria' for i in turkey for j in regions[i]['neighbors'])
+    # Keep port spawn points navigable. Some coves are deliberately dead
+    # ends, so the naval simulation chooses the largest adjacent basin.
+    seas = {}
+    for i,r in enumerate(regions):
+        if not r['home'] and i not in seas:
+            basin = reach(i, lambda t:not t['home'])
+            for j in basin: seas[j] = basin
+    for r in regions:
+        if r.get('port'):
+            assert any(j in seas and len(seas[j]) > 1 for j in r['neighbors']), r['city']
+    coast = {regions[j]['home'] for i in max(seas.values(),key=len) for j in regions[i]['neighbors']}
+    assert {'ireland','egypt','greece','romania','norway','estonia'} <= coast
+
+def write(parts,cities,river_lines):
+    regions=[]
+    waterlines = sh.STRtree(river_lines)
+    for i,(k,p) in enumerate(parts):
+        assert not p.interiors,(k,p.bounds)
+        c=center(p)
+        if not k:
+            for xy in channel:
+                if p.contains(Point(xy)): c=point(xy); break
+        r=dict(id=i,home=k,polygon=list(map(point,list(p.exterior.coords)[:-1])),**c,neighbors=[],terrain=terrain(**c) if k else 'sea')
+        if k:
+            lon=c['x']*84/W-25
+            lat=72-c['y']*44/H
+            # Europe objective excludes colonial holdings, Anatolia and the
+            # Asian Caucasus. An island belongs to its geographic theater.
+            if ((lat >= 35.91 and lon < 26) or (lat >= 42 and lon < 58)
+                or k in ('greece','bulgaria','romania') or k == 'turkey' and lon < 29 and lat >= 40.6):
+                r['europe']=True
+            if len(waterlines.query(p,predicate='crosses')):r['river']=True
+            if any(math.dist(project(*pt),(c['x'],c['y']))<1.75 for pt in [(26,45),(49.8,40.5),(43.6,43.35),(24,49.1),(44.4,35.4),(49.2,31.5),(49,53.3),(9.8,52.8),(19.4,47.2)]): r['oil']=True
+        regions.append(r)
+    borders=connect(parts,regions)
+    capitals={}
+    for k,p,name,cap,port in cities:
+        idx=[i for i,(h,_) in enumerate(parts) if h==k and 'city' not in regions[i]]
+        def dist(i):return parts[i][1].distance(p)+.1*math.dist((p.x,p.y),(regions[i]['x'],regions[i]['y'])) + (.7 if not cap and port and not coastal(i) else 0)
+        def coastal(i): return any(not regions[j]['home'] for j in regions[i]['neighbors'])
+        if not idx:continue
+        i=min(idx,key=dist)
+        if dist(i)>2.5 and not cap:continue
+        regions[i]['city']=name
+        if cap: capitals[k]=i; regions[i]['capital']=True
+        if coastal(i) and (port or cap):regions[i]['port']=True
+    nations=[]
+    for k,color in zip(EN,COLORS,strict=True):
+        c=COUNTRIES[k]
+        nations.append(dict(id=k,tr=c['name'],en=EN[k],flag=FLAGS.get(k,c['flag']),color='#'+color,capital=capitals[k]))
+        coast=[r for r in regions if r['home']==k and any(not regions[j]['home'] for j in r['neighbors'])]
+        if coast and not any('port' in r for r in coast):
+            max(coast,key=lambda r:('city' in r,parts[r['id']][1].area))['port']=True
+    data=dict(width=W,height=H,regions=regions,borders=borders,nations=nations,rivers=[list(map(point,s.coords)) for s in river_lines])
+    validate(data)
+    OUT.write_text(json.dumps(data,ensure_ascii=False,separators=(',',':'))+'\n')
+    print(len(regions),len(borders),Counter(r['terrain'] for r in regions),OUT.stat().st_size)
+
+if __name__=='__main__':
+    shapes=outlines(sys.argv[2])
+    parts,cities=tessellate(shapes)
+    write(parts,cities,list(rivers(sys.argv[1])))

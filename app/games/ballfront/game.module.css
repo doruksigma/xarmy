@@ -1,0 +1,31 @@
+.frame {
+  /* Match the site's closed header, allowing the mobile menu to open over the map. */
+  --header-height: 69px;
+  position: fixed;
+  inset: var(--header-height) 0 0;
+  z-index: 40;
+  display: block;
+  width: 100%;
+  height: calc(100vh - var(--header-height));
+  height: calc(100dvh - var(--header-height));
+  border: 0;
+  background: #0b1827;
+}
+
+@media (min-width: 1024px) {
+  .frame {
+    --header-height: 61px;
+  }
+}
+
+/* Preserve room for the in-game controls on short landscape phones. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .frame {
+    --header-height: 0px;
+    z-index: 60;
+  }
+}
+
+.frame:fullscreen {
+  --header-height: 0px;
+}

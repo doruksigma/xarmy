@@ -1,0 +1,310 @@
+import { useEffect, useMemo } from 'react'
+import { useFrame } from '@react-three/fiber'
+import {
+  BoxGeometry,
+  CircleGeometry,
+  Color,
+  ConeGeometry,
+  DodecahedronGeometry,
+  Group,
+  InstancedMesh,
+  MeshBasicMaterial,
+  MeshLambertMaterial,
+  Object3D,
+  type BufferGeometry,
+} from 'three'
+import { regions, rivers } from '../atlas'
+import type { Game, Point, Region } from '../contract'
+import { GROUND } from './camera'
+
+function inside(p: Point, ring: Point[]) {
+  let ok = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i],
+      b = ring[j]
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) ok = !ok
+  }
+  return ok
+}
+// One object per tile would make even a zoomed-out view prohibitively
+// expensive. Shared meshes batch every seed, with an extra detail pass
+// reserved for close views. Instances don't participate in pointer picking.
+type Form = 'cube' | 'peak' | 'pine' | 'shade' | 'roof' | 'foliage'
+type Item = { x: number; y: number; z: number; w: number; h: number; d: number; c: string; yaw: number }
+const shape: Record<Form, () => BufferGeometry> = {
+  cube: () => new BoxGeometry(),
+  pine: () => new ConeGeometry(0.5, 1, 6),
+  peak: () => new ConeGeometry(0.5, 1, 7),
+  shade: () => new CircleGeometry(0.5, 9).rotateX(-Math.PI / 2),
+  roof: () => new ConeGeometry(0.707, 1, 4).rotateY(Math.PI / 4),
+  foliage: () => new DodecahedronGeometry(0.5, 0),
+}
+function kit() {
+  // Keep batches local so a close view does not submit every tree in Europe.
+  const data = new Map<string, { shape: Form; items: Item[] }>()
+  function part(
+    form: Form,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    c: string,
+    yaw = 0,
+  ) {
+    const cell = form + ':' + Math.floor(x / 26) + ':' + Math.floor(z / 24)
+    let bucket = data.get(cell)
+    if (!bucket) {
+      bucket = { shape: form, items: [] }
+      data.set(cell, bucket)
+    }
+    bucket.items.push({ x, y: y + GROUND, z, w, h, d, c, yaw })
+  }
+  function shade(x: number, z: number, size: number) {
+    part('shade', x + size * 0.095, 0.008, z + 0.09 * size, size, 1, size * 0.83, '#101d30')
+  }
+  function done() {
+    const group = new Group()
+    const obj = new Object3D()
+    for (const { shape: name, items } of data.values()) {
+      const geometry = shape[name]()
+      const material =
+        name === 'shade'
+          ? new MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false })
+          : new MeshLambertMaterial({ flatShading: true })
+      const mesh = new InstancedMesh(geometry, material, items.length)
+      items.forEach((i, j) => {
+        obj.position.set(i.x, i.y, i.z)
+        obj.rotation.set(0, i.yaw, 0)
+        obj.scale.set(i.w, i.h, i.d)
+        obj.updateMatrix()
+        mesh.setMatrixAt(j, obj.matrix)
+        mesh.setColorAt(j, new Color(i.c))
+      })
+      mesh.computeBoundingSphere()
+      group.add(mesh)
+    }
+    return group
+  }
+  return { part, shade, done }
+}
+function free(group: Group) {
+  for (const child of group.children)
+    if (child instanceof InstancedMesh) {
+      child.dispose()
+      child.geometry.dispose()
+      child.material.dispose()
+    }
+}
+
+function decorate(quality: number) {
+  const main = kit(),
+    fine = kit(),
+    hi = quality > 0
+  let seed = 87239
+  const rand = () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+  for (const r of regions) {
+    if (r.terrain === 'sea') continue
+    seed = 43577 + r.id * 593
+    const mountain = r.terrain === 'mountain',
+      forest = r.terrain === 'forest',
+      desert = r.terrain === 'desert'
+    const extent = mountain ? 0.95 : forest ? 0.76 : 0.49
+    const n = mountain ? (hi ? 3 : 2) : forest ? (hi ? 7 : 4) : desert ? 0 : rand() > 0.6 ? 1 : 0
+    for (let i = 0; i < n; i++) {
+      const x = r.x + (rand() - 0.5) * extent * 2,
+        z = r.y + (rand() - 0.5) * extent * 2
+      if (((r.city || r.capital) && Math.hypot(x - r.x, z - r.y) < 0.76) || !inside({ x, y: z }, r.polygon))
+        continue
+      const yaw = rand() * Math.PI
+      const k = i >= 2 && (!forest || i > 3) ? fine : main
+      if (mountain) {
+        const h = 0.43 + 0.91 * rand(),
+          w = h * (1.19 + 0.51 * rand())
+        k.shade(x, z, w * 1.1)
+        k.part('peak', x, h * 0.5, z, w, h, w * 0.88, rand() < 0.6 ? '#89887b' : '#8c8378', yaw)
+        if (h > 0.72) k.part('peak', x, h * 0.805, z, w * 0.404, h * 0.405, w * 0.358, '#fff7df', yaw)
+      } else {
+        const h = 0.27 + rand() * 0.27,
+          w = h * (0.56 + 0.14 * rand())
+        const tone = rand() > 0.6 ? '#33835b' : rand() > 0.5 ? '#245f56' : '#699146'
+        k.shade(x, z, w * 1.47)
+        k.part('cube', x, h * 0.17, z, w * 0.19, h * 0.34, w * 0.19, '#654332')
+        if (forest || rand() > 0.45) {
+          k.part('pine', x, h * 0.53, z, w, h * 0.74, w, tone, yaw)
+          if (hi) fine.part('pine', x, h * 0.8, z, w * 0.82, h * 0.65, w * 0.82, '#508944', yaw)
+        } else k.part('foliage', x, h * 0.62, z, w * 1.25, h * 0.77, w * 1.25, tone, yaw)
+      }
+    }
+    if (!r.city && !r.capital) continue
+    const x = r.x,
+      z = r.y
+    const count = r.capital ? 7 : 3
+    main.shade(x, z, count === 7 ? 1.36 : 0.86)
+    for (let i = 0; i < count; i++) {
+      const t = i * 2.38,
+        rad = Math.sqrt(i) * 0.215
+      const px = x + Math.cos(t) * rad,
+        pz = z + Math.sin(t) * rad
+      const h = (0.19 + rand() * 0.19) * (r.capital ? 1.25 : 0.86),
+        w = 0.15 + 0.09 * rand(),
+        c = rand() < 0.5 ? '#f1d997' : '#fff5d7'
+      const yaw = (rand() - 0.5) * 0.86
+      const k = i > 3 ? fine : main
+      k.part('cube', px, h * 0.5, pz, w, h, w, c, yaw)
+      k.part('roof', px, h + 0.061, pz, w * 1.14, 0.128, w * 1.14, rand() > 0.55 ? '#b44b35' : '#754f44', yaw)
+      if (hi) fine.part('cube', px, h * 0.66, pz + w * 0.505, 0.059, 0.087, 0.015, '#3c4a57')
+    }
+    if (r.capital) {
+      main.part('cube', x - 0.27, 0.34, z - 0.21, 0.2, 0.68, 0.2, '#f1d397')
+      main.part('roof', x - 0.27, 0.845, z - 0.21, 0.23, 0.34, 0.23, '#497679')
+      main.part('cube', x - 0.27, 1.08, z - 0.21, 0.035, 0.22, 0.035, '#ffbf44')
+    }
+  }
+  for (const line of rivers) {
+    for (let i = 2; i < line.length; i += 7) {
+      const p = line[i],
+        q = line[i - 1],
+        a = Math.atan2(q.x - p.x, q.y - p.y)
+      main.part('cube', p.x, 0.047, p.y, 0.38, 0.09, 0.125, '#986341', a)
+      fine.part('cube', p.x, 0.099, p.y, 0.38, 0.023, 0.12, '#fee9bd', a)
+    }
+  }
+  return { main: main.done(), fine: fine.done() }
+}
+
+const eligible = regions.filter((r) => r.city || r.capital || r.port)
+function facilityRows(game?: Game) {
+  const rows: string[] = []
+  if (!game) {
+    for (const r of eligible)
+      if (r.port || r.capital)
+        rows.push([r.id, r.capital ? 1 : 0, 0, 0, r.capital ? 1 : 0, r.port ? 1 : 0, 0].join(','))
+  } else
+    for (const r of regions) {
+      const b = game.provinces[r.id]?.build
+      if (b && (b.factory || b.barracks || b.armor || b.airfield || b.port || b.fort))
+        rows.push(
+          [
+            r.id,
+            b.factory || 0,
+            b.barracks || 0,
+            b.armor || 0,
+            b.airfield || 0,
+            b.port || 0,
+            b.fort || 0,
+          ].join(','),
+        )
+    }
+  return rows.join('/')
+}
+function facilities(key: string) {
+  const { part, shade, done } = kit()
+  const chimneys: Point[] = []
+  for (const row of key ? key.split('/') : []) {
+    const [id, factory, barracks, armor, field, port, fort] = row.split(',').map(Number)
+    const r = regions[id],
+      x = r.x,
+      z = r.y
+    if (port) {
+      const water = r.neighbors.map((i) => regions[i]).find((n) => n.terrain === 'sea')
+      if (water) {
+        const pier = shoreline(r, water),
+          a = Math.atan2(water.x - x, water.y - z)
+        part('cube', pier.x, 0.018, pier.y, 0.19, 0.081, 0.73, '#77503c', a)
+        part('cube', pier.x, 0.13, pier.y, 0.07, 0.25, 0.075, '#f9f4dd')
+        part('cube', pier.x, 0.266, pier.y, 0.075, 0.07, 0.075, '#ae3730')
+      }
+    }
+    if (field) {
+      const fx = x + 0.57
+      part('cube', fx, 0.019, z, 0.23, 0.031, 0.94, '#52616f')
+      for (let i = -2; i <= 2; i++) part('cube', fx, 0.04, z + i * 0.16, 0.018, 0.015, 0.074, '#f5e5c9')
+    }
+    if (factory || armor) {
+      const w = 0.33 + 0.027 * (factory + armor)
+      shade(x - 0.57, z + 0.15, w * 1.3)
+      part('cube', x - 0.57, 0.129, z + 0.15, w, 0.24, 0.28, '#964835')
+      for (let i = 0; i < 3; i++)
+        part('roof', x - 0.57 + ((i - 1) * w) / 3, 0.28, z + 0.15, w * 0.33, 0.11, 0.29, '#636775')
+      part('cube', x - 0.66, 0.24, z + 0.12, 0.086, 0.48, 0.086, '#a95235')
+      part('cube', x - 0.66, 0.42, z + 0.12, 0.095, 0.071, 0.094, '#ffefe4')
+      chimneys.push({ x: x - 0.66, y: z + 0.12 })
+    }
+    if (barracks) part('roof', x + 0.22, 0.1, z - 0.46, 0.3, 0.2, 0.3, '#7d893e')
+    if (fort) {
+      const h = 0.14 + 0.039 * fort
+      for (let i = -1; i <= 1; i++) part('cube', x + i * 0.16, h / 2, z + 0.52, 0.145, h, 0.129, '#818280')
+    }
+  }
+  return { group: done(), chimneys }
+}
+function shoreline(a: Region, b: Region) {
+  let low = 0,
+    high = 1
+  for (let i = 0; i < 12; i++) {
+    const t = (low + high) / 2
+    if (inside({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, a.polygon)) low = t
+    else high = t
+  }
+  return { x: a.x + (b.x - a.x) * low, y: a.y + (b.y - a.y) * low }
+}
+export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
+  const scenery = useMemo(() => decorate(quality), [quality])
+  const key = facilityRows(game)
+  const buildings = useMemo(() => facilities(key), [key])
+  const smoke = useMemo(() => {
+    const mesh = new InstancedMesh(
+      new DodecahedronGeometry(0.5),
+      new MeshBasicMaterial({ color: '#ebe4d9', transparent: true, opacity: 0.56, depthWrite: false }),
+      Math.max(buildings.chimneys.length * 3, 1),
+    )
+    mesh.frustumCulled = false
+    return mesh
+  }, [buildings])
+  useEffect(
+    () => () => {
+      free(scenery.main)
+      free(scenery.fine)
+    },
+    [scenery],
+  )
+  useEffect(
+    () => () => {
+      free(buildings.group)
+      smoke.geometry.dispose()
+      smoke.material.dispose()
+      smoke.dispose()
+    },
+    [buildings, smoke],
+  )
+  const basis = useMemo(() => new Object3D(), [])
+  useFrame(({ clock, camera }) => {
+    scenery.fine.visible = quality > 0 && camera.zoom > 15
+    scenery.main.visible = camera.zoom > 6
+    buildings.group.visible = camera.zoom > 11
+    smoke.visible = quality > 0 && camera.zoom > 20
+    if (!smoke.visible) return
+    let n = 0
+    for (const p of buildings.chimneys)
+      for (let j = 0; j < 3; j++) {
+        const t = (clock.elapsedTime * 0.245 + j / 3 + p.x) % 1
+        basis.position.set(p.x + t * t * 0.42, GROUND + 0.51 + 0.71 * t, p.y)
+        basis.scale.setScalar(0.105 * Math.sin(Math.PI * t))
+        basis.updateMatrix()
+        smoke.setMatrixAt(n++, basis.matrix)
+      }
+    smoke.count = n
+    smoke.instanceMatrix.needsUpdate = true
+  })
+  return (
+    <>
+      <primitive object={scenery.main} />
+      <primitive object={scenery.fine} />
+      <primitive object={buildings.group} />
+      <primitive object={smoke} />
+    </>
+  )
+}
+export { inside }

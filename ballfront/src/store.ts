@@ -1,0 +1,166 @@
+import { create } from 'zustand'
+import { io } from 'socket.io-client'
+import type { Campaign, Chat, Patch, Player, RoomInfo } from './protocol'
+import { merge } from './protocol'
+import type { Command, SceneProps } from './contract'
+import type { Lang } from './panels'
+import { SiteClient } from './site-client'
+
+const key = 'ballfront:1936:'
+const read = (k: string) => {
+  try {
+    return localStorage.getItem(key + k)
+  } catch {
+    return null
+  }
+}
+const save = (k: string, v: string) => {
+  try {
+    localStorage.setItem(key + k, v)
+  } catch {
+    /* session-only play */
+  }
+}
+const token =
+  read('token') ||
+  Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) => n.toString(16).padStart(2, '0')).join('')
+save('token', token)
+const name =
+  read('name') ||
+  'Oyuncu ' + crypto.getRandomValues(new Uint16Array(1))[0].toString(16).toUpperCase().padStart(4, '0')
+const quality = Number(
+  read('quality') ?? (matchMedia('(pointer:coarse)').matches ? 1 : 2),
+) as SceneProps['quality']
+type Store = {
+  connected: boolean
+  session?: Campaign
+  rooms: RoomInfo[]
+  profile: Player
+  rank: Player[]
+  chat: Chat[]
+  muted: string[]
+  ping: number
+  toast?: string
+  lang: Lang
+  quality: typeof quality
+  volume: number
+  paused: boolean
+  joining: boolean
+  ack?: { type: string; at: number }
+}
+export const useStore = create<Store>(() => ({
+  connected: false,
+  rooms: [],
+  profile: { name, games: 0, wins: 0, regions: 0 },
+  rank: [],
+  chat: [],
+  muted: [],
+  ping: 0,
+  lang: read('lang') === 'en' ? 'en' : 'tr',
+  quality,
+  volume: Number(read('volume') ?? 0.32),
+  paused: false,
+  joining: false,
+}))
+export const set = useStore.setState,
+  get = useStore.getState
+const integrated = import.meta.env.MODE === 'site'
+const standard = integrated ? null : io({ auth: { name, token }, autoConnect: false })
+const site = integrated ? new SiteClient({ name, token }) : null
+export const socket = site ?? standard!
+site?.on('frame', (session: Campaign) => set({ session }))
+site?.on('ping', (ping: number) => set({ ping }))
+function listen<T>(event: string, fn: (data: T) => void) {
+  if (site) site.on(event, fn)
+  else standard!.on(event, fn)
+}
+let timer = 0
+export function toast(text: string) {
+  clearTimeout(timer)
+  set({ toast: text })
+  timer = window.setTimeout(() => set({ toast: undefined }), 3400)
+}
+export function prefs(value: Partial<Pick<Store, 'lang' | 'volume' | 'quality'>>) {
+  for (const [k, v] of Object.entries(value)) save(k, String(v))
+  set(value)
+}
+function mark(code: string) {
+  try {
+    sessionStorage.setItem(key + 'room', code)
+  } catch {}
+}
+const leave = () => {
+  mark('')
+  set({ session: undefined, paused: false, joining: false, chat: [], muted: [], ack: undefined })
+  socket.emit('rooms')
+  socket.emit('profile', get().profile.name)
+}
+export function send(cmd: Command) {
+  const { session: s, paused, connected } = get()
+  if (!connected || !s) return toast('Bağlantı bekleniyor')
+  if (paused) return toast('Oyun duraklatıldı')
+  socket.emit('cmd', cmd)
+}
+export function join(input: unknown) {
+  if (!get().connected) return toast('Bağlantı bekleniyor')
+  set({ joining: true })
+  socket.emit('join', input)
+}
+function lobby() {
+  if (!socket.connected) return
+  const t = performance.now()
+  standard?.timeout(3000).emit('pingTime', (err: unknown) => {
+    if (!err) set({ ping: Math.max(1, Math.round(performance.now() - t)) })
+  })
+  if (!get().session) socket.emit('rooms')
+}
+listen('connect', () => {
+  set({ connected: true })
+  let code = get().session?.room.code
+  try {
+    code = code || sessionStorage.getItem(key + 'room') || undefined
+  } catch {}
+  if (code) socket.emit('resume', code)
+  lobby()
+})
+listen('disconnect', () => set({ connected: false, joining: false }))
+listen('profile', (profile: Player) => {
+  save('name', profile.name)
+  socket.auth = { name: profile.name, token }
+  set({ profile })
+})
+listen('rooms', (rooms: RoomInfo[]) => set({ rooms }))
+listen('rank', (rank: Player[]) => set({ rank }))
+listen('world', (session: Campaign) => {
+  mark(session.room.code)
+  set({ session, joining: false, toast: undefined })
+})
+listen('delta', (p: Patch) => {
+  const session = get().session
+  if (!session || p.seq !== session.seq + 1) {
+    socket.emit('resync')
+    return
+  }
+  set({ session: { ...session, game: merge(session.game, p), seq: p.seq } })
+})
+listen('chat', (m: Chat) => {
+  if (!get().muted.includes(m.from)) set({ chat: [...get().chat.slice(-60), m] })
+})
+listen('notice', (v: string) => {
+  set({ joining: false })
+  toast(v)
+})
+listen('ok', (type: string) => set({ ack: { type, at: performance.now() } }))
+listen('paused', (paused: boolean) => set({ paused }))
+listen('left', leave)
+listen('expired', () => {
+  leave()
+  toast('Oda oturumu kapandı')
+})
+socket.connect()
+const check = setInterval(lobby, integrated ? 30000 : 5000)
+if (import.meta.hot)
+  import.meta.hot.dispose(() => {
+    clearInterval(check)
+    socket.disconnect()
+  })

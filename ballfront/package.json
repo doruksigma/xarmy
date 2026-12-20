@@ -1,0 +1,47 @@
+{
+  "name": "ballfront-1936",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx server/index.ts --dev",
+    "build": "tsc --noEmit && vite build",
+    "start": "tsx server/index.ts",
+    "test": "tsx --test src/*.test.ts src/scene/*.test.ts server/*.test.ts",
+    "build:site": "vite build --mode site --base=/ballfront/ --outDir ../public/ballfront --emptyOutDir",
+    "test:browser": "node tools/browser.mjs",
+    "load": "tsx tools/load.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@fontsource/barlow": "^5.2.0",
+    "@fontsource/barlow-condensed": "^5.2.0",
+    "@react-three/fiber": "^9.3.0",
+    "express": "^5.1.0",
+    "lucide-react": "^0.535.0",
+    "pg": "^8.16.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.1",
+    "three": "^0.180.0",
+    "tsx": "^4.20.0",
+    "zod": "^4.0.0",
+    "zustand": "^5.0.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.5",
+    "@types/react": "^19.1.10",
+    "@types/react-dom": "^19.1.9",
+    "@types/three": "^0.180.0",
+    "@vitejs/plugin-react": "^5.0.1",
+    "playwright-core": "^1.66.1",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.1"
+  }
+}
