@@ -168,8 +168,13 @@ export function paintCloseHUD(
     if (count === 1 && !bar) continue
     const text = chosen && chosen < count ? chosen + '/' + count : String(count)
     const half = Math.max(12, 5 + text.length * 3.7)
-    const by = y - radius - (count > 1 ? 19 : 12)
-    if (by < top + 10 || by > bottom || overlaps(blocks, x, by, half, 10)) continue
+    let by = y - radius - (count > 1 ? 19 : 12)
+    if (by < top + 10 || by > bottom || overlaps(blocks, x, by, half, 10)) {
+      if (count === 1) continue
+      // Keep the strength readable on the rim when the label above the
+      // helmet would be hidden behind another model or the top bar.
+      by = Math.max(top + 10, Math.min(bottom, y - radius * 0.68))
+    }
     blocks.push({ x, y: by, w: half, h: 10 })
     if (count > 1) {
       const color = chosen ? '#ffda73' : own ? '#ffffff' : '#ffa78a'

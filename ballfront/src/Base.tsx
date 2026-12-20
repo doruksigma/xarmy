@@ -123,8 +123,8 @@ export function SettingsView() {
       </p>
       <p className="note">
         {t(
-          'Her top bağımsızdır. Aynı şehre gönderilen askerler birleşir. Böl yüzdesi seçili kalacak asker sayısını belirler. Her 10 kara askeri için bir komutan otomatik atanır. Komutan kutusundan orduyu seçip sınır veya saldırı emri ver.',
-          'Each ball moves independently. Troops sent to one city merge. Split percentages choose the portion that stays selected. A commander is assigned automatically for every ten ground troops. Tap Commander to select an army for border deployment or attack.',
+          'Aynı bölgede toplanan askerler tek topta görünür. Üstündeki sayı asker sayısıdır. Her 10 kara askerine bir komutan atanır. Komutan, sınıra dağıtma ve saldırı emirlerinde askerlerini otomatik ayırır. Bir kısmını kendin yönlendirmek için Böl ile yüzde seç.',
+          'Troops gathered in a province share a ball showing their total. Each ten ground troops get a commander. Commanders automatically separate troops for border deployments and attacks. Use Split to select a percentage for a manual order.',
         )}
       </p>
       <p className="note">

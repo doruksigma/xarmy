@@ -6,20 +6,7 @@ import { GROUND, locate, type View } from './camera'
 export { landBall as isLand } from '../balls-view'
 import { landBall as isLand } from '../balls-view'
 
-// Server stack identity is authoritative. Coincident positions, sharing an
-// order, or occupying the same city never implicitly combine soldiers.
-export function visualStacks(units: Unit[]) {
-  const groups = new Map<string, Unit[]>()
-  for (const u of units) {
-    if (u.hp <= 0) continue
-    const id = u.owner + '/' + (isLand(u) ? (u.stack ?? u.id) : u.id)
-    const group = groups.get(id)
-    if (group) group.push(u)
-    else groups.set(id, [u])
-  }
-  for (const group of groups.values()) if (group.length > 1) group.sort((a, b) => a.id - b.id)
-  return groups.values()
-}
+export { visualStacks } from '../balls-view'
 
 export type Pose = Point & {
   height: number

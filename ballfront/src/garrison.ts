@@ -43,6 +43,7 @@ export function releaseForAI(forces: Unit[]) {
   for (const u of forces) {
     if (!u.stack || !u.commander || u.embarked) continue
     delete u.stack
+    delete u.separate
     // Stack members follow the same path array during human control.
     u.path = u.path.slice()
   }

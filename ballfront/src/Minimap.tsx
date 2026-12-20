@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { PointerEvent } from 'react'
 import { regions, width, height, nation } from './atlas'
+import { visualStacks } from './balls-view'
 import type { Game, Point } from './contract'
 
 type Props = { game: Game; country: string; onFocus: (p: Point) => void; center?: Point }
@@ -58,7 +59,7 @@ export default function Minimap({ game, country, onFocus, center }: Props) {
     ctx.drawImage(cache.current.surface, 0, 0)
     ctx.save()
     ctx.scale(3, 3)
-    for (const unit of game.units) {
+    for (const [unit] of visualStacks(game.units)) {
       if (unit.hp <= 0 || game.provinces[unit.region]?.visible === false) continue
       ctx.fillStyle = unit.owner === country ? '#fff9d4' : '#de5b4c'
       ctx.fillRect(unit.x - 0.4, unit.y - 0.4, 0.8, 0.8)

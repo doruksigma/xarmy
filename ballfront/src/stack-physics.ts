@@ -3,11 +3,11 @@ import type { Game, Unit, Point } from './contract'
 import { landBall } from './balls-view'
 import { pauseEntity, dist, interior } from './ground-routes'
 
-// A merge is an arrival event, never a proximity test. In particular two balls
-// split at one city may remain side by side indefinitely, including at rest.
+// Only completed arrivals join physical columns. The map independently
+// groups troops holding posts in the same province without cancelling orders.
 const arrivals = new WeakMap<Game, Set<number>>()
 export function arrive(g: Game, u: Unit) {
-  if (!landBall(u) || !regions[u.region]?.city || g.provinces[u.region].owner !== u.owner) return
+  if (!landBall(u) || g.provinces[u.region].owner !== u.owner) return
   let pending = arrivals.get(g)
   if (!pending) {
     pending = new Set()
@@ -21,6 +21,7 @@ export function settle(units: Unit[], spot: Point) {
   for (const u of units) {
     pauseEntity(u)
     delete u.commander
+    delete u.separate
     if (units.length > 1) u.stack = key
     else delete u.stack
     u.x = spot.x
@@ -54,6 +55,7 @@ export function splitStack(g: Game, group: Unit[], percent: number) {
   }
   settle(group.slice(0, n), first)
   settle(group.slice(n), spot)
+  for (const u of group) u.separate = true
   prune(g)
   return null
 }
@@ -79,7 +81,7 @@ export function mergeArrivals(g: Game) {
     )
       continue
     const c = u.commander && leaders.get(u.commander)
-    if (c && (c.voyage || c.regroup || !['move', 'stop', 'defend'].includes(c.order))) continue
+    if (c && (c.voyage || c.regroup || !['move', 'retreat', 'stop', 'defend'].includes(c.order))) continue
     const row = cities.get(u.region)
     if (row) row.push(u)
     else cities.set(u.region, [u])

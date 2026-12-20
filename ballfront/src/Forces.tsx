@@ -1,5 +1,5 @@
 import { Anchor, Check, Crosshair, LocateFixed, Plane, Ship, ShieldCheck, Bomb, X } from 'lucide-react'
-import { stacks } from './balls-view'
+import { armyMarkers } from './balls-view'
 import { provinceLabel } from './atlas'
 import { stats } from './balance'
 import { air, sea } from './contract'
@@ -32,7 +32,7 @@ export default function Forces({
     p.owner === country && p.build[flying ? 'airfield' : 'port'] ? [id] : [],
   )
   const picked = forces.filter((u) => ids.includes(u.id))
-  const crews = stacks(game, country)
+  const crews = armyMarkers(game, country)
   const group = crews.find((row) => row.some((u) => u.id === landingId)) ?? crews[0]
   const voyage = group && game.commanders.find((c) => c.id === group[0].commander)?.voyage
   const ready = (u: Unit) => !flying || (!u.mission && !u.cooldown && u.region === u.base)

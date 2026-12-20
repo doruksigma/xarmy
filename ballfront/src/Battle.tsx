@@ -45,7 +45,7 @@ import Economy from './EconomyPanel'
 import Forces from './Forces'
 import Report from './Report'
 import Minimap from './Minimap'
-import { stacks, landBall } from './balls-view'
+import { armyMarkers, columnIds, landBall } from './balls-view'
 import { send, set, socket, toast, useStore } from './store'
 import type { Aim, Common } from './panels'
 import { label, tr } from './labels'
@@ -163,7 +163,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
   const [walking, setWalking] = useState(true)
   const finished = !!g.winners?.length || (me.fallen && !g.settlements.some(s => s.loser === country))
   const blocked = !!(menu || paused || finished || !connected)
-  const groups = useMemo(() => stacks(g, country), [g.units, country])
+  const groups = useMemo(() => armyMarkers(g, country), [g.units, country])
   const membership = new Set(chosen)
   // A named command may cover only part of a city's visible stack. Keep the
   // actual selected members distinct from the map markers used to target it.
@@ -313,7 +313,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
   function deploy(region?: number, border?: string) {
     if (!hasTroops) return
     if (squad === undefined) setChosen(allIds)
-    send({ type: 'balls', ids: troopIds, members, order: 'guard', region, border })
+    send({ type: 'balls', ids: columnIds(selectedGroups), members, order: 'guard', region, border })
     setAim(undefined)
     setMultiple(false)
   }
@@ -331,10 +331,10 @@ export default function Battle({ game: g, country, room }: Campaign) {
     }
     setAim(undefined)
     if (region !== undefined) select(region)
-    if (squad === undefined && (a === 'attack' || a === 'advance')) {
+    if (squad === undefined && a !== 'stop' && a !== 'defend') {
       setChosen(hasTroops ? allIds : groups.flatMap((row) => row.map((unit) => unit.id)))
     }
-    send({ type: 'balls', ids: all, members, order: a, region })
+    send({ type: 'balls', ids: columnIds(hasTroops ? selectedGroups : groups), members, order: a, region })
   }
   function point(id: number, border?: string) {
     const next = g.provinces[id]
@@ -802,7 +802,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
                   setMultiple(false)
                   send({
                     type: 'balls',
-                    ids: troopIds,
+                    ids: columnIds(markers),
                     order: 'move',
                     region: markers[0][0].region,
                     merge: true,

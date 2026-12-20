@@ -90,8 +90,8 @@ export function Army({
       <div className="note">
         {groups.length
           ? t(
-              'Bir top seç. Aynı şehre gönderdiğin askerler birleşir.',
-              'Select a ball. Troops sent to the same city join together.',
+              'Aynı bölgede toplanan askerler tek topta görünür. Komutan gerektiğinde onları otomatik dağıtır.',
+              'Troops gathered in one province share a ball. Commanders deploy them automatically as needed.',
             )
           : t('Üretimden kara birliği eğit.', 'Recruit land units in Production.')}
       </div>

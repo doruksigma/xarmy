@@ -115,6 +115,7 @@ export function visionFor(g: Game, country: string): Game {
       units.push({
         id: u.id,
         stack: u.stack,
+        separate: u.separate,
         owner: u.owner,
         kind: u.kind,
         region: u.region,

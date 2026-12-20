@@ -53,6 +53,7 @@ export type Commander = Entity & {
 }
 export type Unit = Entity & {
   stack?: number
+  separate?: boolean // A deliberate split stays selectable until the next deployment.
   squad?: number
   squadName?: string
   kind: Kind

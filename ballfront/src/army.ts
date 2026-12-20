@@ -97,8 +97,12 @@ function moveTo(g: Game, c: Commander, target: number, order: 'move' | 'retreat'
   setPath(c, route, regions[target])
   batch.forEach((u, i) => {
     const path = routes[i]
-    if (path) setPath(u, path, c.regroup ? regions[target] : offset(target, i))
-    else pauseEntity(u) // an isolated unit cannot jump over a blockade
+    if (path) {
+      // Manual columns share their final rendezvous, not their waypoints.
+      // Avoid a visible jump from a formation offset on the last frame.
+      const meet = c.manual && g.provinces[target].owner === c.owner
+      setPath(u, path, meet ? regions[target] : offset(target, i))
+    } else pauseEntity(u) // an isolated unit cannot jump over a blockade
   })
   eta(c, batch)
   return true
@@ -360,7 +364,7 @@ export function stepArmy(g: Game, dt: number): void {
           c.manual &&
           !c.regroup &&
           !c.voyage &&
-          c.order === 'move' &&
+          (c.order === 'move' || c.order === 'retreat') &&
           c.target === u.region &&
           !u.path.length &&
           u.tx === undefined

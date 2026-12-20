@@ -17,9 +17,28 @@ const troops = all.map((u, i) => ({
   stack: undefined,
 }))
 
-test('a shared order and city never merge units, explicit stacks do, split restores two markers', () => {
-  const soldiers = troops.map((u) => ({ ...u, stack: 1 }))
-  assert.equal([...visualStacks(troops)].length, 10)
+test('one marker per stationary army and province, including AI, except explicit splits', () => {
+  const soldiers = troops.map((u) => ({ ...u, stack: 1, separate: true }))
+  assert.deepEqual(
+    [...visualStacks(troops)].map((row) => row.length),
+    [10],
+  )
+  const marching = troops.map((u) => ({ ...u, path: [site.id] }))
+  assert.equal([...visualStacks(marching)].length, 1)
+  assert.equal([...visualStacks(troops.map((u) => ({ ...u, tx: u.x + 0.4 })))].length, 1)
+  assert.equal([...visualStacks([...marching.slice(0, 4), ...troops.slice(4)])].length, 2)
+  const others = troops.map((u) => ({ ...u, owner: 'france', id: u.id + 20 }))
+  const mixed = [
+    ...troops,
+    ...others,
+    { ...troops[0], id: 100, kind: 'fighter' as const },
+    { ...troops[1], id: 101, embarked: true },
+    { ...troops[2], id: 102, hp: 0 },
+  ]
+  assert.deepEqual(
+    [...visualStacks(mixed)].map((row) => row.length),
+    [10, 10, 1, 1],
+  )
   assert.deepEqual(
     [...visualStacks(soldiers.reverse())].map((a) => a[0].id),
     [1],
@@ -71,7 +90,13 @@ test('phone, desktop, overview and closeup keep ten distinct targets and match m
 })
 
 test('split stacks at the exact same coordinates get distinct touch targets', () => {
-  const soldiers = troops.map((u, i) => ({ ...u, x: site.x, y: site.y, stack: i < 6 ? 1 : 7 }))
+  const soldiers = troops.map((u, i) => ({
+    ...u,
+    x: site.x,
+    y: site.y,
+    stack: i < 6 ? 1 : 7,
+    separate: true,
+  }))
   const pairs = [...visualStacks(soldiers)].map(poseFor)
   const army = new Map(pairs.map((p) => [p.entity.id, p]))
   assert.equal(army.size, 2)

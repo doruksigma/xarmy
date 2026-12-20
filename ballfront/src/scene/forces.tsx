@@ -62,11 +62,11 @@ function updatePoses(g: Game | undefined, poses: Map<number, Pose>) {
     const volley = new Map<number, Shot>()
     for (const s of g.shots) if (g.elapsed - s.time < 0.5) volley.set(key(s.from.x, s.from.y), s)
     if (volley.size)
-      for (const u of g.units) {
-        const s = volley.get(key(u.x, u.y))
-        if (s && s.kind === u.kind) {
-          const pose = poses.get(u.stack ?? u.id)
-          if (!pose) continue
+      for (const id of living) {
+        const pose = poses.get(id)!
+        for (const u of pose.members) {
+          const s = volley.get(key(u.x, u.y))
+          if (!s || s.kind !== u.kind || s.time < pose.attack) continue
           pose.attack = s.time
           pose.aim = Math.atan2(s.to.x - u.x, s.to.y - u.y)
         }

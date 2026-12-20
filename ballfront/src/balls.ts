@@ -1,6 +1,6 @@
 import { armyAction, makeCommander } from './army'
 import { regions } from './atlas'
-import { stacks, landBall } from './balls-view'
+import { armyMarkers, stacks, landBall } from './balls-view'
 import { config } from './balance'
 import type { Command, Game, Unit } from './contract'
 import { atWar } from './diplomacy'
@@ -116,7 +116,11 @@ function setMarker(units: Unit[]) {
 
 export function ballAction(g: Game, owner: string, cmd: BallCommand): string | null {
   if (cmd.type === 'squad' || cmd.type === 'disband') return commandGroup(g, owner, cmd)
-  const ids = cmd.type === 'balls' ? cmd.ids : [cmd.id]
+  // Split and transport are addressed by one map marker. Resolve its
+  // full roster here, before checking ownership and pending naval orders.
+  const marker =
+    cmd.type === 'balls' ? undefined : armyMarkers(g, owner).find((row) => row.some((u) => u.id === cmd.id))
+  const ids = cmd.type === 'balls' ? cmd.ids : marker?.map((u) => u.id)
   if (!Array.isArray(ids) || !ids.length) return invalid
   const unverified = new Set(ids)
   if (ids.length !== unverified.size) return invalid
@@ -130,7 +134,7 @@ export function ballAction(g: Game, owner: string, cmd: BallCommand): string | n
   const inTransit = new Set(g.commanders.filter((c) => c.voyage).map((c) => c.id))
   if (chosen.some((group) => group.some((u) => u.commander && inTransit.has(u.commander))))
     return 'Nakliye sürüyor'
-  if (cmd.type === 'split') return splitStack(g, chosen[0], cmd.percent)
+  if (cmd.type === 'split') return marker ? splitStack(g, marker, cmd.percent) : invalid
   if (
     cmd.type === 'balls' &&
     cmd.merge &&
@@ -217,6 +221,8 @@ export function ballAction(g: Game, owner: string, cmd: BallCommand): string | n
       })
       return error
     }
+    if (cmd.type === 'embark' || (cmd.order !== 'stop' && cmd.order !== 'defend'))
+      for (const u of members) delete u.separate
   }
   // Remaining soldiers keep their old standing orders and never follow
   // the selected half. Old and new leaders must not share a mutable path.

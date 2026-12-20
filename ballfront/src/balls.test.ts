@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { nation, nations, regions } from './atlas'
-import { stacks } from './balls-view'
+import { armyMarkers, columnIds, stacks, visualStacks } from './balls-view'
 import type { Game, Command } from './contract'
 import { command, createGame, step } from './engine'
 import { dist } from './ground-routes'
@@ -22,7 +22,7 @@ function game() {
   g.players = Object.fromEntries(nations.map((n) => [n.id, n.tr]))
   return g
 }
-test('ten independently controllable soldiers, individual movement and no merging in the countryside', () => {
+test('ten soldiers move independently, then reunite on arrival even outside cities', () => {
   const g = game(),
     start = own(g).flat()
   assert.equal(own(g).length, 10)
@@ -35,9 +35,12 @@ test('ten independently controllable soldiers, individual movement and no mergin
   assert.ok(start.slice(1).every((u, i) => dist(u, points[i + 1]) === 0))
   act(g, { type: 'balls', order: 'move', ids: start.map((u) => u.id), region: land })
   step(g, 14)
-  assert.equal(own(g).length, 10)
-  assert.ok(start.every((u) => u.region === land && !u.stack))
-  assert.equal(new Set(start.map((u) => [u.x, u.y].join())).size, 10)
+  assert.deepEqual(
+    own(g).map((row) => row.length),
+    [10],
+  )
+  assert.ok(start.every((u) => u.region === land && u.stack === start[0].id))
+  assert.equal(new Set(start.map((u) => u.id)).size, 10)
 })
 test('automatic guard covers the borders, can retarget one unit and auto-attack uses only declared wars', () => {
   const g = game(),
@@ -111,7 +114,7 @@ test('reinforcements enter a friendly city stack without a ten soldier cap, inva
   const before = structuredClone(g)
   assert.ok(command(g, owner, { type: 'balls', order: 'guard', ids: [id, plane.id] }))
   assert.ok(command(g, owner, { type: 'balls', order: 'move', ids: [id], region: nation.germany.capital }))
-  assert.ok(command(g, owner, { type: 'split', id, percent: 50 }))
+  assert.ok(command(g, owner, { type: 'split', id: plane.id, percent: 50 }))
   assert.deepEqual(g, before)
   act(g, { type: 'produce', region: home, kind: 'infantry', qty: 2 })
   step(g, 20)
@@ -252,7 +255,9 @@ test('production fills vacancies, counts embarked members, and creates free squa
     g.elapsed += 8
     stepEconomy(g, 8)
   }
-  const fresh = own(g).flat().filter((u) => !troops.includes(u))
+  const fresh = own(g)
+    .flat()
+    .filter((u) => !troops.includes(u))
   assert.equal(fresh.length, 12)
   assert.equal(fresh[0].squad, first)
   assert.ok(fresh.slice(1, 11).every((u) => u.squad === fresh[1].squad && u.squadName === '2. Ordu'))
@@ -278,8 +283,15 @@ test('legacy saves preserve named formations and orders, and a dismissed group s
   const orders = troops.map((u) => [u.commander, u.path, u.tx, u.ty])
   assignSquads(g)
   assert.ok(troops.every((u) => u.squad === original && u.squadName === 'Trakya'))
-  assert.deepEqual(troops.map((u) => [u.commander, u.path, u.tx, u.ty]), orders)
-  assert.ok(stacks(g, 'greece').flat().every((u) => u.squadName === '1. Ordu'))
+  assert.deepEqual(
+    troops.map((u) => [u.commander, u.path, u.tx, u.ty]),
+    orders,
+  )
+  assert.ok(
+    stacks(g, 'greece')
+      .flat()
+      .every((u) => u.squadName === '1. Ordu'),
+  )
   act(g, { type: 'disband', id: original })
   const resumed: Game = JSON.parse(JSON.stringify(g))
   assignSquads(resumed)
@@ -290,3 +302,123 @@ test('legacy saves preserve named formations and orders, and a dismissed group s
   assert.ok(all.filter((u) => ids.includes(u.id)).every((u) => !u.squad))
   assert.notEqual(all.find((u) => u.squad)!.squad, original)
 })
+
+test('guard to rural rendezvous, split, save and return use the same marker and preserve the real soldiers', () => {
+  const g = game()
+  claimGarrison({ game: g }, owner)
+  const initial = own(g)[0]
+  const values = () => initial.map((u) => [u.id, u.kind, u.squad, u.hp])
+  const start = values()
+  const markers = () => armyMarkers(visionFor(g, owner), owner)
+  const move = (target: number) =>
+    act(g, { type: 'balls', order: 'move', ids: columnIds(markers()), region: target })
+  act(g, { type: 'balls', ids: [initial[0].id], order: 'guard' })
+  // Deployment releases each soldier immediately, while the player still
+  // sees a single count until the soldiers travel into separate regions.
+  assert.equal(own(g).length, 10)
+  assert.deepEqual(
+    markers().map((row) => row.length),
+    [10],
+  )
+  step(g, 1)
+  assert.equal(markers().flat().length, 10)
+  move(land)
+  step(g, 18)
+  assert.deepEqual(
+    markers().map((row) => [row[0].region, row.length]),
+    [[land, 10]],
+  )
+  assert.deepEqual(
+    [...visualStacks(visionFor(g, owner).units, owner)].map((row) => row.length),
+    [10],
+  )
+  assert.deepEqual(values(), start)
+  act(g, { type: 'split', id: initial[0].id, percent: 50 })
+  step(g, 2)
+  const restored: Game = JSON.parse(JSON.stringify(g))
+  assert.deepEqual(
+    armyMarkers(restored, owner).map((row) => row.length),
+    [5, 5],
+  )
+  act(g, { type: 'balls', ids: [initial[0].id], order: 'move', region: home })
+  step(g, 15)
+  assert.deepEqual(
+    markers().map((row) => [row[0].region, row.length]),
+    [
+      [home, 5],
+      [land, 5],
+    ],
+  )
+  act(g, { type: 'balls', ids: [initial[0].id], order: 'move', region: land })
+  step(g, 15)
+  assert.deepEqual(
+    markers().map((row) => row.length),
+    [10],
+  )
+  assert.deepEqual(values(), start)
+})
+
+test('one visual marker can command ten distinct positions without mutating standing orders or grouping passing troops', () => {
+  const g = game()
+  const troops = own(g).flat()
+  const prior = structuredClone(troops)
+  const shown = armyMarkers(g, owner)
+  assert.equal(shown.length, 1)
+  assert.equal(columnIds(shown).length, 10)
+  assert.deepEqual(troops, prior)
+  act(g, { type: 'balls', order: 'move', ids: columnIds(shown), region: land })
+  step(g, 0.2)
+  assert.ok(troops.every((u) => u.tx !== undefined))
+  assert.equal(armyMarkers(g, owner).length, 1)
+  act(g, { type: 'balls', order: 'stop', ids: columnIds(armyMarkers(g, owner)) })
+  assert.deepEqual(
+    armyMarkers(g, owner).map((row) => row.length),
+    [10],
+  )
+  act(g, { type: 'split', id: shown[0][0].id, percent: 25 })
+  assert.deepEqual(
+    armyMarkers(g, owner).map((row) => row.length),
+    [2, 8],
+  )
+  act(g, { type: 'split', id: shown[0][0].id, percent: 50 })
+  assert.deepEqual(
+    armyMarkers(g, owner).map((row) => row.length),
+    [1, 1, 8],
+  )
+  assert.ok(command(g, owner, { type: 'split', id: shown[0][0].id, percent: 50 }))
+})
+
+for (const order of ['guard', 'attack', 'advance'] as const)
+  test(
+    'commander ' + order + ' automatically detaches one squad from a shared marker without a split command',
+    () => {
+      const g = game()
+      claimGarrison({ game: g }, owner)
+      act(g, { type: 'produce', region: home, kind: 'infantry', qty: 2 })
+      step(g, 18)
+      const [combined] = armyMarkers(g, owner)
+      assert.equal(combined.length, 12)
+      const squad = combined.filter((u) => u.squad === combined[0].squad)
+      const others = combined.filter((u) => u.squad !== combined[0].squad)
+      assert.equal(squad.length, 10)
+      if (order !== 'guard') g.wars.push([owner, 'bulgaria'])
+      act(g, {
+        type: 'balls',
+        order,
+        ids: columnIds([squad]),
+        members: squad.map((u) => u.id),
+        border: 'bulgaria',
+      })
+      assert.ok(squad.every((u) => !u.stack && u.commander && u.tx !== undefined))
+      assert.deepEqual(
+        armyMarkers(g, owner).map((row) => row.length),
+        [10, 2],
+      )
+      step(g, 15)
+      assert.ok(new Set(squad.map((u) => u.region)).size > 1)
+      assert.ok(others.every((u) => u.region === home && u.tx === undefined))
+      const rows = armyMarkers(visionFor(g, owner), owner)
+      assert.equal(rows.flat().length, 12)
+      for (const row of rows) assert.ok(row.every((u) => u.region === row[0].region))
+    },
+  )
