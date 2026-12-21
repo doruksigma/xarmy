@@ -31,11 +31,50 @@ export const regions: Region[] = data.regions.map((r) => ({
   terrain: r.terrain as Region['terrain'],
   polygon: geometry(r.polygon),
 }))
+// The old 2,807 land/sea IDs stay stable. Additional land polygons use
+// the same graph and simulation as their parents, with independent owners.
+for (let i = 0; i < data.rings.length; i++) {
+  const k = i * 5
+  const parent = data.districts[k]
+  const source = regions[parent]
+  regions.push({
+    id: regions.length,
+    parent,
+    home: source.home,
+    province: source.province,
+    europe: source.europe,
+    x: data.districts[k + 1],
+    y: data.districts[k + 2],
+    terrain: data.terrains[data.districts[k + 3]] as Region['terrain'],
+    river: data.districts[k + 4] === 1 || undefined,
+    neighbors: data.adjacent[i],
+    polygon: geometry(data.rings[i]),
+  })
+}
+// Split a district's base yield across its sectors. Do not multiply army
+// budgets or the economic value of a province when refining the map.
+const sectors = new Uint16Array(regions.length)
+for (const r of regions) sectors[r.parent ?? r.id]++
+export const regionWeight = Float64Array.from(regions, (r) => 1 / sectors[r.parent ?? r.id])
+
 export const nations = data.nations as Nation[]
 export const nation: Record<string, Nation> = Object.fromEntries(nations.map((n) => [n.id, n]))
 export const { width, height } = data
 export const rivers = data.rivers.map(geometry)
-export const borders: Border[] = data.borders.map((e) => ({ ...e, points: geometry(e.points) }))
+// Border strips reuse the exact vertices used for picking and navigation.
+export const borders: Border[] = []
+for (let k = 0; k < data.strokes.length; k += 4) {
+  const a = data.strokes[k],
+    b = data.strokes[k + 1]
+  const start = data.strokes[k + 2],
+    count = data.strokes[k + 3]
+  const ring = regions[a].polygon
+  const points: Point[] = []
+  for (let j = 0; j < Math.abs(count); j++) {
+    points.push(ring[(start + Math.sign(count) * j + ring.length) % ring.length])
+  }
+  borders.push({ a, b, points })
+}
 
 // A province may own several selectable districts, for example offshore
 // islands. Only ambiguous names need a sector number in selection lists.
@@ -47,9 +86,14 @@ export function provinceLabel(id: number) {
       const name = r.city || r.province
       if (name) counts.set(name, (counts.get(name) ?? 0) + 1)
     }
+    const serial = new Map<string, number>()
     districtNames = regions.map((r) => {
       if (r.city) return r.city
-      if (r.province && counts.get(r.province)! > 1) return r.province + ' · #' + (r.id + 1)
+      if (r.province && counts.get(r.province)! > 1) {
+        const index = (serial.get(r.province) ?? 0) + 1
+        serial.set(r.province, index)
+        return r.province + ' · ' + index
+      }
       return r.province
     })
   }

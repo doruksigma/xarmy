@@ -151,7 +151,8 @@ function order(g: Game, c: Commander, cmd: Extract<Command, { type: 'order' }>):
     return invalid
   if (explicit && order !== 'guard' && !atWar(g, c.owner, explicit)) return peace
   const available = new Map<string, number>()
-  for (const from of reachable(g, c.owner, c.region))
+  const accessible = reachable(g, c.owner, c.region)
+  for (const from of accessible)
     if (g.provinces[from].owner === c.owner) {
       for (const next of regions[from].neighbors) {
         const target = g.provinces[next].owner
@@ -175,7 +176,7 @@ function order(g: Game, c: Commander, cmd: Extract<Command, { type: 'order' }>):
   c.order = order
   c.border = choice
   c.target = region
-  formFront(g, c)
+  formFront(g, c, accessible)
   return null
 }
 
@@ -263,7 +264,13 @@ export function armyAction(g: Game, owner: string, cmd: Command): string | null 
   return invalid
 }
 
-type Planning = { next: number; owners: string[]; diplomacy: string; signatures: Map<number, string> }
+type Planning = {
+  next: number
+  owners: string[]
+  ports: Uint8Array
+  transit: Map<string, string>
+  signatures: Map<number, string>
+}
 const plans = new WeakMap<Game, Planning>()
 
 /** Respond only to material changes in the assigned theater, and only once
@@ -271,23 +278,52 @@ const plans = new WeakMap<Game, Planning>()
 function review(g: Game, groups: Map<number, Unit[]>) {
   let plan = plans.get(g)
   if (plan && plan.next > g.elapsed && plan.next - g.elapsed <= 1.001) return
-  const diplomacy = JSON.stringify([g.wars, g.alliances, g.access])
   const changed = new Set<string>()
+  let supplyChanged = !plan
   if (!plan) {
-    plan = { next: 0, diplomacy, owners: g.provinces.map((p) => p.owner), signatures: new Map() }
+    plan = {
+      next: 0,
+      owners: g.provinces.map((p) => p.owner),
+      ports: new Uint8Array(g.provinces.length),
+      transit: new Map(),
+      signatures: new Map(),
+    }
     plans.set(g, plan)
   }
-  const all = plan.diplomacy !== diplomacy
-  plan.diplomacy = diplomacy
   plan.next = g.elapsed + 1
   for (let i = 0; i < g.provinces.length; i++) {
-    const owner = g.provinces[i].owner
-    if (plan.owners[i] === owner) continue
+    const p = g.provinces[i]
+    const port = p.build.port ? 1 : 0
+    if (plan.ports[i] !== port) {
+      supplyChanged = true
+      plan.ports[i] = port
+    }
+    if (plan.owners[i] === p.owner) continue
     changed.add(plan.owners[i])
-    changed.add(owner)
-    plan.owners[i] = owner
+    changed.add(p.owner)
+    plan.owners[i] = p.owner
   }
-  resupply(g)
+  resupply(g, supplyChanged || changed.size > 0)
+  // A treaty on another continent must not cancel every front's route.
+  // Reconsider access only for its users and when a transit nation changes.
+  const transit = new Map<string, string>()
+  const permit = (visitor: string, host: string) => {
+    transit.set(visitor, (transit.get(visitor) ?? '') + '/' + host)
+  }
+  for (const [a, b] of g.alliances) {
+    permit(a, b)
+    permit(b, a)
+  }
+  for (const [visitor, host] of g.access) permit(visitor, host)
+  const repath = new Set<string>()
+  for (const [id, access] of transit)
+    if (
+      access !== plan.transit.get(id) ||
+      (changed.size && access.split('/').some((ally) => changed.has(ally)))
+    )
+      repath.add(id)
+  for (const id of plan.transit.keys()) if (!transit.has(id)) repath.add(id)
+  plan.transit = transit
   // Prune wiped-out squads once per review, retaining the country-wide
   // instruction for the next army. Embarked soldiers still hold their slots.
   const living = new Set<number>()
@@ -304,7 +340,12 @@ function review(g: Game, groups: Map<number, Unit[]>) {
     const key = c.owner + '/' + c.border
     const state = key + '/' + c.order + '/' + members.map((u) => u.id).join(',')
     signatures.set(c.id, state)
-    if (all || changed.has(c.owner) || changed.has(c.border!) || plan.signatures.get(c.id) !== state) {
+    if (
+      repath.has(c.owner) ||
+      changed.has(c.owner) ||
+      changed.has(c.border!) ||
+      plan.signatures.get(c.id) !== state
+    ) {
       scheduled.set(key, c)
     }
   }

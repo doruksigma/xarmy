@@ -135,8 +135,8 @@ export function SettingsView() {
       </p>
       <p className="note">
         {t(
-          'Sol kolla yürürken aynı anda koşabilir, zıplayabilir ve sağda sürükleyerek etrafa bakabilirsin. İki parmakla yakınlaştır. Komutanınla emir vermek için birliğini seçip hedefe dokun.',
-          'You can use the stick, sprint, jump and swipe to look around at the same time. Pinch to zoom. Select troops and tap a destination to give orders.',
+          'Sol kolla yürürken aynı anda koşabilir, zıplayabilir ve sağda sürükleyerek etrafa bakabilirsin. İki parmakla yakınlaştır. Bir ülkenin toprağına dokunarak diplomasiyi aç. Birlik seçiliyse dokunduğun yer emrin hedefi olur.',
+          'You can use the stick, sprint, jump and swipe to look around at the same time. Pinch to zoom. Tap a country’s territory to open diplomacy. With troops selected, tap to give an order.',
         )}
       </p>
       <p className="note">

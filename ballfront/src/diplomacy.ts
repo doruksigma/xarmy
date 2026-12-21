@@ -338,11 +338,22 @@ function resolveSurrenders(g: Game, dt: number) {
 // A coalition consists of a leader and its direct allies. A chain of unrelated
 // treaties cannot win the map, nor can mutually hostile members share victory.
 export function checkVictory(g: Game, dt: number) {
+  // The atlas groups neighboring districts by nation. Count runs instead
+  // of two dictionary accesses per district per tick. Never cache the
+  // result across steps: losing just one sector can reset the victory timer.
   const held: Record<string, number> = {}
+  let owner = '',
+    run = 0
   for (const region of europeanLand) {
-    const owner = g.provinces[region].owner
-    held[owner] = (held[owner] ?? 0) + 1
+    const next = g.provinces[region].owner
+    if (owner !== next) {
+      if (run) held[owner] = (held[owner] ?? 0) + run
+      owner = next
+      run = 0
+    }
+    run++
   }
+  if (run) held[owner] = (held[owner] ?? 0) + run
   const threshold = Math.ceil(europeanLand.length * config.threshold)
   let winners: string[] = [],
     best = 0

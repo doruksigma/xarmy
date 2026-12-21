@@ -2,14 +2,15 @@ import { Server, type Socket } from 'socket.io'
 import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { Server as Http } from 'node:http'
-import { nations } from '../src/atlas'
+import { nations, regions } from '../src/atlas'
 import { config } from '../src/balance'
 import type { Chat, RoomInfo } from '../src/protocol'
 import { command, createGame, step } from '../src/engine'
-import { visionFor } from '../src/vision'
+import { politicalView, visionFor } from '../src/vision'
 import { claimGarrison, type GarrisonHistory } from '../src/garrison'
 import type { repository } from './db'
 import { changes } from './delta'
+import { pack } from '../src/site-protocol'
 import { action, admission, message, name, filter } from './schema'
 const key = promisify(scrypt)
 type Seat = {
@@ -70,7 +71,7 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
     const g = visionFor(room.game, country)
     seat.delta = changes()
     const { seq } = seat.delta(g)
-    seat.socket?.emit('world', { game: g, room: summary(room), country, seq })
+    seat.socket?.emit('world', { game: pack(g), room: summary(room), country, seq })
   }
   let last = performance.now(),
     carry = 0,
@@ -94,15 +95,21 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
           r.done = true
           if (!r.training) void db.finish(r.game, r.id, r.seats).catch(console.error)
         }
-        if (frame % 2 === 0 || r.done)
+        if (frame % 2 === 0 || r.done) {
+          const board = politicalView(r.game)
           for (const [country, seat] of r.seats) {
             if (!seat.socket?.connected || (!seat.socket.conn.transport.writable && !r.done)) continue
-            seat.socket.emit('delta', seat.delta(visionFor(r.game, country)))
+            seat.socket.emit('delta', seat.delta(visionFor(r.game, country, board)))
           }
+        }
       }
     }
   }, 30)
   io.on('connection', async (socket) => {
+    if (socket.handshake.auth.atlas !== regions.length) {
+      socket.emit('notice', 'Harita güncellendi. Sayfayı yenile.')
+      return socket.disconnect(true)
+    }
     const token = socket.handshake.auth.token
     if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return socket.disconnect(true)
     const user = createHash('sha256').update(token).digest('hex')

@@ -5,6 +5,7 @@ import type { Commander, Game, Point, Unit } from './contract'
 import {
   crossings,
   dist,
+  dist2,
   interior,
   landAt,
   landPath,
@@ -121,30 +122,39 @@ export function offset(where: number, i: number): Point {
   })
 }
 
+// Trial coordinates depend solely on the immutable province polygon.
+// Narrow sectors often need all 48 trials for every unit in the formation.
+const trialSlots = new Map<number, Point[]>()
+const spacing2 = 0.58 ** 2
 export function freeSlot(where: number, point: Point, used: Point[]) {
   const p = interior(where, point)
-  if (used.every((s) => dist(s, p) >= 0.58)) return p
+  if (used.every((s) => dist2(s, p) >= spacing2)) return p
+  let trials = trialSlots.get(where)
+  if (!trials) trialSlots.set(where, (trials = []))
   let best = p,
     separation = 0
   for (let i = 0; i < 48; i++) {
-    const trial = offset(where, i)
-    const nearest = used.reduce((d, s) => Math.min(d, dist(s, trial)), Infinity)
+    const trial = (trials[i] ??= offset(where, i))
+    let nearest = Infinity
+    for (const s of used) {
+      nearest = Math.min(nearest, dist2(s, trial))
+      if (nearest <= separation) break
+    }
     if (nearest > separation) {
       best = trial
       separation = nearest
     }
-    if (nearest >= 0.58) break
+    if (nearest >= spacing2) break
   }
-  return best
+  return { x: best.x, y: best.y }
 }
 
 export function hasFront(c: Commander) {
   return !!c.border && (c.order === 'attack' || c.order === 'advance' || c.order === 'guard') && !c.voyage
 }
 
-export function formFront(g: Game, c: Commander): boolean {
+export function formFront(g: Game, c: Commander, accessible = reachable(g, c.owner, c.region)): boolean {
   if (!c.border) return false
-  const accessible = reachable(g, c.owner, c.region)
   const edges = frontier(g, c, c.border, accessible)
   if (!edges.length) return false
   const line = align(edges)

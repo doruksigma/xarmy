@@ -1,6 +1,6 @@
 import { air, buildings, kinds, sea, techs } from './contract'
 import type { Building, Command, Country, Game, Kind, Production, Unit } from './contract'
-import { regions } from './atlas'
+import { regions, regionWeight } from './atlas'
 import { config, stats } from './balance'
 import { seaSpawn } from './navy'
 import { notify } from './diplomacy'
@@ -41,8 +41,8 @@ function yields(g: Game) {
     const r = regions[id],
       y = result[p.owner]
     const factory = p.build.factory ?? 0
-    y.money += 1 + (r.city ? 9 : 0) + 17 * factory
-    y.people += (r.city ? 3 : 0.12) + (p.build.barracks ?? 0)
+    y.money += regionWeight[id] + (r.city ? 9 : 0) + 17 * factory
+    y.people += 0.12 * regionWeight[id] + (r.city ? 2.88 : 0) + (p.build.barracks ?? 0)
     y.oil += (r.oil ? 6 : 0) + factory * 0.5
   }
   for (const id of Object.keys(result)) {
@@ -52,9 +52,9 @@ function yields(g: Game) {
       y.money = y.oil = y.people = 0
       continue
     }
-    y.money = Math.floor(y.money * (1 + (c.tech.industry - 1) * 0.08))
+    y.money = Math.floor(y.money * (1 + (c.tech.industry - 1) * 0.08) + 1e-8)
     y.oil = Math.floor(y.oil)
-    y.people = Math.floor(y.people)
+    y.people = Math.floor(y.people + 1e-8)
   }
   // A puppet sends a share of its income, never a share of existing savings.
   for (const [id, c] of Object.entries(g.countries))

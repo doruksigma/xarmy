@@ -4,7 +4,7 @@ import { nation, nations, regions } from './atlas'
 import { armyMarkers, columnIds, stacks, visualStacks } from './balls-view'
 import type { Game, Command } from './contract'
 import { command, createGame, step } from './engine'
-import { dist } from './ground-routes'
+import { contains, dist } from './ground-routes'
 import { birth, stepEconomy } from './economy'
 import { claimGarrison } from './garrison'
 import { config } from './balance'
@@ -14,7 +14,8 @@ import { assignSquads } from './squads'
 const owner = 'turkey',
   home = nation[owner].capital
 const land = regions[home].neighbors.find((n) => regions[n].home === owner && !regions[n].city)!
-const city = regions[home].neighbors.find((n) => regions[n].home === owner && regions[n].city)!
+// Bolu and Ankara are now separated by playable sectors.
+const city = regions.find((r) => r.home === owner && r.city === 'Bolu')!.id
 const own = (g: Game) => stacks(g, owner)
 const act = (g: Game, c: Command) => assert.equal(command(g, owner, c), null, JSON.stringify(c))
 function game() {
@@ -26,7 +27,9 @@ test('ten soldiers move independently, then reunite on arrival even outside citi
   const g = game(),
     start = own(g).flat()
   assert.equal(own(g).length, 10)
-  assert.ok(start.every((a) => start.every((b) => a === b || dist(a, b) > 0.5)))
+  // All ten must fit in the new, smaller capital sector without stacking.
+  assert.ok(start.every((u) => contains(regions[home], u)))
+  assert.ok(start.every((a) => start.every((b) => a === b || dist(a, b) > 0.2)))
   const points = start.map((u) => ({ x: u.x, y: u.y }))
   step(g, 1)
   act(g, { type: 'balls', order: 'move', ids: [start[0].id], region: land })
@@ -380,8 +383,9 @@ test('one visual marker can command ten distinct positions without mutating stan
   assert.equal(columnIds(shown).length, 10)
   assert.deepEqual(troops, prior)
   act(g, { type: 'balls', order: 'move', ids: columnIds(shown), region: land })
-  step(g, 0.2)
-  assert.ok(troops.every((u) => u.tx !== undefined))
+  // Check the first simulation step, before the fastest soldier crosses.
+  step(g, 0.1)
+  assert.ok(troops.every((u) => u.region === home && u.tx !== undefined))
   assert.equal(armyMarkers(g, owner).length, 1)
   act(g, { type: 'balls', order: 'stop', ids: columnIds(armyMarkers(g, owner)) })
   assert.deepEqual(
@@ -431,7 +435,18 @@ for (const order of ['guard', 'attack', 'advance'] as const)
       assert.ok(new Set(squad.map((u) => u.region)).size > 1)
       assert.ok(others.every((u) => u.region === home && u.tx === undefined))
       const rows = armyMarkers(visionFor(g, owner), owner)
-      assert.equal(rows.flat().length, 12)
+      // Fast columns can come under enemy fire before the others arrive.
+      assert.equal(rows.flat().length + g.countries[owner].stats.lost, 12)
+      assert.deepEqual(
+        rows
+          .flat()
+          .map((u) => u.id)
+          .sort(),
+        combined
+          .filter((u) => u.hp > 0)
+          .map((u) => u.id)
+          .sort(),
+      )
       for (const row of rows) assert.ok(row.every((u) => u.region === row[0].region))
     },
   )

@@ -1,6 +1,6 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { Fog, NoToneMapping, PerspectiveCamera, Vector2, type Mesh, type OrthographicCamera } from 'three'
+import { Fog, NoToneMapping, PerspectiveCamera, Vector2, type OrthographicCamera } from 'three'
 import { regions } from './atlas'
 import type { Point, SceneProps } from './contract'
 import { reachable } from './ground-routes'
@@ -17,7 +17,6 @@ import { WalkerModel } from './scene/WalkerModel'
 import {
   mapWalkerSize,
   viewDepth,
-  overWater,
   bindMovement,
   bindWalk,
   followWalker,
@@ -25,6 +24,7 @@ import {
   walkPoint,
   type Walk,
 } from './scene/walk'
+import { frameBudget } from './scene/frame-budget'
 import { groundRegion as tile } from './scene/walkground'
 
 type MapProps = SceneProps & {
@@ -32,22 +32,6 @@ type MapProps = SceneProps & {
   walking?: boolean
   blocked?: boolean
   onWalk?: () => void
-}
-function Destination({ walker }: { walker: Walk }) {
-  const ring = useRef<Mesh>(null!)
-  useFrame(({ clock }) => {
-    const goal = walker.destination
-    ring.current.visible = !!goal
-    if (!goal) return
-    ring.current.position.set(goal.x, (overWater(goal) ? 0 : GROUND) + 0.026, goal.y)
-    ring.current.scale.setScalar(1 + 0.09 * Math.sin(7 * clock.elapsedTime))
-  })
-  return (
-    <mesh ref={ring} rotation-x={-Math.PI / 2}>
-      <ringGeometry args={[0.16, 0.21, 36]} />
-      <meshBasicMaterial color="#ffec95" />
-    </mesh>
-  )
 }
 function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTMLCanvasElement | null> }) {
   const view = useMemo(viewState, [])
@@ -95,7 +79,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
     hits.current.length = 0
     if (walking && walker) {
       setHover(undefined)
-      return bindWalk(canvas, walker, follow, (p, touch) => {
+      return bindWalk(canvas, walker, (p, touch) => {
         const { props: state, frontier: edges } = hot.current
         // City labels and troops are drawn in screen coordinates. Exact hits
         // outrank the extra tap radius on touchscreens.
@@ -113,16 +97,13 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
         if (hit) {
           if (hit.id < 0 || state.pickingRegion) state.onRegion(hit.region)
           else state.onUnit(hit.id)
-          return true
+          return
         }
-        if (!state.pickingRegion && !state.unitIds?.length) return false
-
-        // An army order should never turn into a walk, even if aimed at the sky.
         const ndc = new Vector2((p.x * 2) / canvas.clientWidth - 1, 1 - (p.y * 2) / canvas.clientHeight)
         const ground = walkPoint(follow, ndc)
-        if (!ground) return true
+        if (!ground) return
         const id = tile(ground)
-        if (id === undefined) return true
+        if (id === undefined) return
         const distance = Math.hypot(
           ground.x - follow.position.x,
           ground.y - follow.position.z,
@@ -132,7 +113,6 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
         const border = closestEdge(ground, edges, radius)
         if (border) state.onRegion(border.region, border.country)
         else state.onRegion(id)
-        return true
       })
     }
     function click(p: Point, touch: boolean) {
@@ -244,7 +224,6 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
       {walking && <primitive attach="fog" object={fog} />}
       {walking && <Sky surface={surface} />}
       {walker && <WalkerModel pose={walker.pose} map={walking ? undefined : view} />}
-      {walker && walking && <Destination walker={walker} />}
       <hemisphereLight args={['#e3f2ff', '#939dc1', 1.65]} />
       <directionalLight position={[-6, 8, 4]} color="#ffebc8" intensity={2.55} />
       <directionalLight
@@ -270,7 +249,16 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
     </>
   )
 }
+function Resolution({ scale, change }: { scale: number; change: (value: number) => void }) {
+  const sample = useMemo(frameBudget, [])
+  useFrame((_, dt) => {
+    const next = sample(dt, scale)
+    if (next !== scale) change(next)
+  })
+  return null
+}
 export default function Scene(props: MapProps) {
+  const [scale, setScale] = useState(1)
   const overlay = useRef<HTMLCanvasElement>(null)
   return (
     <div
@@ -285,18 +273,19 @@ export default function Scene(props: MapProps) {
       <Canvas
         orthographic
         camera={{ near: 0.1, far: 610, position: [0, 230, 100] }}
-        dpr={Math.min(
-          window.devicePixelRatio || 1,
-          [props.mode === 'menu' ? 1 : 0.8, 1, 1.5, 2][props.quality],
-        )}
+        dpr={
+          scale *
+          Math.min(window.devicePixelRatio || 1, [props.mode === 'menu' ? 1 : 0.8, 1, 1.5, 2][props.quality])
+        }
         gl={{
-          antialias: props.quality > 0,
+          antialias: props.quality >= 2,
           alpha: false,
           powerPreference: 'high-performance',
           toneMapping: NoToneMapping,
         }}
         flat
       >
+        <Resolution scale={scale} change={setScale} />
         <BoardGame props={props} overlay={overlay} />
       </Canvas>
       {props.mode !== 'menu' && (

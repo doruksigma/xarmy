@@ -1,4 +1,4 @@
-import type { Game } from '../src/contract'
+import type { Game, Province } from '../src/contract'
 import type { Patch } from '../src/protocol'
 function diff<T extends { id: number }>(old: Map<number, string>, current: T[]) {
   const lost: number[] = [],
@@ -22,7 +22,7 @@ function diff<T extends { id: number }>(old: Map<number, string>, current: T[]) 
 export function changes() {
   let seq = 0
   const fields = new Map<string, string>(),
-    prev: string[] = [],
+    prev: (string | Province)[] = [],
     army = new Map<number, string>(),
     leaders = new Map<number, string>()
   return (v: Game): Patch => {
@@ -41,9 +41,10 @@ export function changes() {
     const dirt: Patch['provinces'] = []
     for (let i = 0; i < provinces.length; i++) {
       const p = provinces[i]
-      const next = p.visible
-        ? JSON.stringify(p)
-        : p.owner + (p.estimated ? '@' + p.estimated + ',' + p.observed : '')
+      // Most projections are shared immutable views. Compare their identities
+      // first and only serialize changing cells and mutable building records.
+      if (prev[i] === p) continue
+      const next = Object.isFrozen(p) && Object.isFrozen(p.build) ? p : JSON.stringify(p)
       if (prev[i] !== next) {
         prev[i] = next
         dirt.push([i, p])

@@ -212,11 +212,17 @@ export default function Battle({ game: g, country, room }: Campaign) {
   const offers = g.offers.filter((o) => o.to === country),
     war = g.wars.filter((pair) => pair.includes(country))
   const deals = g.settlements.filter((s) => s.winner === country)
-  const count: Record<string, number> = {}
-  for (const r of europa) {
-    const id = g.provinces[r.id].owner
-    count[id] = (count[id] || 0) + 1
-  }
+  // Camera panning also rerenders this HUD. Scan the atlas only when the
+  // server publishes new provinces or we switch countries.
+  const { count, progress } = useMemo(() => {
+    const count: Record<string, number> = {}
+    for (const r of europa) {
+      const id = g.provinces[r.id].owner
+      count[id] = (count[id] || 0) + 1
+    }
+    const progress = g.provinces.find((x) => x.attacker === country || (x.owner === country && x.attacker))
+    return { count, progress }
+  }, [g.provinces, country])
   const names = {
     ...Object.fromEntries(Object.keys(tabs).map((k) => [k, label(k, lang)])),
     news: t('Bildirimler', 'Notifications'),
@@ -393,20 +399,11 @@ export default function Battle({ game: g, country, room }: Campaign) {
       else toast(t('Bir kara bölgesi seç', 'Choose a land province'))
       return
     }
-    if (next.owner && next.owner !== country) {
-      clear()
-      open('diplomacy')
-      return
-    }
+    // Keep a base picker open when switching between our own provinces.
+    // Otherwise the clicked land's current owner determines the country panel.
     if (next.owner === country && panel && ['produce', 'build', 'air', 'navy'].includes(panel)) return
     clear()
-    open(
-      next.owner === country && next.build.airfield
-        ? 'air'
-        : next.owner === country && next.build.port
-          ? 'navy'
-          : 'region',
-    )
+    open(next.owner ? 'diplomacy' : 'region')
   }
   function pickBall(head: number) {
     if (multiple && hasTroops && squad === undefined) {
@@ -465,7 +462,37 @@ export default function Battle({ game: g, country, room }: Campaign) {
         : multiple && hasTroops
           ? t('Toplara dokunarak seçimi değiştir', 'Tap balls to change selection')
           : undefined
-  const progress = g.provinces.find((x) => x.attacker === country || (x.owner === country && x.attacker))
+  const regionDetails = () => (
+    <>
+      <h3>{provinceLabel(selected) || '#' + (selected + 1)}</h3>
+      {place.city && place.province && place.city !== place.province && (
+        <small>{place.province}</small>
+      )}
+      <div>
+        {p.owner && nation[p.owner][lang]} · {label(place.terrain, lang)}
+      </div>
+      {p.estimated && (
+        <div>
+          {t('Tahmini düşman', 'Estimated enemy')} ≈ {p.estimated}
+          {p.observed !== undefined
+            ? ' · ' + t('Son görüş', 'Last seen') + ' ' + date(p.observed, lang)
+            : ''}
+        </div>
+      )}
+      {p.owner === country && (
+        <>
+          <div>
+            {p.supplied === false ? t('İkmal kesildi', 'Cut off') : t('İkmal bağlı', 'Supplied')}{' '}
+            {place.oil ? ' · ' + t('Petrol sahası', 'Oil field') : ''}
+          </div>
+          {!!p.build.airfield && <button onClick={() => open('air')}>{names.air}</button>}
+          {!!p.build.port && <button onClick={() => open('navy')}>{names.navy}</button>}
+          <button onClick={() => open('build')}>{names.build}</button>
+          <button onClick={() => open('produce')}>{names.produce}</button>
+        </>
+      )}
+    </>
+  )
   const training = [
     [
       hasTroops,
@@ -707,11 +734,11 @@ export default function Battle({ game: g, country, room }: Campaign) {
               <X />
             </Icon>
           </header>
-          <div className="content stack">
+          <div className="content stack" key={panel === 'diplomacy' ? p.owner : panel}>
             {panel === 'army' ? (
               <Army {...common} groups={groups} choose={choose} />
             ) : panel === 'diplomacy' ? (
-              <Diplomacy {...common} />
+              <Diplomacy {...common}>{p.owner === country && regionDetails()}</Diplomacy>
             ) : panel === 'air' || panel === 'navy' ? (
               <Forces
                 {...common}
@@ -785,33 +812,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
                   ))}
               </>
             ) : (
-              <>
-                <h3>{provinceLabel(selected) || '#' + (selected + 1)}</h3>
-                {place.city && place.province && place.city !== place.province && (
-                  <small>{place.province}</small>
-                )}
-                <div>
-                  {p.owner && nation[p.owner][lang]} · {label(place.terrain, lang)}
-                </div>
-                {p.estimated && (
-                  <div>
-                    {t('Tahmini düşman', 'Estimated enemy')} ≈ {p.estimated}
-                    {p.observed !== undefined
-                      ? ' · ' + t('Son görüş', 'Last seen') + ' ' + date(p.observed, lang)
-                      : ''}
-                  </div>
-                )}
-                {p.owner === country && (
-                  <>
-                    <div>
-                      {p.supplied === false ? t('İkmal kesildi', 'Cut off') : t('İkmal bağlı', 'Supplied')}{' '}
-                      {place.oil ? ' · ' + t('Petrol sahası', 'Oil field') : ''}
-                    </div>
-                    <button onClick={() => open('build')}>{names.build}</button>
-                    <button onClick={() => open('produce')}>{names.produce}</button>
-                  </>
-                )}
-              </>
+              regionDetails()
             )}
           </div>
         </aside>

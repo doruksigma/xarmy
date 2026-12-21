@@ -7,6 +7,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { io, type Socket } from 'socket.io-client'
 import { service } from '../server/rooms'
+import { readWorld, type WireCampaign } from '../src/site-protocol'
 import { nations, regions } from '../src/atlas'
 import { land, type Command } from '../src/contract'
 import { birth } from '../src/economy'
@@ -49,7 +50,7 @@ function join(url: string, index: number, country: string, code?: string) {
     transports: ['websocket'],
     forceNew: true,
     reconnection: false,
-    auth: { token: randomBytes(32).toString('hex'), name: 'Tester ' + index },
+    auth: { atlas: regions.length, token: randomBytes(32).toString('hex'), name: 'Tester ' + index },
   })
   sockets.push(s)
   return new Promise<Campaign>((resolve, reject) => {
@@ -65,7 +66,8 @@ function join(url: string, index: number, country: string, code?: string) {
       if (measuring) errors.push('Lost client ' + index)
     })
     s.on('ok', () => samples[index].received++)
-    s.once('world', (world: Campaign) => {
+    s.once('world', (wire: WireCampaign) => {
+      const world = readWorld(wire)
       clearTimeout(timeout)
       connections.set(country, world)
       resolve(world)

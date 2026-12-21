@@ -1,14 +1,36 @@
 import { useMemo, useLayoutEffect, useEffect } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, ShapeUtils, Vector2 } from 'three'
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DoubleSide,
+  DynamicDrawUsage,
+  ShapeUtils,
+  Vector2,
+} from 'three'
 import { regions, nation, borders, rivers } from '../atlas'
 import type { Border, Point, SceneProps } from '../contract'
 import { boardVisibility } from './culling'
-import { terrainVertex, terrainFragment, type Surface } from './surface'
+import { terrainVertex, terrainFragment, pixelsPerUnit, type Surface } from './surface'
 import { GROUND, locate, type View } from './camera'
 
 const relief = { forest: '#519969', mountain: '#cbb299', sea: '#146492', desert: '#f1cc78', plain: '#b7d483' }
 export const countryColor = (id: string) => nation[id]?.color ?? '#919fad'
+// Update just the edited vertex ranges for captures, fog and selection.
+// Coalesce large changes (e.g. switching map modes) into one GPU transfer.
+function mark(attribute: BufferAttribute, first: number, end: number) {
+  if (!attribute.version) return
+  const list = attribute.updateRanges
+  if (list[0]?.count === attribute.array.length) return
+  const last = list[list.length - 1]
+  if (last && last.start + last.count === first) last.count = end - last.start
+  else if (list.length < 48) attribute.addUpdateRange(first, end - first)
+  else {
+    attribute.clearUpdateRanges()
+    attribute.addUpdateRange(0, attribute.array.length)
+  }
+}
 function makeAtlas() {
   const points: number[] = [],
     corners: number[] = [],
@@ -48,15 +70,28 @@ function makeAtlas() {
       }
     }
   }
-  const color = new BufferAttribute(new Float32Array(points.length), 3)
+  const color = new BufferAttribute(new Float32Array(points.length), 3).setUsage(DynamicDrawUsage)
   base.setAttribute('position', new BufferAttribute(new Float32Array(points), 3))
   base.setAttribute('color', color)
   base.setIndex(corners)
   edges.setAttribute('position', new BufferAttribute(new Float32Array(walls), 3))
   edges.setAttribute('color', new BufferAttribute(new Float32Array(wallTones), 3))
-  return { base, edges, color, starts, colors: [] as number[] }
+  return {
+    base,
+    edges,
+    color,
+    starts,
+    tints: [] as string[],
+    flags: new Uint8Array(regions.length),
+    owners: [] as string[],
+    front: [] as Frontier[],
+    targets: new Set<string | undefined>(),
+    country: '',
+    selected: undefined as number | undefined,
+    mode: '',
+  }
 }
-function strokeBuffers(paths: readonly Point[][], altitude: number) {
+function ribbon(paths: readonly Point[][]) {
   const points: number[] = [],
     normals: number[] = [],
     offsets: number[] = [],
@@ -74,31 +109,47 @@ function strokeBuffers(paths: readonly Point[][], altitude: number) {
       for (const p of [a, b])
         for (const side of [-1, 1]) {
           const end = p === a ? -0.44 : 0.44
-          points.push(p.x, altitude, p.y)
+          points.push(p.x, 0, p.y)
           normals.push((x * end - y * side) / l, (y * end + x * side) / l)
         }
       corners.push(k, k + 2, k + 1, k + 1, k + 2, k + 3)
     }
   }
   offsets.push(points.length / 3)
+  return {
+    positions: new BufferAttribute(new Float32Array(points), 3),
+    offsets,
+    normals: new BufferAttribute(new Float32Array(normals), 2),
+    index: new BufferAttribute(new Uint32Array(corners), 1),
+  }
+}
+function strokeBuffers(shape: ReturnType<typeof ribbon>, altitude: number) {
+  const { positions, offsets, normals, index } = shape
   const geometry = new BufferGeometry(),
-    ink = new BufferAttribute(new Float32Array((points.length / 3) * 4), 4)
-  geometry.setAttribute('position', new BufferAttribute(new Float32Array(points), 3))
-  geometry.setAttribute('offset', new BufferAttribute(new Float32Array(normals), 2))
+    ink = new BufferAttribute(new Float32Array(positions.count * 4), 4).setUsage(DynamicDrawUsage)
+  geometry.setAttribute('position', positions)
+  geometry.setAttribute('offset', normals)
   geometry.setAttribute('ink', ink)
-  geometry.setIndex(corners)
+  geometry.setIndex(index)
   const colors: number[] = [],
-    sizes: number[] = []
+    sizes: number[] = [],
+    paint = new Color()
+  let dirty = false
   return {
     geometry,
-    set(index: number, width: number, color: string) {
-      const hex = parseInt(color.slice(1), 16)
+    altitude,
+    set(index: number, width: number, hex: number) {
       if (colors[index] === hex && sizes[index] === width) return
       sizes[index] = width
       colors[index] = hex
-      const c = new Color(hex)
+      const c = paint.setHex(hex)
       for (let j = offsets[index]; j < offsets[index + 1]; j++) ink.setXYZW(j, c.r, c.g, c.b, width)
-      ink.needsUpdate = true
+      mark(ink, offsets[index] * 4, offsets[index + 1] * 4)
+      dirty = true
+    },
+    flush() {
+      if (dirty) ink.needsUpdate = true
+      dirty = false
     },
   }
 }
@@ -107,7 +158,7 @@ type Stroke = ReturnType<typeof strokeBuffers>
 const strokeVertex = `
 attribute vec2 offset;
 attribute vec4 ink;
-uniform float pixel;
+uniform float pixel, altitude;
 uniform float time;
 varying vec3 vColor;
 void main(){
@@ -116,6 +167,7 @@ void main(){
   if(!isOrthographic && weight<1.)weight*=1.-smoothstep(.08,.26,pixel);
   if(ink.a<0.)weight*=1.+.16*sin(5.*time);
   vec3 p=position;
+  p.y=altitude;
   p.xz+=offset*weight*pixel*.5;
   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }
@@ -145,11 +197,12 @@ function Ink({
       uniforms: {
         time: surface.drift,
         pixel: surface.pixel,
+        altitude: { value: stroke.altitude },
         fogRange: surface.fogRange,
         opacity: { value: opacity },
       },
     }),
-    [surface, opacity],
+    [surface, opacity, stroke],
   )
   return (
     <mesh geometry={stroke.geometry} renderOrder={order}>
@@ -169,33 +222,44 @@ const shore = borders.filter((e) => (regions[e.a].terrain === 'sea') !== (region
 const inland = borders.filter((e) => regions[e.a].terrain !== 'sea' && regions[e.b].terrain !== 'sea')
 function buffers() {
   const land = makeAtlas()
-  const shorelines = shore.map((e) => e.points)
-  const political = inland.map((e) => e.points)
+  const shorelines = ribbon(shore.map((e) => e.points))
+  const political = ribbon(inland.map((e) => e.points))
   const foam = strokeBuffers(shorelines, 0.028),
     aqua = strokeBuffers(shorelines, 0.015)
-  const riversInk = strokeBuffers(rivers, GROUND + 0.011),
+  const riversInk = strokeBuffers(ribbon(rivers), GROUND + 0.011),
     ridges = strokeBuffers(political, GROUND + 0.015),
     edges = strokeBuffers(political, GROUND + 0.017),
     rim = strokeBuffers(shorelines, GROUND + 0.006)
   shore.forEach((_, i) => {
-    aqua.set(i, 8, '#55cde0')
-    foam.set(i, 2.3, '#c2f4e6')
-    rim.set(i, 1.5, '#ffefb3')
+    aqua.set(i, 8, 0x55cde0)
+    foam.set(i, 2.3, 0xc2f4e6)
+    rim.set(i, 1.5, 0xffefb3)
   })
-  rivers.forEach((_, i) => riversInk.set(i, 1.45, '#4097bd'))
-  return { land, foam, aqua, riversInk, ridges, edges, rim }
+  rivers.forEach((_, i) => riversInk.set(i, 1.45, 0x4097bd))
+  for (const stroke of [aqua, foam, rim, riversInk]) stroke.flush()
+  const clip = boardVisibility(
+    [land.base, land.edges, riversInk.geometry],
+    [rim.geometry, aqua.geometry, foam.geometry],
+    [edges.geometry, ridges.geometry],
+  )
+  return { land, foam, aqua, riversInk, ridges, edges, rim, clip }
+}
+const inlandAt = regions.map((): Border[] => [])
+for (const e of inland) {
+  inlandAt[e.a].push(e)
+  inlandAt[e.b].push(e)
 }
 export type Frontier = { e: Border; region: number; country: string }
 export function frontiers(props: SceneProps, reachable: Set<number>) {
   const out: Frontier[] = []
   const g = props.game
   if (!g) return out
-  for (const e of inland) {
-    const a = g.provinces[e.a].owner,
-      b = g.provinces[e.b].owner
-    if (a === b) continue
-    if (a === props.country && reachable.has(e.a)) out.push({ e, region: e.a, country: b })
-    if (b === props.country && reachable.has(e.b)) out.push({ e, region: e.b, country: a })
+  for (const region of reachable) {
+    if (g.provinces[region].owner !== props.country) continue
+    for (const e of inlandAt[region]) {
+      const country = g.provinces[e.a === region ? e.b : e.a].owner
+      if (country !== props.country) out.push({ e, region, country })
+    }
   }
   return out
 }
@@ -237,16 +301,7 @@ export function Board({
 }) {
   const b = useMemo(buffers, [])
   const shader = useMemo(() => ({ uniforms: surface }), [surface])
-  const clip = useMemo(
-    () =>
-      boardVisibility([
-        b.land.base,
-        b.land.edges,
-        ...[b.rim, b.aqua, b.foam, b.ridges, b.edges, b.riversInk].map((s) => s.geometry),
-      ]),
-    [b],
-  )
-  useFrame(({ camera }) => clip(camera), -2)
+  useFrame(({ camera, size, scene }) => b.clip(camera, pixelsPerUnit(camera, size.height), scene.fog), -2)
   useEffect(
     () => () => {
       b.land.base.dispose()
@@ -258,32 +313,29 @@ export function Board({
   const { country, game: g, mode, layer, selected } = props
   useLayoutEffect(() => {
     const land = b.land
-    const owners = regions.map((r) => g?.provinces[r.id]?.owner ?? r.home)
-    const allies = new Set(g?.alliances.filter((pair) => pair.includes(country)).flat())
-    const enemies = new Set(g?.wars.filter((pair) => pair.includes(country)).flat())
-    const selectedIds = new Set(props.unitIds)
-    const assigned = new Set(
-      g?.units.filter((u) => u.owner === country && selectedIds.has(u.id)).map((u) => u.commander),
-    )
-    const targets = new Set(
-      g?.commanders
-        .filter(
-          (c) =>
-            assigned.has(c.id) && c.owner === country && ['guard', 'advance', 'attack'].includes(c.order),
-        )
-        .map((c) => c.border),
-    )
-    const active = new Set(front.map((f) => f.e))
-    const strength = new Map<number, number>()
-    if (layer === 'military' && g)
-      for (const u of g.units) strength.set(u.region, (strength.get(u.region) ?? 0) + 1)
+    const owners = land.owners
+    let ownersChanged = false,
+      colorChanged = false
+    const allies = new Set<string>(),
+      enemies = new Set<string>()
+    if (layer === 'diplomacy' && g) {
+      for (const pair of g.alliances)
+        if (pair.includes(country)) for (const member of pair) allies.add(member)
+      for (const pair of g.wars) if (pair.includes(country)) for (const member of pair) enemies.add(member)
+    }
+    const strength = new Set<number>()
+    if (layer === 'military' && g) for (const u of g.units) strength.add(u.region)
     const white = new Color('#fff4bb'),
       fog = new Color('#293955'),
       c = new Color()
     for (const r of regions) {
       if (r.terrain === 'sea') continue
       const p = g?.provinces[r.id],
-        id = owners[r.id]
+        id = p?.owner ?? r.home
+      if (owners[r.id] !== id) {
+        owners[r.id] = id
+        ownersChanged = true
+      }
       let tint = countryColor(id)
       if (mode === 'play') {
         switch (layer) {
@@ -307,21 +359,62 @@ export function Board({
             tint = r.oil ? '#9e7bcb' : p?.build.factory ? '#faba55' : r.city ? '#a9d58a' : '#6a9b90'
             break
           case 'military':
-            tint = strength.get(r.id) ? (id === country ? '#68b6f9' : '#e79861') : '#678272'
+            tint = strength.has(r.id) ? (id === country ? '#68b6f9' : '#e79861') : '#678272'
             break
         }
       }
-      c.set(tint).multiplyScalar(0.955 + 0.07 * Math.cos(r.id * 77))
-      if (mode === 'select' && id === country) c.lerp(white, 0.32)
-      if (mode === 'play' && p?.visible === false && id !== country) c.lerp(fog, 0.4)
-      if (hovered === r.id) c.lerp(white, 0.19)
-      if (mode === 'play' && selected === r.id) c.lerp(white, 0.4)
-      const value = c.getHex()
-      if (land.colors[r.id] === value) continue
-      land.colors[r.id] = value
-      for (let i = land.starts[r.id]; i < land.starts[r.id + 1]; i++) land.color.setXYZ(i, c.r, c.g, c.b)
-      land.color.needsUpdate = true
+      const flags =
+        (mode === 'select' && id === country ? 1 : 0) |
+        (mode === 'play' && p?.visible === false && id !== country ? 2 : 0) |
+        (hovered === r.id ? 4 : 0) |
+        (mode === 'play' && selected === r.id ? 8 : 0)
+      if (land.tints[r.id] === tint && land.flags[r.id] === flags) continue
+      land.tints[r.id] = tint
+      land.flags[r.id] = flags
+      // Preserve the old large-scale colour variation between provinces.
+      c.set(tint).multiplyScalar(0.955 + 0.07 * Math.cos((r.parent ?? r.id) * 77))
+      if (flags & 1) c.lerp(white, 0.32)
+      if (flags & 2) c.lerp(fog, 0.4)
+      if (flags & 4) c.lerp(white, 0.19)
+      if (flags & 8) c.lerp(white, 0.4)
+      const first = land.starts[r.id],
+        end = land.starts[r.id + 1]
+      for (let i = first; i < end; i++) land.color.setXYZ(i, c.r, c.g, c.b)
+      mark(land.color, first * 3, end * 3)
+      colorChanged = true
     }
+    if (colorChanged) land.color.needsUpdate = true
+
+    // Movement, economy, hover, and fog-only updates do not repaint borders.
+    const targets = new Set<string | undefined>()
+    if (front.length && g) {
+      const selectedIds = new Set(props.unitIds)
+      const assigned = new Set<number>()
+      for (const u of g.units) {
+        if (u.commander !== undefined && u.owner === country && selectedIds.has(u.id))
+          assigned.add(u.commander)
+      }
+      for (const c of g.commanders)
+        if (assigned.has(c.id) && c.owner === country && ['guard', 'advance', 'attack'].includes(c.order))
+          targets.add(c.border)
+    }
+    if (
+      !ownersChanged &&
+      land.mode === mode &&
+      land.country === country &&
+      land.selected === selected &&
+      land.front.length === front.length &&
+      front.every((v, i) => v.e === land.front[i].e) &&
+      land.targets.size === targets.size &&
+      [...targets].every((id) => land.targets.has(id))
+    )
+      return
+    land.mode = mode
+    land.country = country
+    land.selected = selected
+    land.front = front
+    land.targets = targets
+    const active = new Set(front.map((f) => f.e))
     inland.forEach((e, i) => {
       const a = owners[e.a],
         z = owners[e.b]
@@ -330,27 +423,26 @@ export function Board({
       const available = active.has(e)
       const gold = available && (targets.has(a) || targets.has(z))
       if (choose || accent || available) {
-        b.ridges.set(i, gold ? 8 : 4.5, '#283048')
-        b.edges.set(
-          i,
-          gold ? -5.5 : available ? 3 : 2.9,
-          gold ? '#ffdc05' : available ? '#7affef' : '#ffce59',
-        )
+        b.ridges.set(i, gold ? 8 : 4.5, 0x283048)
+        b.edges.set(i, gold ? -5.5 : available ? 3 : 2.9, gold ? 0xffdc05 : available ? 0x7affef : 0xffce59)
       } else if (a !== z) {
-        b.ridges.set(i, 2.5, '#4b4950')
-        b.edges.set(i, 1.17, '#fff1ca')
+        b.ridges.set(i, 2.5, 0x4b4950)
+        b.edges.set(i, 1.17, 0xfff1ca)
       } else {
-        b.ridges.set(i, 0, '#000000')
+        b.ridges.set(i, 0, 0x000000)
         const seam =
           regions[e.a].home === regions[e.b].home && regions[e.a].province === regions[e.b].province
-        b.edges.set(i, seam ? 0 : mode === 'menu' ? 0.42 : 0.83, '#535668')
+        b.edges.set(i, seam ? (mode === 'menu' ? 0 : 0.56) : mode === 'menu' ? 0.42 : 0.83, 0x535668)
       }
     })
     shore.forEach((e, i) => {
-      const choose = mode === 'select' && [owners[e.a], owners[e.b]].includes(country)
-      const accent = mode === 'play' && [e.a, e.b].includes(selected ?? -1)
-      b.rim.set(i, choose || accent ? 3.4 : 1.55, choose || accent ? '#ffde68' : '#ffefb3')
+      const choose = mode === 'select' && (owners[e.a] === country || owners[e.b] === country)
+      const accent = mode === 'play' && (e.a === selected || e.b === selected)
+      b.rim.set(i, choose || accent ? 3.4 : 1.55, choose || accent ? 0xffde68 : 0xffefb3)
     })
+    b.ridges.flush()
+    b.edges.flush()
+    b.rim.flush()
   }, [b, g, mode, layer, country, props.unitIds, front, hovered, selected])
   return (
     <>

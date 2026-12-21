@@ -3,7 +3,10 @@ import { borders, regions } from './atlas'
 import { canPass } from './diplomacy'
 import type { Entity, Game, Point, Region } from './contract'
 
-export const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
+// All world coordinates are small and finite. Squared distances suffice for
+// ordering and avoid the variadic normalization work of Math.hypot in A*.
+export const dist2 = (a: Point, b: Point) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2
+export const dist = (a: Point, b: Point) => Math.sqrt(dist2(a, b))
 export const mix = (a: Point, b: Point, t: number): Point => ({
   x: a.x + t * (b.x - a.x),
   y: a.y + t * (b.y - a.y),
@@ -62,8 +65,8 @@ export function reachable(g: Game, owner: string, from: number): Set<number> {
   if (!landAt(from)) return new Set()
   const visited = new Set([from])
   for (const id of visited)
-    for (const n of regions[id].neighbors) {
-      if (!visited.has(n) && landAt(n) && canPass(g, owner, g.provinces[n].owner)) visited.add(n)
+    for (const n of landLinks[id]) {
+      if (!visited.has(n) && canPass(g, owner, g.provinces[n].owner)) visited.add(n)
     }
   return visited
 }
@@ -80,10 +83,21 @@ const terrainFactor = { plain: 1, forest: 0.8, mountain: 0.58, desert: 0.86, sea
 export const friction = (region: number) =>
   terrainFactor[regions[region].terrain] * (regions[region].river ? 0.87 : 1)
 
+// Only geography is immutable. Read ownership, transit and alliances at
+// search time, even if this same army just received another movement order.
+const landLinks = regions.map((r) => (r.home ? r.neighbors.filter(landAt) : []))
+const lengths = landLinks.map((row, id) =>
+  row.map((next) => dist(regions[id], regions[next]) / friction(next)),
+)
+
 /** Reusable A* workspace. The server is synchronous and no map is modified
  * during a search. Duplicate frontier entries are discarded on pop. */
 const cameFrom = new Int32Array(regions.length)
 const cost = new Float64Array(regions.length)
+// A short trip visits only a few provinces. Stamp touched nodes instead of
+// clearing the cost of the entire continent for every squad and destination.
+const visitedBy = new Uint32Array(regions.length)
+let search = 0
 const heap: { id: number; score: number; cost: number }[] = []
 function insert(id: number, length: number, goal: number) {
   const entry = { id, score: length + dist(regions[id], regions[goal]), cost: length }
@@ -118,7 +132,11 @@ export function landPath(g: Game, owner: string, from: number, goal: number): nu
   if (from === goal) return []
   if (!canPass(g, owner, g.provinces[goal].owner)) return null
   heap.length = 0
-  cost.fill(Infinity)
+  if (++search > 0xffffffff) {
+    visitedBy.fill(0)
+    search = 1
+  }
+  visitedBy[from] = search
   cost[from] = 0
   insert(from, 0, goal)
   while (heap.length) {
@@ -129,10 +147,14 @@ export function landPath(g: Game, owner: string, from: number, goal: number): nu
       for (let to = goal; to !== from; to = cameFrom[to]) path.push(to)
       return path.reverse()
     }
-    for (const next of regions[here.id].neighbors) {
-      if (!landAt(next) || !canPass(g, owner, g.provinces[next].owner)) continue
-      const length = here.cost + dist(regions[here.id], regions[next]) / friction(next)
-      if (length >= cost[next]) continue
+    const exits = landLinks[here.id],
+      travel = lengths[here.id]
+    for (let i = 0; i < exits.length; i++) {
+      const next = exits[i],
+        length = here.cost + travel[i]
+      if (visitedBy[next] === search && length >= cost[next]) continue
+      if (!canPass(g, owner, g.provinces[next].owner)) continue
+      visitedBy[next] = search
       cameFrom[next] = here.id
       cost[next] = length
       insert(next, length, goal)
@@ -148,6 +170,15 @@ export function pauseEntity(entity: Entity) {
 }
 
 export function setPath(entity: Entity, path: number[], point: Point) {
+  // Preserve the already triangulated polyline when a nearby front update
+  // leaves both this marcher's goal and remaining crossings unchanged.
+  if (
+    entity.tx === point.x &&
+    entity.ty === point.y &&
+    entity.path.length === path.length &&
+    path.every((id, i) => entity.path[i] === id)
+  )
+    return
   entity.path = path
   entity.tx = point.x
   entity.ty = point.y

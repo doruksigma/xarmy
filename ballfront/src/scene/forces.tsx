@@ -261,17 +261,17 @@ export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
       tick.list = -1
     } else if (t - tick.list > 0.17) {
       tick.list = t
-      const next = walk
-        ? Array.from(poses.values())
-            .map((p) => ({
-              id: p.entity.id,
-              distance: Math.hypot(p.x - walk.pose.x, p.y - walk.pose.y),
-            }))
-            .filter((p) => p.distance < 21)
-            .sort((a, b) => a.distance - b.distance)
-            .slice(0, [10, 18, 28, 42][props.quality])
-            .map((p) => p.id)
-        : vignetteCandidates(view, props, poses)
+      let next: number[]
+      if (walk) {
+        // Don't allocate/sort records for every visible unit on the continent.
+        const nearby: { id: number; d2: number }[] = []
+        for (const [id, p] of poses) {
+          const d2 = (p.x - walk.pose.x) ** 2 + (p.y - walk.pose.y) ** 2
+          if (d2 < 21 * 21) nearby.push({ id, d2 })
+        }
+        nearby.sort((a, b) => a.d2 - b.d2)
+        next = nearby.slice(0, [10, 18, 28, 42][props.quality]).map((p) => p.id)
+      } else next = vignetteCandidates(view, props, poses)
       if (next.length !== models.size || next.some((id) => !models.has(id))) setRoster(next)
     }
     if (walk) {
@@ -329,7 +329,12 @@ export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
               view={view}
               g={game}
               level={level}
-              high={props.quality > 0 && (!!walk || view.zoom > 39)}
+              high={
+                props.quality > 0 &&
+                (walk
+                  ? (p.x - walk.pose.x) ** 2 + (p.y - walk.pose.y) ** 2 < [0, 7, 12, 21][props.quality] ** 2
+                  : view.zoom > 39)
+              }
             />
           )
         })}

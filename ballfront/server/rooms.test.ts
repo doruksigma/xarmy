@@ -9,6 +9,7 @@ import { config } from '../src/balance'
 import { stacks } from '../src/balls-view'
 import { merge, type Campaign, type Chat, type Patch, type RoomInfo } from '../src/protocol'
 import { service } from './rooms'
+import { readWorld, type WireCampaign } from '../src/site-protocol'
 
 const identity = () => randomBytes(32).toString('hex')
 const create = { name: 'Akdeniz', private: false, difficulty: 'normal' }
@@ -18,7 +19,7 @@ function next<T>(socket: Socket, event: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const done = (value: T) => {
       clearTimeout(timer)
-      resolve(value)
+      resolve(event === 'world' ? readWorld(value as WireCampaign) as T : value)
     }
     const timer = setTimeout(() => {
       socket.off(event, done)
@@ -68,7 +69,7 @@ async function harness(t: TestContext) {
       transports: ['websocket'],
       forceNew: true,
       reconnection: false,
-      auth: { name, token },
+      auth: { name, token, atlas: regions.length },
     })
     clients.push(socket)
     await next(socket, 'connect')

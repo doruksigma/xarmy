@@ -5,6 +5,8 @@ import { merge } from './protocol'
 import type { Command, SceneProps } from './contract'
 import type { Lang } from './panels'
 import { SiteClient } from './site-client'
+import { regions } from './atlas'
+import { readWorld, type WireCampaign } from './site-protocol'
 
 const key = 'ballfront:1936:'
 const read = (k: string) => {
@@ -65,7 +67,7 @@ export const useStore = create<Store>(() => ({
 export const set = useStore.setState,
   get = useStore.getState
 const integrated = import.meta.env.MODE === 'site'
-const standard = integrated ? null : io({ auth: { name, token }, autoConnect: false })
+const standard = integrated ? null : io({ auth: { name, token, atlas: regions.length }, autoConnect: false })
 const site = integrated ? new SiteClient({ name, token }) : null
 export const socket = site ?? standard!
 site?.on('frame', (session: Campaign) => set({ session }))
@@ -133,12 +135,14 @@ listen('connect', () => {
 listen('disconnect', () => set({ connected: false, joining: false }))
 listen('profile', (profile: Player) => {
   save('name', profile.name)
-  socket.auth = { name: profile.name, token }
+  socket.auth = { name: profile.name, token, atlas: regions.length }
   set({ profile })
 })
 listen('rooms', (rooms: RoomInfo[]) => set({ rooms }))
 listen('rank', (rank: Player[]) => set({ rank }))
-listen('world', (session: Campaign) => {
+site?.on('world', begin)
+standard?.on('world', (world: WireCampaign) => begin(readWorld(world)))
+function begin(session: Campaign) {
   mark(session.room.code)
   const current = get().session
   const changed =
@@ -149,7 +153,7 @@ listen('world', (session: Campaign) => {
     toast: undefined,
     ...(changed ? { chat: [], muted: [], ack: undefined } : {}),
   })
-})
+}
 listen('delta', (p: Patch) => {
   const session = get().session
   if (!session || p.seq !== session.seq + 1) {

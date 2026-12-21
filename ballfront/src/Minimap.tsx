@@ -1,11 +1,17 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { PointerEvent } from 'react'
 import { regions, width, height, nation } from './atlas'
 import { visualStacks } from './balls-view'
 import type { Game, Point } from './contract'
 
 type Props = { game: Game; country: string; onFocus: (p: Point) => void; center?: Point }
-type AtlasCache = { surface: HTMLCanvasElement; colors: string[]; paths: Path2D[] }
+const districts = regions.filter((r) => r.home)
+type AtlasCache = {
+  surface: HTMLCanvasElement
+  colors: string[]
+  hidden: Uint8Array
+  paths: Path2D[]
+}
 
 // Retain the political map when only the camera moves. The authoritative
 // per-player state supplies fog. Never infer missing units from ownership.
@@ -19,13 +25,13 @@ function createCache(): AtlasCache {
   ctx.scale(3, 3)
   ctx.lineWidth = 0.35
   ctx.lineJoin = 'round'
-  const paths = regions.map(({ polygon }) => {
+  const paths = districts.map(({ polygon }) => {
     const path = new Path2D()
     for (const point of polygon) path.lineTo(point.x, point.y)
     path.closePath()
     return path
   })
-  return { surface, paths, colors: [] }
+  return { surface, paths, colors: [], hidden: new Uint8Array(districts.length) }
 }
 
 export default function Minimap({ game, country, onFocus, center }: Props) {
@@ -33,33 +39,35 @@ export default function Minimap({ game, country, onFocus, center }: Props) {
   const cache = useRef<AtlasCache | null>(null)
   const origin = center ?? regions[nation[country].capital]
   useEffect(() => {
-    const { surface, paths, colors } = (cache.current ??= createCache())
+    const { surface, paths, colors, hidden } = (cache.current ??= createCache())
     const ctx = surface.getContext('2d')!
-    for (const r of regions) {
-      if (!r.home) break
-      const p = game.provinces[r.id]
+    // District IDs are not contiguous: sea lanes may precede new land.
+    for (let i = 0; i < districts.length; i++) {
+      const p = game.provinces[districts[i].id]
       const fill = p.owner === country ? '#ffdb70' : (nation[p.owner]?.color ?? '#657275')
-      const color = p.visible === false ? fill + '66' : fill
-      if (colors[r.id] === color) continue
-      colors[r.id] = color
-      if (p.visible === false) {
+      const fog = +(p.visible === false)
+      if (colors[i] === fill && hidden[i] === fog) continue
+      colors[i] = fill
+      hidden[i] = fog
+      if (fog) {
         ctx.fillStyle = ctx.strokeStyle = '#14293b'
-        ctx.fill(paths[r.id])
-        ctx.stroke(paths[r.id])
+        ctx.fill(paths[i])
+        ctx.stroke(paths[i])
       }
-      ctx.fillStyle = ctx.strokeStyle = color
-      ctx.fill(paths[r.id])
-      ctx.stroke(paths[r.id])
+      ctx.fillStyle = ctx.strokeStyle = fog ? fill + '66' : fill
+      ctx.fill(paths[i])
+      ctx.stroke(paths[i])
     }
   }, [game.provinces, country])
 
+  const markers = useMemo(() => visualStacks(game.units), [game.units])
   useEffect(() => {
     const ctx = canvas.current?.getContext('2d')
     if (!ctx || !cache.current) return
     ctx.drawImage(cache.current.surface, 0, 0)
     ctx.save()
     ctx.scale(3, 3)
-    for (const [unit] of visualStacks(game.units)) {
+    for (const [unit] of markers) {
       if (unit.hp <= 0 || game.provinces[unit.region]?.visible === false) continue
       ctx.fillStyle = unit.owner === country ? '#fff9d4' : '#de5b4c'
       ctx.fillRect(unit.x - 0.4, unit.y - 0.4, 0.8, 0.8)
@@ -73,7 +81,7 @@ export default function Minimap({ game, country, onFocus, center }: Props) {
     ctx.strokeStyle = 'white'
     ctx.stroke()
     ctx.restore()
-  }, [game, country, origin.x, origin.y])
+  }, [game.provinces, country, markers, origin.x, origin.y])
 
   function navigate(e: PointerEvent<HTMLCanvasElement>) {
     const rect = e.currentTarget.getBoundingClientRect()

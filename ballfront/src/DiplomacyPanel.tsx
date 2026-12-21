@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState, type ReactNode } from 'react'
 import {
   Check,
   Clock3,
@@ -14,7 +14,7 @@ import {
 import { nation, nations, provinceLabel, regions } from './atlas'
 import { config } from './balance'
 import { Flag } from './Base'
-import type { Command, Deal, Game, Treaty } from './contract'
+import type { Command, Deal, Game, Region, Treaty } from './contract'
 import { allied, atWar, canPass, opponents } from './diplomacy'
 import { label, tr } from './labels'
 import type { Common, Lang } from './panels'
@@ -134,7 +134,23 @@ function Conference({ game: g, country, lang, focus, loser }: Common & { loser: 
   )
 }
 
-export default function Diplomacy(props: Common) {
+// Ownership may change every tick. Skip rebuilding potentially thousands of
+// option nodes when the available regions themselves are unchanged.
+const ClaimOptions = memo(
+  function ClaimOptions({ rows, lang }: { rows: Region[]; lang: Lang }) {
+    return rows.map((r) => (
+      <option value={r.id} key={r.id}>
+        {title(r.id, lang)}
+      </option>
+    ))
+  },
+  (prev, next) =>
+    prev.lang === next.lang &&
+    prev.rows.length === next.rows.length &&
+    prev.rows.every((r, i) => r === next.rows[i]),
+)
+
+export default function Diplomacy(props: Common & { children?: ReactNode }) {
   const { game: g, country, selected, focus, select, lang } = props,
     t = tr(lang)
   const [amount, setAmount] = useState('100')
@@ -143,11 +159,10 @@ export default function Diplomacy(props: Common) {
   const incoming = g.offers.filter((o) => o.to === country && o.expires > g.elapsed)
   const peace = g.settlements.filter((s) => s.winner === country)
   const owner = g.provinces[selected]?.owner
-  const other = nations.filter((n) => n.id !== country && !g.countries[n.id]?.fallen)
-  const target =
-    owner && owner !== country && !g.countries[owner]?.fallen
-      ? owner
-      : (incoming[0]?.from ?? opponents(g, country)[0] ?? other[0]?.id)
+  const target = owner || incoming[0]?.from || opponents(g, country)[0] || country
+  const own = target === country
+  const fallen = g.countries[target].fallen
+  const available = nations.filter((n) => n.id === target || !g.countries[n.id].fallen)
   const name = (id: string) => nation[id][lang]
   const flash = (id: string) => {
     const cap = nation[id].capital
@@ -204,7 +219,6 @@ export default function Diplomacy(props: Common) {
       ))}
     </>
   )
-  if (!target) return <div className="stack">{inbox}</div>
   const war = atWar(g, country, target),
     ally = allied(g, country, target)
   const pact = g.pacts.some((pair) => pair.includes(country) && pair.includes(target))
@@ -218,7 +232,9 @@ export default function Diplomacy(props: Common) {
   const ours = (action: Action) => () => send({ type: 'diplomacy', action, target })
   const capital = nation[target].capital
   const territory = regions.filter((r) => g.provinces[r.id].owner === target)
-  const claimable = territory.filter((r) => r.id !== capital && !g.provinces[r.id].attacker)
+  const claimable = own || fallen || war
+    ? []
+    : territory.filter((r) => r.id !== capital && !g.provinces[r.id].attacker)
   const seen = g.units.filter((u) => u.owner === target).length
   const valid = Number.isSafeInteger(+amount) && +amount > 0 && +amount <= Math.min(1000000, me.money)
   const relations = (ids: string[]) => (ids.length ? ids.map(name).join(', ') : '—')
@@ -230,8 +246,7 @@ export default function Diplomacy(props: Common) {
   )
   return (
     <div className="stack">
-      {inbox}
-      <div className="row">
+      <div className="line">
         <Flag id={target} />
         <select
           aria-label={t('Hedef ülke', 'Target country')}
@@ -239,7 +254,7 @@ export default function Diplomacy(props: Common) {
           onChange={(e) => flash(e.target.value)}
           style={{ minWidth: 0, flex: 1 }}
         >
-          {other.map((n) => (
+          {available.map((n) => (
             <option value={n.id} key={n.id}>
               {n[lang]}
             </option>
@@ -253,10 +268,19 @@ export default function Diplomacy(props: Common) {
           <MapPin size={16} />
         </button>
       </div>
+      {inbox}
       <div className="line">
         <strong>{g.players[target] || t('Yapay zekâ', 'AI')}</strong>
         <span className="push gold">
-          {war ? t('Savaşta', 'At war') : ally ? t('Müttefik', 'Ally') : t('Barışta', 'At peace')}
+          {own
+            ? t('Ülken', 'Your country')
+            : fallen
+              ? t('Teslim oldu', 'Surrendered')
+              : war
+                ? t('Savaşta', 'At war')
+                : ally
+                  ? t('Müttefik', 'Ally')
+                  : t('Barışta', 'At peace')}
         </span>
       </div>
       <div className="line note">
@@ -264,9 +288,9 @@ export default function Diplomacy(props: Common) {
       </div>
       <div className="line note">
         <Shield size={14} />
-        {t('Görülen kuvvet', 'Observed strength')}
+        {own ? t('Kuvvet', 'Strength') : t('Görülen kuvvet', 'Observed strength')}
         <strong className="push">
-          {seen ? '≈ ' + seen + ' ' + t('birlik', 'units') : t('Bilinmiyor', 'Unknown')}
+          {own || seen ? (own ? '' : '≈ ') + seen + ' ' + t('birlik', 'units') : t('Bilinmiyor', 'Unknown')}
         </strong>
       </div>
       <small>
@@ -286,7 +310,7 @@ export default function Diplomacy(props: Common) {
           {time(o.expires - g.elapsed, lang)}
         </small>
       ))}
-      {war ? (
+      {own ? props.children : fallen ? null : war ? (
         <>
           {treaty('peace')}
           {concede === target ? (
@@ -381,11 +405,7 @@ export default function Diplomacy(props: Common) {
                 <option disabled value="">
                   {t('Bölge seç', 'Select region')}
                 </option>
-                {claimable.map((r) => (
-                  <option value={r.id} key={r.id}>
-                    {title(r.id, lang)}
-                  </option>
-                ))}
+                <ClaimOptions rows={claimable} lang={lang} />
               </select>
               <button
                 disabled={pending('demand') || !claimable.some((r) => r.id === selected)}

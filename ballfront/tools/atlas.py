@@ -287,9 +287,35 @@ def encoded_line(points):
     return ''.join(out)
 
 def pack(data):
-    for r in data['regions']:r['polygon']=encoded_line(r['polygon'])
-    for e in data['borders']:e['points']=encoded_line(e['points'])
-    data['rivers']=list(map(encoded_line,data['rivers']))
+    # Each border arc is a contiguous run on a polygon we already ship.
+    # A signed vertex count records the drawing direction and wraps at zero.
+    regions = data['regions']
+    strokes = []
+    for e in data['borders']:
+        ring = regions[e['a']]['polygon']
+        path = e['points']
+        start = ring.index(path[0])
+        step = 1 if ring[(start+1)%len(ring)] == path[1] else -1
+        assert all(ring[(start+i*step)%len(ring)] == pt for i,pt in enumerate(path))
+        strokes.extend([e['a'],e['b'],start,step*len(path)])
+    data['strokes'] = strokes
+    del data['borders']
+    # Only split districts need a parent. Don't repeat its name, country
+    # and European status across thousands of entries.
+    terrain_codes = ['plain','forest','desert','mountain']
+    data['terrains'] = terrain_codes
+    data['districts'] = []
+    data['rings'] = []
+    data['adjacent'] = []
+    for r in regions:
+        geom = encoded_line(r['polygon'])
+        if 'parent' in r:
+            data['districts'].extend([r['parent'],r['x'],r['y'],terrain_codes.index(r['terrain']),int('river' in r)])
+            data['rings'].append(geom)
+            data['adjacent'].append(r['neighbors'])
+        else: r['polygon']=geom
+    data['regions'] = [r for r in regions if 'parent' not in r]
+    data['rivers'] = list(map(encoded_line,data['rivers']))
     return data
 
 
@@ -464,9 +490,140 @@ def connect(parts,regions):
     for r in regions: r['neighbors'].sort()
     return borders
 
+def refine(data):
+    """Subdivide the largest land parcels, retaining original IDs, cities and
+    shipping lanes. These are gameplay sectors inside administrative borders.
+    Store each cut vertex once so a neighbour gets the identical joined edge.
+    """
+    import heapq
+    from bisect import bisect_left
+
+    regions = data['regions']
+    rings = [[(p['x'],p['y']) for p in r['polygon']] for r in regions]
+    original = len(regions)
+    coast = {(a,b) for r,ring in zip(regions,rings) if not r['home']
+             for a,b in zip(ring,ring[1:]+ring[:1])}
+    def coastal(a,b): return (a,b) in coast or (b,a) in coast
+    navigable = {(a,b) for r,ring in zip(regions,rings)
+                 if not r['home'] and any(not regions[j]['home'] for j in r['neighbors'])
+                 for a,b in zip(ring,ring[1:]+ring[:1])}
+    def seafront(ring):
+        return any(((a,b) in navigable or (b,a) in navigable) and math.dist(a,b) >= .006
+                   for a,b in zip(ring,ring[1:]+ring[:1]))
+
+    cuts = {}
+    def expand(a,b):
+        m = cuts.get((a,b))
+        return expand(a,m) + expand(m,b) if m else [a]
+    def joined(ring):
+        return [p for a,b in zip(ring, ring[1:]+ring[:1]) for p in expand(a,b)]
+
+    def divide(i):
+        # Evaluate short, balanced chords across this parcel. A small bend
+        # keeps the interior front organic. All seams must be legal on the
+        # same 1/1000-unit grid that the game uses.
+        ring = joined(rings[i])
+        r = regions[i]
+        fixed = Point(r['x'], r['y']) if i < original else None
+        poly = Polygon(ring)
+        scale = math.sqrt(poly.area)
+        added = {}
+        pts = []
+        for a,b in zip(ring,ring[1:]+ring[:1]):
+            pts.append(a)
+            if math.dist(a,b) > scale*.24 and not coastal(a,b):
+                m = tuple(round((x+y)/2,3) for x,y in zip(a,b))
+                if m not in (a,b) and poly.boundary.distance(Point(m)) < .001:
+                    added[m]=(a,b)
+                    pts.append(m)
+        n = len(pts)
+        if n < 4: return None
+        lengths = [0]
+        areas = [0]
+        for a,b in zip(pts,pts[1:]+pts[:1]):
+            lengths.append(lengths[-1]+math.dist(a,b))
+            areas.append(areas[-1]+a[0]*b[1]-b[0]*a[1])
+        total = lengths[-1]
+        sample = {bisect_left(lengths,total*j/32)%n for j in range(32)}
+        choices = []
+        for l in sorted(sample):
+            a = pts[l]
+            for fraction in (.37,.44,.5,.56,.63):
+                h = bisect_left(lengths,lengths[l]+total*fraction)
+                if not l+2 <= h <= min(n-1,n+l-2): continue
+                b = pts[h]
+                share = (areas[h]-areas[l]+b[0]*a[1]-a[0]*b[1])/areas[-1]
+                if .19 < share < .81:
+                    score = math.dist(a,b)/scale + abs(.5-share)*1.65
+                    choices.append((score,l,h))
+        for _,l,h in sorted(choices):
+            a,b = pts[l], pts[h]
+            def bend(t,k):
+                return (round(a[0]+(b[0]-a[0])*t+(a[1]-b[1])*k,3),
+                        round(a[1]+(b[1]-a[1])*t+(b[0]-a[0])*k,3))
+            direction = 1 if (i+l)%2 else -1
+            mid = [bend(.36,.085*direction),bend(.68,-.047*direction)]
+            if fixed and LineString([a,*mid,b]).distance(fixed) < min(.20,scale*.12): continue
+            keep = {a,b}
+            left = [p for p in pts[l:h+1] if p in keep or p not in added] + mid[::-1]
+            right = [p for p in pts[h:]+pts[:l+1] if p in keep or p not in added] + mid
+            parts = [Polygon(left),Polygon(right)]
+            if any(not p.is_valid or p.area < .12*poly.area for p in parts): continue
+            if abs(sum(p.area for p in parts)-poly.area) > .002*poly.length: continue
+            if fixed:
+                if parts[1].contains(fixed): left,right = right,left
+                elif not parts[0].contains(fixed): continue
+                if r.get('port') and not seafront(left): continue
+            for v in (a,b):
+                if v in added:
+                    x,y = added[v]
+                    cuts[(x,y)] = cuts[(y,x)] = v
+            return left,right
+
+    groups = defaultdict(list)
+    for i,r in enumerate(regions):
+        if r['home']: groups[r['home'],bool(r.get('europe'))].append(i)
+    for group,ids in groups.items():
+        queue = [(-Polygon(rings[i]).area,i) for i in ids]
+        heapq.heapify(queue)
+        for _ in range(4*len(ids)):
+            while queue:
+                _,i = heapq.heappop(queue)
+                split = divide(i)
+                if split: break
+            else: raise ValueError(('No viable split',group))
+            rings[i],new = split
+            j = len(rings)
+            rings.append(new)
+            r = regions[i]
+            child = dict(id=j,parent=r.get('parent',i),home=r['home'],province=r['province'])
+            if r.get('europe'): child['europe']=True
+            regions.append(child)
+            for idx in (i,j):
+                heapq.heappush(queue,(-Polygon(rings[idx]).area,idx))
+
+    river_index = sh.STRtree([LineString([(p['x'],p['y']) for p in line]) for line in data['rivers']])
+    parts = []
+    for i,r in enumerate(regions):
+        ring = joined(rings[i])
+        p = Polygon(ring)
+        assert p.is_valid, (i,sh.is_valid_reason(p))
+        parts.append((r['home'],p))
+        r['polygon'] = list(map(point,ring))
+        r['neighbors'] = []
+        if 'parent' in r:
+            r.update(center(p))
+            r['terrain'] = terrain(r['x'],r['y'])
+        if r['home']:
+            r.pop('river',None)
+            if len(river_index.query(p,predicate='crosses')): r['river']=True
+    data['borders'] = connect(parts,regions)
+    assert sum(1 for r in regions if r.get('europe')) == 7575
+
+
 def validate(data):
     regions, nations = data['regions'], data['nations']
-    assert 1500 <= sum(bool(r['home']) for r in regions) <= 3000
+    assert sum(bool(r['home']) for r in regions) == 9395
     assert len(nations) >= 30
     assert all(bool(r.get('province')) == bool(r['home']) for r in regions)
     assert len({n['color'] for n in nations}) == len(nations)
@@ -569,9 +726,11 @@ def write(named_parts,cities,river_lines):
         if coast and not any('port' in r for r in coast):
             max(coast,key=lambda r:('city' in r,parts[r['id']][1].area))['port']=True
     data=dict(width=W,height=H,regions=regions,borders=borders,nations=nations,rivers=[list(map(point,s.coords)) for s in river_lines])
+    refine(data)
     validate(data)
+    boundary_count = len(data["borders"])
     OUT.write_text(json.dumps(pack(data),ensure_ascii=False,separators=(',',':'))+'\n')
-    print(len(regions),len(borders),Counter(r['terrain'] for r in regions),OUT.stat().st_size)
+    print(len(regions),boundary_count,Counter(r['terrain'] for r in regions),OUT.stat().st_size)
 
 if __name__=='__main__':
     shapes=outlines(sys.argv[2])

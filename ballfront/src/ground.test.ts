@@ -208,3 +208,61 @@ test('supply loss drains morale and firepower, restoration never heals lost hit 
   assert.ok(u.morale > low)
   assert.equal(u.hp, 60)
 })
+
+test('an unoccupied capture resets after withdrawal or loading a campaign without the attacker', () => {
+  const g = game()
+  const edge = front(g)
+  const defender = neighbor
+  const target = regions[edge].neighbors.find((n) => g.provinces[n].owner === defender)!
+  const leader = lead(g)
+  const soldier = member(g)
+  g.wars.push([country, defender])
+  g.units = [soldier]
+  leader.order = 'attack'
+  Object.assign(soldier, { region: target, x: regions[target].x, y: regions[target].y })
+  stepArmy(g, 0.2)
+  assert.equal(g.provinces[target].attacker, country)
+  assert.ok(g.provinces[target].capture! > 0)
+  const loaded = structuredClone(g)
+  for (const world of [g, loaded]) {
+    world.units = []
+    stepArmy(world, 0.2)
+    assert.equal(world.provinces[target].owner, defender)
+    assert.equal(world.provinces[target].capture, undefined)
+    assert.equal(world.provinces[target].attacker, undefined)
+  }
+})
+
+test('a port opening or closing restores or cuts supply even if province ownership did not change', () => {
+  const g = game()
+  const island = regions.find(
+    (r) => r.home === country && r.port && r.id !== capital && g.provinces[r.id].build.port,
+  )!
+  const u = member(g)
+  u.region = island.id
+  // Isolate this port from nearby land supply, leaving sea access intact.
+  for (const id of island.neighbors) if (g.provinces[id].owner === country) g.provinces[id].owner = neighbor
+  seconds(g, 2)
+  assert.equal(u.supplied, true)
+  delete g.provinces[island.id].build.port
+  seconds(g, 2)
+  assert.equal(u.supplied, false)
+  g.provinces[island.id].build.port = 1
+  seconds(g, 2)
+  assert.equal(u.supplied, true)
+})
+
+test('distant wars leave an unrelated border patrol marching on the same path', () => {
+  const g = game()
+  const c = lead(g)
+  assert.equal(armyAction(g, country, { type: 'order', id: c.id, order: 'guard', border: neighbor }), null)
+  seconds(g, 1)
+  const unit = member(g)
+  const route = unit.path
+  const before = { x: unit.x, y: unit.y }
+  g.wars.push(['germany', 'france'])
+  seconds(g, 2)
+  assert.ok(unit.path.length > 0)
+  assert.equal(unit.path, route)
+  assert.ok(dist(before, unit) > 0)
+})

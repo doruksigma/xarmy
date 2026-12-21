@@ -5,6 +5,7 @@ export type Region = Point & {
   polygon: Point[]
   neighbors: number[]
   terrain: 'plain' | 'forest' | 'mountain' | 'desert' | 'sea'
+  parent?: number // Original district ID for subdivisions added to the 1936 atlas.
   province?: string
   towns?: (Point & { name: string })[]
   city?: string

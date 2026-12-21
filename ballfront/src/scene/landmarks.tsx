@@ -2,6 +2,11 @@ import { useEffect, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
   BoxGeometry,
+  Box3,
+  Fog,
+  Frustum,
+  Matrix4,
+  Vector3,
   CircleGeometry,
   Color,
   ConeGeometry,
@@ -16,13 +21,14 @@ import {
   BufferGeometry,
   Float32BufferAttribute,
 } from 'three'
-import { regions, rivers } from '../atlas'
+import { regions, rivers, regionWeight } from '../atlas'
+import { instanceVisibility } from './culling'
 import type { Game, Point, Region } from '../contract'
 import { Kit } from '../models/geometry'
 import { GROUND } from './camera'
 import { contains } from '../ground-routes'
 import { groundRegion } from './walkground'
-import { overWater } from './walk'
+import { overWater, viewDepth } from './walk'
 import { pixelsPerUnit } from './surface'
 import type { WalkerPose } from './WalkerModel'
 
@@ -127,7 +133,7 @@ const shape: Record<Form, () => BufferGeometry> = {
 }
 function kit() {
   // Keep batches local so a close view does not submit every tree in Europe.
-  const data = new Map<string, { shape: Form; items: Item[] }>()
+  const data = new Map<Form, Map<number, Item[]>>()
   function part(
     form: Form,
     x: number,
@@ -139,13 +145,12 @@ function kit() {
     c: string,
     yaw = 0,
   ) {
-    const cell = form + ':' + Math.floor(x / 26) + ':' + Math.floor(z / 24)
-    let bucket = data.get(cell)
-    if (!bucket) {
-      bucket = { shape: form, items: [] }
-      data.set(cell, bucket)
-    }
-    bucket.items.push({ x, y: y + GROUND, z, w, h, d, c, yaw })
+    const cell = Math.floor(x / 6) + 64 * Math.floor(z / 6)
+    let buckets = data.get(form)
+    if (!buckets) data.set(form, (buckets = new Map()))
+    let bucket = buckets.get(cell)
+    if (!bucket) buckets.set(cell, (bucket = []))
+    bucket.push({ x, y: y + GROUND, z, w, h, d, c, yaw })
   }
   function shade(x: number, z: number, size: number) {
     part('shade', x + size * 0.23, 0.008, z - 0.135 * size, size * 1.95, 1, size * 1.39, '#131a29', -0.97)
@@ -153,41 +158,51 @@ function kit() {
   function done() {
     const group = new Group()
     const obj = new Object3D()
-    // Neighbourhoods sharing a shape also share the same GPU buffers.
-    const batch = new Map<Form, InstancedMesh>()
-    const paint = new Color()
-    for (const { shape: name, items } of data.values()) {
-      const model = batch.get(name)
-      const geometry = model?.geometry ?? shape[name]()
+    const paint = new Color(),
+      point = new Vector3()
+    const batches: ReturnType<typeof instanceVisibility>[] = []
+    for (const [name, buckets] of data) {
+      const geometry = shape[name]()
       const material =
-        model?.material ??
-        (name === 'shade'
+        name === 'shade'
           ? new MeshBasicMaterial({ transparent: true, opacity: 0.61, depthWrite: false, vertexColors: true })
-          : new MeshLambertMaterial({ flatShading: true, vertexColors: !!geometry.getAttribute('color') }))
-      const mesh = new InstancedMesh(geometry, material, items.length)
-      batch.set(name, mesh)
-      items.forEach((i, j) => {
-        obj.position.set(i.x, i.y, i.z)
-        obj.rotation.set(0, i.yaw, 0)
-        obj.scale.set(i.w, i.h, i.d)
-        obj.updateMatrix()
-        mesh.setMatrixAt(j, obj.matrix)
-        mesh.setColorAt(j, paint.set(i.c))
-      })
-      mesh.computeBoundingSphere()
+          : new MeshLambertMaterial({ flatShading: true, vertexColors: !!geometry.getAttribute('color') })
+      let count = 0
+      for (const items of buckets.values()) count += items.length
+      const mesh = new InstancedMesh(geometry, material, count)
+      const cells = []
+      let j = 0
+      for (const items of buckets.values()) {
+        const bounds = new Box3()
+        for (const i of items) {
+          obj.position.set(i.x, i.y, i.z)
+          obj.rotation.set(0, i.yaw, 0)
+          obj.scale.set(i.w, i.h, i.d)
+          obj.updateMatrix()
+          mesh.setMatrixAt(j, obj.matrix)
+          mesh.setColorAt(j++, paint.set(i.c))
+          const radius = Math.max(i.w, i.d) * 0.85
+          bounds.expandByPoint(point.set(i.x - radius, i.y - i.h, i.z - radius))
+          bounds.expandByPoint(point.set(i.x + radius, i.y + i.h * 1.6, i.z + radius))
+        }
+        cells.push({ bounds, count: items.length })
+      }
+      batches.push(instanceVisibility(mesh, cells))
       group.add(mesh)
     }
-    return group
+    return {
+      group,
+      clip(frustum: Frustum) {
+        for (const update of batches) update(frustum)
+      },
+    }
   }
   return { part, shade, done }
 }
-function free(group: Group) {
-  const released = new Set<BufferGeometry>()
+function free({ group }: { group: Group }) {
   for (const child of group.children)
     if (child instanceof InstancedMesh) {
       child.dispose()
-      if (released.has(child.geometry)) continue
-      released.add(child.geometry)
       child.geometry.dispose()
       child.material.dispose()
     }
@@ -201,11 +216,24 @@ function avenues() {
     const r = groundRegion({ x, y })
     return r !== undefined && regions[r].terrain !== 'sea'
   }
-  for (const town of regions) {
-    if (!town.city) continue
-    const next = town.neighbors
-      .map((id) => regions[id])
-      .filter((r) => r.city && r.home === town.home && (town.capital || (!r.capital && r.id > town.id)))
+  // Keep the same town approaches when the two urban districts become
+  // separated by additional sectors of their own province.
+  const roads = new Map<number, Set<number>>()
+  for (const r of regions) {
+    const a = r.parent ?? r.id
+    if (!regions[a].city) continue
+    let links = roads.get(a)
+    if (!links) roads.set(a, (links = new Set()))
+    for (const id of r.neighbors) {
+      const b = regions[id].parent ?? id
+      if (a !== b && regions[b].city) links.add(b)
+    }
+  }
+  for (const [id, links] of roads) {
+    const town = regions[id]
+    const next = Array.from(links, (id) => regions[id]).filter(
+      (r) => r.city && r.home === town.home && (town.capital || (!r.capital && r.id > town.id)),
+    )
     const length = (p: Region) => Math.hypot(p.x - town.x, p.y - town.y)
     next.sort((a, b) => length(a) - length(b))
     for (const destination of next.slice(0, town.capital ? 4 : 1)) {
@@ -282,7 +310,9 @@ function decorate(quality: number, play: boolean) {
       forest = r.terrain === 'forest',
       desert = r.terrain === 'desert'
     const extent = mountain ? 0.95 : forest ? 0.76 : 0.49
-    const n = mountain ? (hi ? 3 : 2) : forest ? (hi ? 7 : 4) : desert ? 0 : rand() > 0.6 ? 1 : 0
+    // More map sectors should not multiply vegetation or cover city models.
+    const samples = mountain ? (hi ? 3 : 2) : forest ? (hi ? 7 : 4) : desert ? 0 : rand() > 0.6 ? 1 : 0
+    const n = Math.floor(samples * Math.sqrt(regionWeight[r.id]) + rand())
     for (let i = 0; i < n; i++) {
       const x = r.x + (rand() - 0.5) * extent * 2,
         z = r.y + (rand() - 0.5) * extent * 2
@@ -440,7 +470,7 @@ function facilities(key: string) {
       for (let i = -1; i <= 1; i++) part('cube', x + i * 0.16, h / 2, z + 0.52, 0.145, h, 0.129, '#818280')
     }
   }
-  return { group: done(), chimneys }
+  return { batch: done(), chimneys }
 }
 function shoreline(a: Region, b: Region) {
   let low = 0,
@@ -458,7 +488,7 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
   useFrame(() => {
     if (avatar) avatar.elevation = overWater(avatar) ? 0.014 - GROUND : scenery.elevation(avatar)
   }, -4)
-  const key = facilityRows(game)
+  const key = useMemo(() => facilityRows(game), [game?.provinces])
   const buildings = useMemo(() => facilities(key), [key])
   const smoke = useMemo(() => {
     const mesh = new InstancedMesh(
@@ -479,7 +509,7 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
   )
   useEffect(
     () => () => {
-      free(buildings.group)
+      free(buildings.batch)
       smoke.geometry.dispose()
       smoke.material.dispose()
       smoke.dispose()
@@ -487,16 +517,49 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
     [buildings, smoke],
   )
   const basis = useMemo(() => new Object3D(), [])
-  useFrame(({ clock, camera, size }) => {
+  const view = useMemo(
+    () => ({
+      clip: new Frustum(),
+      matrix: new Matrix4(),
+      last: new Matrix4(),
+      zoom: -1,
+      horizon: -1,
+    }),
+    [scenery, buildings],
+  )
+  useFrame(({ clock, camera, size, scene }) => {
     const zoom = pixelsPerUnit(camera, size.height)
-    if (scenery.streets) scenery.streets.visible = camera instanceof PerspectiveCamera && zoom > 25
-    scenery.fine.visible = quality > 0 && zoom > 15
-    scenery.main.visible = zoom > 6
-    buildings.group.visible = zoom > 11
+    const perspective = camera instanceof PerspectiveCamera
+    const horizon = perspective && scene.fog instanceof Fog ? Math.max(0, camera.far - scene.fog.far) : 0
+    view.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    if (view.zoom !== zoom || view.horizon !== horizon || !view.matrix.equals(view.last)) {
+      view.last.copy(view.matrix)
+      view.zoom = zoom
+      view.horizon = horizon
+      const frustum = view.clip.setFromProjectionMatrix(view.matrix)
+      frustum.planes[4].constant -= horizon
+      scenery.main.group.visible = zoom > 6
+      buildings.batch.group.visible = zoom > 11
+      if (scenery.main.group.visible) scenery.main.clip(frustum)
+      if (buildings.batch.group.visible) buildings.batch.clip(frustum)
+      // Window trim, local roads and extra branches become subpixel at
+      // distance. Keep the city and mountain silhouettes out to the fog.
+      if (perspective) {
+        const detail = Math.max(15, viewDepth(camera) * 1.32)
+        frustum.planes[4].constant -= Math.max(0, camera.far - horizon - detail)
+      }
+      if (scenery.streets) {
+        scenery.streets.group.visible = perspective && zoom > 25
+        if (scenery.streets.group.visible) scenery.streets.clip(frustum)
+      }
+      scenery.fine.group.visible = quality > 0 && zoom > 19
+      if (scenery.fine.group.visible) scenery.fine.clip(frustum)
+    }
     smoke.visible = quality > 0 && zoom > 20
     if (!smoke.visible) return
     let n = 0
-    for (const p of buildings.chimneys)
+    for (const p of buildings.chimneys) {
+      if (!view.clip.containsPoint(basis.position.set(p.x, GROUND + 0.9, p.y))) continue
       for (let j = 0; j < 3; j++) {
         const t = (clock.elapsedTime * 0.245 + j / 3 + p.x) % 1
         basis.position.set(p.x + t * t * 0.42, GROUND + 0.51 + 0.71 * t, p.y)
@@ -504,15 +567,20 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
         basis.updateMatrix()
         smoke.setMatrixAt(n++, basis.matrix)
       }
+    }
     smoke.count = n
-    smoke.instanceMatrix.needsUpdate = true
+    if (n) {
+      smoke.instanceMatrix.clearUpdateRanges()
+      smoke.instanceMatrix.addUpdateRange(0, n * 16)
+      smoke.instanceMatrix.needsUpdate = true
+    }
   })
   return (
     <>
-      <primitive object={scenery.main} />
-      <primitive object={scenery.fine} />
-      {scenery.streets && <primitive object={scenery.streets} />}
-      <primitive object={buildings.group} />
+      <primitive object={scenery.main.group} />
+      <primitive object={scenery.fine.group} />
+      {scenery.streets && <primitive object={scenery.streets.group} />}
+      <primitive object={buildings.batch.group} />
       <primitive object={smoke} />
     </>
   )

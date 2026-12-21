@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { PerspectiveCamera, Vector2, Vector3 } from 'three'
 import { height, nation, regions, width } from '../atlas'
 import { dist } from '../ground-routes'
+import { groundRegion } from './walkground'
 import { bindControls, GROUND, viewState } from './camera'
 import {
   RUN_SPEED,
@@ -19,7 +20,7 @@ import {
   jump,
   stopWalk,
   followWalker,
-  walkTarget,
+  walkPoint,
 } from './walk'
 
 const start = () => newWalk(nation.turkey.capital)
@@ -49,17 +50,9 @@ test('keyboard and touch movement agree across frame rates, including sprint', (
   assert.ok(Math.abs(dist(a.pose, start().pose) - RUN_SPEED / 2) < 1e-6)
 })
 
-test('walk to tap stops at target and manual controls or losing focus cancel the trip', () => {
+test('stopping clears keyboard and stick input', () => {
   const w = start()
-  const dest = { x: w.pose.x + 0.36, y: w.pose.y }
-  w.destination = dest
-  for (let i = 0; i < 20; i++) stepWalker(w, 1 / 60)
-  assert.equal(dist(w.pose, dest), 0)
-  assert.equal(w.destination, undefined)
-  w.destination = start().pose
   w.stick.y = 1
-  stepWalker(w, 0.02)
-  assert.equal(w.destination, undefined)
   w.keys.add('KeyA')
   stopWalk(w)
   const point = { ...w.pose }
@@ -90,7 +83,7 @@ test('perspective picking and follow stay aligned after changing aspect, zoom an
     w.tilt += 0.19
     followWalker(w, camera, aspect)
     const screen = new Vector3(target.x, GROUND, target.y).project(camera)
-    const result = walkTarget(camera, new Vector2(screen.x, screen.y))
+    const result = walkPoint(camera, new Vector2(screen.x, screen.y))
     assert.ok(result && dist(target, result) < 1e-5)
     const center = new Vector3(w.pose.x, GROUND + WALKER_SIZE / 2, w.pose.y).project(camera)
     assert.ok(Math.abs(center.x) < 1e-6 && center.y < 0 && center.y > -0.4)
@@ -249,20 +242,16 @@ function pointer(canvas: HTMLCanvasElement, type: string, x: number, y: number, 
 
 test('right drag looks right and up, left tap reaches troops in local pixels and left drag does not rotate', () => {
   inputHarness((win, canvas) => {
-    const w = start(),
-      camera = new PerspectiveCamera()
+    const w = start()
     const taps: unknown[] = []
-    const off = bindWalk(canvas, w, camera, (point, touch) => {
+    const off = bindWalk(canvas, w, (point, touch) => {
       taps.push({ point, touch })
-      return true
     })
-    const target = (w.destination = { x: w.pose.x + 1, y: w.pose.y })
     pointer(canvas, 'down', 124, 70, 2)
     pointer(canvas, 'up', 124, 70, 2)
     pointer(canvas, 'down', 124, 70)
     pointer(canvas, 'up', 124, 70)
     assert.deepEqual(taps, [{ point: { x: 200, y: 100 }, touch: false }])
-    assert.equal(w.destination, target)
     pointer(canvas, 'down', 124, 70)
     pointer(canvas, 'move', 224, 50)
     pointer(canvas, 'up', 224, 50)
@@ -292,9 +281,8 @@ test('a walking joystick, one-finger orbit and pinch zoom are independent of ord
   inputHarness((_, canvas) => {
     const w = start()
     let taps = 0
-    const off = bindWalk(canvas, w, new PerspectiveCamera(), () => {
+    const off = bindWalk(canvas, w, () => {
       taps++
-      return true
     })
     const origin = { ...w.pose }
     const angle = w.azimuth,
@@ -407,7 +395,7 @@ test('high upward drag looks near the zenith without sinking the camera through 
     for (const scale of [1, 0.05, 20]) {
       const w = start()
       const camera = new PerspectiveCamera(52, 1, 0.055, 68)
-      const off = bindWalk(canvas, w, camera, () => false)
+      const off = bindWalk(canvas, w, () => {})
       zoomWalker(w, scale)
       pointer(canvas, 'down', 180, 360, 2)
       pointer(canvas, 'move', 180, -150, 2)
@@ -421,7 +409,7 @@ test('high upward drag looks near the zenith without sinking the camera through 
   })
 })
 
-test('tap to walk on water intersects the sea surface below the shore', () => {
+test('picking water for naval orders intersects the sea surface below the shore', () => {
   const sea = regions.find(
     (r) => r.terrain === 'sea' && r.neighbors.every((id) => regions[id].terrain === 'sea'),
   )!
@@ -429,7 +417,7 @@ test('tap to walk on water intersects the sea surface below the shore', () => {
   camera.position.set(sea.x, 4, sea.y + 0.5)
   camera.lookAt(sea.x, 0, sea.y)
   camera.updateMatrixWorld()
-  const point = walkTarget(camera, new Vector2(0, 0))
+  const point = walkPoint(camera, new Vector2(0, 0))
   assert.ok(point && dist(point, sea) < 1e-5)
 })
 
@@ -462,7 +450,7 @@ test('zoom runs from the eyes to a selectable whole map and back without moving 
     for (const id of [nation.turkey.capital, nation.germany.capital, nation.france.capital]) {
       const region = regions[id]
       const projected = new Vector3(region.x, GROUND, region.y).project(camera)
-      const target = walkTarget(camera, new Vector2(projected.x, projected.y))
+      const target = walkPoint(camera, new Vector2(projected.x, projected.y))
       assert.ok(target && dist(target, region) < 1e-5)
     }
   }
@@ -472,7 +460,7 @@ test('zoom runs from the eyes to a selectable whole map and back without moving 
   assert.deepEqual(w.pose, origin)
 })
 
-test('sprinting covers the map quickly without sailing past taps or crossing the atlas edge', () => {
+test('sprinting covers the map quickly without crossing the atlas edge', () => {
   const w = start()
   w.sprint = true
   w.keys.add('KeyA')
@@ -482,10 +470,36 @@ test('sprinting covers the map quickly without sailing past taps or crossing the
   for (let i = 0; i < 90; i++) stepWalker(w, 0.1)
   assert.ok(w.pose.x >= 0 && w.pose.x < 0.1)
   w.keys.clear()
-  const point = { x: 3.26, y: w.pose.y }
-  w.destination = point
+  const edge = { ...w.pose }
   stepWalker(w, 0.1)
-  stepWalker(w, 0.1)
-  assert.equal(dist(w.pose, point), 0)
-  assert.equal(w.destination, undefined)
+  assert.equal(dist(w.pose, edge), 0)
+})
+
+test('bare land taps select the projected province without setting the character in motion', () => {
+  inputHarness((_, canvas) => {
+    const w = start()
+    const origin = { ...w.pose }
+    const camera = new PerspectiveCamera(52, 1, 0.055, 68)
+    w.distance = 180
+    followWalker(w, camera, 2)
+    const picked: number[] = []
+    const off = bindWalk(canvas, w, (p) => {
+      const ndc = new Vector2((p.x * 2) / canvas.clientWidth - 1, 1 - (p.y * 2) / canvas.clientHeight)
+      const ground = walkPoint(camera, ndc)
+      if (ground) picked.push(groundRegion(ground)!)
+    })
+    const rect = canvas.getBoundingClientRect()
+    for (const [country, pointerId] of [[nation.germany, 0], [nation.turkey, 3]] as const) {
+      const region = regions[country.capital]
+      const screen = new Vector3(region.x, GROUND, region.y).project(camera)
+      const x = rect.left + (screen.x + 1) * rect.width / 2
+      const y = rect.top + (1 - screen.y) * rect.height / 2
+      pointer(canvas, 'down', x, y, 0, pointerId)
+      pointer(canvas, 'up', x, y, 0, pointerId)
+      for (let frame = 0; frame < 20; frame++) stepWalker(w, 1 / 60)
+      assert.deepEqual(w.pose, origin)
+    }
+    assert.deepEqual(picked, [nation.germany.capital, nation.turkey.capital])
+    off()
+  })
 })

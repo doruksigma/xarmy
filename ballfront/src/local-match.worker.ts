@@ -1,4 +1,5 @@
 import { changes } from '../server/delta'
+import { archive, restore } from './campaign-storage'
 import { nation, nations, regions } from './atlas'
 import type { Command, Difficulty, Game } from './contract'
 import { command, createGame, step } from './engine'
@@ -14,13 +15,13 @@ type Request =
   | { op: 'start'; name: string; country: string; difficulty: Difficulty; training: boolean }
   | { op: 'cmd'; data: Command }
   | { op: 'switch'; data: string }
-  | { op: 'resume'; data: Snapshot }
+  | { op: 'resume'; data: string | null }
   | { op: 'save' | 'pause' | 'resync' }
 
 type Events = {
   world: Campaign
   delta: Patch
-  save: Snapshot
+  save: string
   notice: string
   expired: undefined
   paused: boolean
@@ -39,7 +40,9 @@ let timer: ReturnType<typeof setTimeout> | undefined
 
 function save(s: Snapshot) {
   s.room.elapsed = s.game.elapsed
-  emit('save', s)
+  // Serialization stays on the worker to avoid a large main-thread clone
+  // and JSON walk at each autosave.
+  emit('save', JSON.stringify(archive(s)))
   nextSave = s.game.elapsed + 15
 }
 
@@ -146,9 +149,10 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
   }
   if (req.op === 'resume') {
     try {
-      if (validSave(req.data)) {
-        assignSquads(req.data.game)
-        return open(req.data)
+      const saved = restore<Snapshot>(JSON.parse(req.data ?? 'null'))
+      if (validSave(saved)) {
+        assignSquads(saved.game)
+        return open(saved)
       }
     } catch {
       // An invalid local save must not take down the menu's worker bridge.

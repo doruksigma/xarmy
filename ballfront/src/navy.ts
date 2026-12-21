@@ -12,39 +12,66 @@ const water = (id: number) => Number.isSafeInteger(id) && regions[id]?.terrain =
 export const missionRange = (kind: Kind) => (kind === 'fighter' ? 20 : kind === 'bomber' ? 28 : 0)
 const berth = (port: number) => (landAt(port) ? regions[port].neighbors.filter(water) : [])
 
-// Immutable sea graph. Only the atlas's water-to-water, land-clear edges are
-// traversable. A shared breadth-first tree serves all ships in a fleet.
-const trees = new Map<number, { prev: Int32Array; size: number }>()
+// Sea components do not change when a port changes hands. Flood each one
+// once to choose the best sea for every port, without building a path tree
+// for every coastal cell at game startup.
+const waters = regions.filter((r) => r.terrain === 'sea')
+const waterIndex = new Int32Array(regions.length).fill(-1)
+const basinSize = new Uint32Array(regions.length)
+for (const [i, r] of waters.entries()) {
+  waterIndex[r.id] = i
+  if (basinSize[r.id]) continue
+  const queue = [r.id]
+  basinSize[r.id] = 1
+  for (const id of queue)
+    for (const n of regions[id].neighbors)
+      if (!basinSize[n] && water(n)) {
+        basinSize[n] = 1
+        queue.push(n)
+      }
+  for (const id of queue) basinSize[id] = queue.length
+}
+
+export function seaSpawn(port: number): number | undefined {
+  let best: number | undefined
+  for (const id of berth(port))
+    if (
+      best === undefined ||
+      basinSize[id] > basinSize[best] ||
+      (basinSize[id] === basinSize[best] &&
+        dist(regions[id], regions[port]) < dist(regions[best], regions[port]))
+    )
+      best = id
+  return best
+}
+
+// A fleet shares a breadth-first tree indexed only by water nodes. Adding
+// inland provinces cannot multiply the memory footprint of cached sea paths.
+const trees = new Map<number, Int32Array>()
 function tree(start: number) {
   const cached = trees.get(start)
   if (cached) return cached
-  const prev = new Int32Array(regions.length).fill(-1)
+  const prev = new Int32Array(waters.length).fill(-1)
   const queue = [start]
-  prev[start] = start
-  for (const head of queue) {
+  prev[waterIndex[start]] = start
+  for (const head of queue)
     for (const next of regions[head].neighbors) {
-      if (prev[next] !== -1 || !water(next)) continue
+      const index = waterIndex[next]
+      if (index < 0 || prev[index] !== -1) continue
       queue.push(next)
-      prev[next] = head
+      prev[index] = head
     }
-  }
-  const t = { prev, size: queue.length }
   if (trees.size >= 128) trees.delete(trees.keys().next().value!)
-  trees.set(start, t)
-  return t
+  trees.set(start, prev)
+  return prev
 }
-export function seaSpawn(port: number): number | undefined {
-  return berth(port).sort(
-    (a, b) =>
-      tree(b).size - tree(a).size || dist(regions[a], regions[port]) - dist(regions[b], regions[port]),
-  )[0]
-}
+
 export function waterPath(from: number, to: number): number[] | null {
   if (!water(from) || !water(to)) return null
-  const { prev } = tree(from)
-  if (prev[to] === -1) return null
+  const prev = tree(from)
+  if (prev[waterIndex[to]] === -1) return null
   const path = []
-  for (let id = to; id !== from; id = prev[id]) path.push(id)
+  for (let id = to; id !== from; id = prev[waterIndex[id]]) path.push(id)
   return path.reverse()
 }
 function coastalPath(starts: number[], end: number) {
@@ -619,13 +646,16 @@ export function stepNavy(g: Game, dt: number) {
   for (const c of g.commanders) if (c.voyage) convoy(g, c, troops.get(c.id)!, dt)
   // Once per simulation second, including after loading an old campaign.
   if (g.wars.length && Math.floor(g.elapsed + 1e-7) > Math.floor(g.elapsed - dt + 1e-7)) autoAir(g, forces)
-  const acquire = combatIndex(g)
+  const acquire = g.wars.length ? combatIndex(g) : () => undefined
   for (const u of forces)
     if (u.hp > 0) {
       if (aircraft(u)) flight(g, u, dt, acquire)
       else if (g.wars.length) shipCombat(g, u, acquire)
     }
 }
+
+const navalTargets = regions.filter((r) => (r.port || r.city) && r.neighbors.some(water))
+const cities = regions.filter((r) => r.city)
 
 /** AI receives the same intelligence and validates orders exactly as humans.
  * Visible fronts first, then public enemy cities and known coastal approaches. */
@@ -634,10 +664,8 @@ export function aiNavy(g: Game, owner: string) {
   if (!foes.size) return
   const intel = sight(g, owner)
   const seen = g.units.filter((u) => foes.has(u.owner) && intel.canSee(u))
-  const coasts = regions.filter(
-    (r) => foes.has(g.provinces[r.id].owner) && (r.port || r.city) && berth(r.id).length,
-  )
-  const aircraftTarget = regions.filter((r) => foes.has(g.provinces[r.id].owner) && r.city)
+  const coasts = navalTargets.filter((r) => foes.has(g.provinces[r.id].owner))
+  const aircraftTarget = cities.filter((r) => foes.has(g.provinces[r.id].owner))
   const own = g.units.filter((u) => u.owner === owner && u.hp > 0)
   const cover: number[] = []
   for (const u of own)

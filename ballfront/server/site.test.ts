@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import test from 'node:test'
-import { nation } from '../src/atlas'
+import { nation, regions } from '../src/atlas'
 import { stacks } from '../src/balls-view'
 import { unpack, type Reply } from '../src/site-protocol'
 import { siteRequest } from './site'
@@ -19,7 +19,7 @@ test(
       guest = nonce(32)
     let code: string | undefined
     const send = (token: string, op: string, data?: unknown, rid = nonce()) =>
-      siteRequest({ token, op, data, name: 'Oyuncu', rid, code })
+      siteRequest({ atlas: regions.length, token, op, data, name: 'Oyuncu', rid, code })
     const own = (r: Reply) => stacks(unpack(r.game!), 'turkey')
     const first = await send(host, 'join', {
       country: 'turkey',
@@ -86,7 +86,7 @@ test(
     const token = nonce(32),
       lease = nonce()
     const host = (op: string, data?: unknown, session = lease, rid = nonce()) =>
-      siteRequest({ token, name: 'Host', op, rid, lease: session, code, data })
+      siteRequest({ atlas: regions.length, token, name: 'Host', op, rid, lease: session, code, data })
     const first = await host('join', {
       country: 'turkey',
       create: { name: 'Oda', difficulty: 'normal', private: true },
@@ -94,7 +94,7 @@ test(
     })
     code = first.room!.code
     const joining = { code, country: 'germany', password: 'sifre' }
-    const guest = { name: 'Guest', token: nonce(32), code, op: 'join', rid: nonce(), data: joining }
+    const guest = { atlas: regions.length, name: 'Guest', token: nonce(32), code, op: 'join', rid: nonce(), data: joining }
     assert.equal((await siteRequest(guest)).room?.count, 2)
     assert.equal((await host('switch', 'germany')).notice, 'Ülke dolu')
     assert.equal((await host('switch', 'constructor')).notice, 'Geçersiz ülke')
@@ -140,3 +140,17 @@ test(
     assert.equal(reclaim.room!.count, 3)
   },
 )
+
+test('a stale client cannot enter or issue commands on a new map', { skip: sharedStorage }, async () => {
+  const reply = await siteRequest({
+    atlas: 2807,
+    token: nonce(32),
+    name: 'Oyuncu',
+    op: 'join',
+    rid: nonce(),
+    data: { country: 'turkey' },
+  })
+  assert.equal(reply.expired, true)
+  assert.match(reply.notice!, /Harita/)
+  assert.equal(reply.game, undefined)
+})

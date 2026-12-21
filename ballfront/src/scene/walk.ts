@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Raycaster, Vector2 } from 'three'
+import { type PerspectiveCamera, Raycaster, type Vector2 } from 'three'
 import { height, regions, width } from '../atlas'
 import type { Point } from '../contract'
 import { GROUND, resetOnInterrupt, type View } from './camera'
@@ -41,7 +41,6 @@ export function newWalk(capital: number) {
     sprint: false,
     deckHeight: 0,
     recenter: false,
-    destination: undefined as Point | undefined,
     vertical: 0,
     azimuth: pose.yaw,
     tilt: 0.225,
@@ -56,7 +55,6 @@ export function stopWalk(w: Walk) {
   w.keys.clear()
   w.stick.x = w.stick.y = w.pose.speed = 0
   w.sprint = false
-  w.destination = undefined
   w.orbit = undefined
 }
 export function jump(w: Walk) {
@@ -102,26 +100,17 @@ export function stepWalker(w: Walk, delta: number, map?: View) {
   const bearing = map?.angle ?? w.azimuth
   const sin = Math.sin(bearing),
     cos = Math.cos(bearing)
-  let dx = side * cos + back * sin,
+  const dx = side * cos + back * sin,
     dy = back * cos - side * sin
-  let distance = Math.hypot(dx, dy)
+  const distance = Math.hypot(dx, dy)
   const speed = w.sprint || held('ShiftLeft', 'ShiftRight') ? RUN_SPEED : WALK_SPEED
-  let travel = dt * speed * Math.min(1, distance)
-  if (distance) w.destination = undefined
-  else if (w.destination) {
-    dx = w.destination.x - p.x
-    dy = w.destination.y - p.y
-    distance = Math.hypot(dx, dy)
-    travel = Math.min(distance, dt * speed)
-    if (distance <= travel) w.destination = undefined
-  }
+  const travel = dt * speed * Math.min(1, distance)
   let motion = 0
   if (travel > 0) {
     const next = walkStep(p, (dx * travel) / distance, (dy * travel) / distance)
     const x = next.x - p.x,
       y = next.y - p.y
     const moved = Math.hypot(x, y)
-    if (moved < 0.0001 || x * dx + y * dy <= 0) w.destination = undefined
     if (moved > 0.0001) {
       const turn = Math.atan2(-x, -y) - p.yaw
       p.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 19))
@@ -223,18 +212,10 @@ export function walkPoint(camera: PerspectiveCamera, ndc: Vector2) {
   const water = -origin.y / direction.y
   return water <= limit ? at(water) : undefined
 }
-export function walkTarget(camera: PerspectiveCamera, ndc: Vector2) {
-  const p = walkPoint(camera, ndc)
-  if (!p) return
-  const id = groundRegion(p)
-  if (id !== undefined) return p
-}
-
 export function bindWalk(
   canvas: HTMLCanvasElement,
   w: Walk,
-  camera: PerspectiveCamera,
-  onTap?: (point: Point, touch: boolean) => boolean,
+  onTap: (point: Point, touch: boolean) => void,
 ) {
   const controller = new AbortController()
   const { signal } = controller
@@ -310,8 +291,8 @@ export function bindWalk(
       y = (e.clientY - r.top) / r.height
     if (x < 0 || x > 1 || y < 0 || y > 1) return
     const local = { x: x * canvas.clientWidth, y: y * canvas.clientHeight }
-    if (onTap?.(local, e.pointerType !== 'mouse')) return
-    w.destination = walkTarget(camera, new Vector2(2 * x - 1, 1 - 2 * y))
+    // Only direct movement input can move the avatar. Taps belong to the map.
+    onTap(local, e.pointerType !== 'mouse')
   }
   for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
     canvas.addEventListener(event, release, { signal })

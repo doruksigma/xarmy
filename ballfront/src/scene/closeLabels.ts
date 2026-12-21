@@ -4,6 +4,7 @@ import { stats } from '../balance'
 import type { Game, SceneProps } from '../contract'
 import { flagURL } from '../models/flags'
 import { GROUND } from './camera'
+import { movementRoutes, paintRoutes } from './routes'
 import type { Hit } from './labels'
 import { isLand, type Pose } from './spacing'
 import { firstPerson, OVERVIEW_DEPTH, viewDepth, WALKER_SIZE } from './walk'
@@ -220,6 +221,7 @@ export function paintCloseHUD(
       h: Math.max(10, player.scale * WALKER_SIZE * 0.5),
     })
   const selected = new Set(props.unitIds)
+  let markers: Marker[] = []
   if (wide) {
     blocks.push(
       { x: width / 2, y: 0, w: width / 2, h: top },
@@ -236,7 +238,17 @@ export function paintCloseHUD(
       c.strokeStyle = '#79fcdb'
       c.stroke()
     }
-    const markers = overviewMarkers(camera, size, game, poses, props.country, selected, blocks)
+    markers = overviewMarkers(camera, size, game, poses, props.country, selected, blocks)
+  }
+  const movement = movementRoutes(game, props.country, poses, selected, {
+    camera,
+    width,
+    height,
+    models,
+    badges: wide ? new Map(markers.map((m) => [m.pose, m])) : undefined,
+  })
+  paintRoutes(c, movement, performance.now() * 0.001)
+  if (wide) {
     for (const { pose, x, y, half, text, chosen, own } of markers) {
       const u = pose.entity
       const color = chosen ? '#ffda73' : own ? '#b7eaff' : '#ffd0b9'

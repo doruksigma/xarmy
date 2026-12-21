@@ -1,3 +1,4 @@
+import { regions } from './atlas'
 import { unpack, type Reply } from './site-protocol'
 import type { Difficulty } from './contract'
 import type { Campaign } from './protocol'
@@ -65,7 +66,7 @@ export class SiteClient {
       if (worker !== this.worker) return
       if (event === 'save') {
         try {
-          sessionStorage.setItem(key, JSON.stringify(data))
+          sessionStorage.setItem(key, data)
         } catch {
           /* tab storage may be disabled */
         }
@@ -90,7 +91,7 @@ export class SiteClient {
     else {
       let data
       try {
-        data = JSON.parse(sessionStorage.getItem(key) || 'null')
+        data = sessionStorage.getItem(key)
       } catch {}
       worker.postMessage({ op: 'resume', data })
     }
@@ -152,7 +153,7 @@ export class SiteClient {
     if (this.room) clearTimeout(this.timer)
     const start = performance.now()
     const lease = op === 'join' ? rid : this.lease
-    const body = JSON.stringify({ ...this.auth, code: this.room, op, data, rid, lease, after: this.lastChat })
+    const body = JSON.stringify({ ...this.auth, atlas: regions.length, code: this.room, op, data, rid, lease, after: this.lastChat })
     const query = () =>
       fetch('/api/ballfront', {
         method: 'POST',
@@ -173,6 +174,7 @@ export class SiteClient {
     if (reply.expired || reply.left) {
       this.reset()
       this.publish(reply.expired ? 'expired' : 'left')
+      if (reply.notice) this.publish('notice', reply.notice)
       return
     }
     if (reply.game && reply.country && reply.room) {

@@ -4,9 +4,9 @@ import { localBattles } from './battles'
 import { stats } from '../balance'
 import { flagURL } from '../Models'
 import { isLand, type Pose } from './spacing'
-import { groundSpeed } from '../ground-front'
-import { contains, landWaypoints, travelTime } from '../ground-routes'
-import type { Point, SceneProps, Entity, Kind } from '../contract'
+import { movementRoutes, paintRoutes } from './routes'
+import { contains } from '../ground-routes'
+import type { Point, SceneProps, Kind } from '../contract'
 import { GROUND, locate, unproject, type View } from './camera'
 
 export type Hit = Point & { id: number; radius: number; region: number }
@@ -20,7 +20,7 @@ const cityKeys = new Map(
 // Largest pieces get first choice when a province includes detached islands.
 const districts = regions
   .flatMap((r) => {
-    if (!r.province || r.terrain === 'sea') return []
+    if (!r.province || r.terrain === 'sea' || r.parent !== undefined) return []
     let area = 0
     for (let i = 0, j = r.polygon.length - 1; i < r.polygon.length; j = i++) {
       const a = r.polygon[i],
@@ -53,12 +53,12 @@ const labelPositions = nations
       for (const j of regions[i].neighbors) {
         if (regions[j].home === n.id) connected.add(j)
       }
-    const r = [...connected].map((i) => regions[i])
+    const r = [...connected].map((i) => regions[i]).filter((r) => r.parent === undefined)
     const base = regions[n.capital]
     const x = r.reduce((s, p) => s + p.x, 0) / r.length,
       y = r.reduce((s, p) => s + p.y, 0) / r.length
     const score = (p: Point) => Math.hypot(p.x - x, p.y - y) + Math.hypot(p.x - base.x, p.y - base.y) * 0.27
-    const best = r.sort((a, b) => score(a) - score(b))[0] ?? base
+    const best = r.reduce((a, b) => (score(a) <= score(b) ? a : b), base)
     return { id: n.id, r: best, count: r.length }
   })
   .sort((a, b) => b.count - a.count)
@@ -73,7 +73,7 @@ function flagFor(country: string) {
 type C = CanvasRenderingContext2D
 const battleCache = new WeakMap<
   NonNullable<SceneProps['game']>,
-  { seat: string; shares: Map<number, number> }
+  { seat: string; shares: Map<number, number>; active: number[] }
 >()
 function drawFlag(ctx: C, country: string, x: number, y: number, w: number) {
   if (!nation[country]) return
@@ -100,57 +100,6 @@ function marker(c: C, p: Point, text: string, green = false) {
   c.fill()
   c.fillStyle = green ? '#aaffc9' : '#ffda74'
   c.fillText(text, p.x, p.y)
-}
-function route(c: C, v: View, path: Entity, clock: number, airborne: boolean, eta?: number) {
-  const points = [locate(path.x, path.y, v)]
-  if (airborne) {
-    for (const id of path.path) {
-      const p = regions[id]
-      if (p) points.push(locate(p.x, p.y, v))
-    }
-    if (path.tx !== undefined && path.ty !== undefined) points.push(locate(path.tx, path.ty, v))
-  } else {
-    for (const p of landWaypoints(path)) points.push(locate(p.x, p.y, v))
-  }
-  if (points.length < 2) return
-  c.save()
-  c.beginPath()
-  c.moveTo(points[0].x, points[0].y)
-  for (const p of points.slice(1)) c.lineTo(p.x, p.y)
-  c.strokeStyle = '#273044bc'
-  c.lineWidth = 5
-  c.stroke()
-  c.strokeStyle = '#ffdf61'
-  c.setLineDash([9, 6])
-  c.lineDashOffset = -clock * 23
-  c.lineWidth = 2.8
-  c.stroke()
-  c.setLineDash([])
-  const b = points[points.length - 1]
-  let a = points[0]
-  for (let i = points.length - 2; i >= 0; i--)
-    if (Math.hypot(b.x - points[i].x, b.y - points[i].y) > 4) {
-      a = points[i]
-      break
-    }
-  c.translate(b.x, b.y)
-  c.rotate(Math.atan2(b.y - a.y, b.x - a.x))
-  c.beginPath()
-  c.moveTo(6, 0)
-  c.lineTo(-9, 6)
-  c.lineTo(-6, 0)
-  c.lineTo(-9, -6)
-  c.closePath()
-  c.fillStyle = '#ffdf61'
-  c.strokeStyle = '#293246'
-  c.lineWidth = 2
-  c.stroke()
-  c.fill()
-  c.restore()
-  if (eta !== undefined && eta > 0) {
-    const text = Math.floor(Math.ceil(eta) / 60) + ':' + String(Math.ceil(eta) % 60).padStart(2, '0')
-    marker(c, { x: b.x, y: b.y - 23 }, text)
-  }
 }
 function bars(c: C, x: number, y: number, progress: number, width: number, hue: string) {
   c.fillStyle = '#0e1c2fcb'
@@ -394,15 +343,11 @@ export function paintHUD(
     }
   }
   const ids = new Set(props.unitIds ?? [])
-  let paths = 0
-  if (ids.size) {
-    const leaders = new Map(g.commanders.map((a) => [a.id, a]))
-    for (const pose of poses.values()) {
-      if (!pose.members.some((u) => ids.has(u.id))) continue
-      const u = pose.entity
-      const estimate = isLand(u) ? travelTime(u, groundSpeed(leaders.get(u.commander ?? -1), u)) : undefined
-      if (paths++ < 18) route(c, v, u, clock, !isLand(u), estimate)
-    }
+  const movement = movementRoutes(g, props.country, poses, ids, v)
+  paintRoutes(c, movement, clock)
+  for (const eta of movement.times) {
+    const seconds = Math.ceil(eta.seconds)
+    marker(c, eta, Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'))
   }
   for (const [key, p] of poses) {
     const u = p.entity,
@@ -495,9 +440,20 @@ export function paintHUD(
       )
     if (p.members.some((m) => m.supplied === false)) title(c, x - r * 0.76, y - r * 0.8, '!', '#ff995a', 15)
   }
-  for (let i = 0; i < g.provinces.length; i++) {
+  // The same immutable game snapshot serves many camera frames. Only
+  // revisit contested districts and sightings when panning the atlas.
+  let battles = battleCache.get(g)
+  if (!battles || battles.seat !== props.country) {
+    const active: number[] = []
+    for (let i = 0; i < g.provinces.length; i++) {
+      const province = g.provinces[i]
+      if (province.capture || (province.estimated && province.visible === false)) active.push(i)
+    }
+    battles = { seat: props.country, shares: localBattles(g, props.country), active }
+    battleCache.set(g, battles)
+  }
+  for (const i of battles.active) {
     const province = g.provinces[i]
-    if (!province.capture && !province.estimated) continue
     const r = regions[i],
       p = locate(r.x, r.y, v, GROUND)
     if (!onMap(p)) continue
@@ -512,11 +468,6 @@ export function paintHUD(
     } else if (province.estimated && z > 17 && province.visible === false) {
       title(c, p.x, p.y, '≈' + province.estimated + ' ?', '#dbc4b8', 12)
     }
-  }
-  let battles = battleCache.get(g)
-  if (!battles || battles.seat !== props.country) {
-    battles = { seat: props.country, shares: localBattles(g, props.country) }
-    battleCache.set(g, battles)
   }
   for (const [id, strength] of battles.shares) {
     const r = regions[id],

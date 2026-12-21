@@ -1,4 +1,4 @@
-import { nation, regions } from './atlas'
+import { nation, regions, regionWeight } from './atlas'
 import { stats } from './balance'
 import { land } from './contract'
 import type { Commander, Game, Province, Unit } from './contract'
@@ -10,7 +10,7 @@ const ground = (u: Unit) => u.hp > 0 && !u.embarked && (land as readonly string[
 
 /** One flood per country across controlled territory, plus supply by sea
  * between ports. No stockpile: breaking a corridor cuts its whole component. */
-export function resupply(g: Game) {
+function connectSupply(g: Game) {
   const ports = new Map<string, number[]>()
   for (let id = 0; id < g.provinces.length; id++) {
     const p = g.provinces[id]
@@ -46,6 +46,11 @@ export function resupply(g: Game) {
       }
     }
   }
+}
+
+// Unit positions can change while all roads and ports stay connected.
+export function resupply(g: Game, rebuild = true) {
+  if (rebuild) connectSupply(g)
   for (const u of g.units)
     if (ground(u)) {
       const p = g.provinces[u.region]
@@ -145,6 +150,20 @@ function assault(g: Game, u: Unit, cmd: Commander | undefined) {
     (cmd.order === 'attack' || cmd.order === 'advance') &&
     atWar(g, u.owner, g.provinces[u.region].owner)
   )
+}
+
+// An occupation starts only under a ground unit. Track previous captures
+// too, so the final casualty or a withdrawal immediately resets progress.
+// Rebuild the index on the first step of a loaded campaign.
+const contested = new WeakMap<Game, Set<number>>()
+function activeCaptures(g: Game) {
+  let active = contested.get(g)
+  if (!active) {
+    active = new Set<number>()
+    for (let i = 0; i < g.provinces.length; i++) if (g.provinces[i].attacker) active.add(i)
+    contested.set(g, active)
+  }
+  return active
 }
 
 /** Resolve damage simultaneously. Candidate lookup uses local spatial bins
@@ -259,10 +278,17 @@ export function fight(g: Game, dt: number, commanders: Map<number, Commander>) {
       u.morale = Math.max(0, Math.min(100, u.morale + dt * (recovery - drain) - losses / (1 + 0.1 * morale)))
     }
 
-  for (let i = 0; i < g.provinces.length; i++) {
+  const active = activeCaptures(g)
+  for (const [id, row] of occupied) {
+    if (row.some((u) => u.owner !== g.provinces[id].owner)) active.add(id)
+  }
+  if (!active.size) return
+  // Preserve the previous stable order for simultaneous captures.
+  const affected = [...active].sort((a, b) => a - b)
+  active.clear()
+  for (const i of affected) {
     const p = g.provinces[i],
       units = occupied.get(i)
-    if (!units && !p.attacker) continue
     const group = units?.filter((u) => u.hp > 0 && assault(g, u, commanders.get(u.commander ?? -1)))
     const owner = group?.[0]?.owner
     if (!owner || !group) {
@@ -274,6 +300,7 @@ export function fight(g: Game, dt: number, commanders: Map<number, Commander>) {
     // occupation. Aggressors close the gap inside large contested districts.
     const foe = units!.find((u) => u.hp > 0 && atWar(g, owner, u.owner))
     if (foe) {
+      if (p.attacker) active.add(i)
       for (const u of group)
         if (
           u.owner === owner &&
@@ -288,10 +315,17 @@ export function fight(g: Game, dt: number, commanders: Map<number, Commander>) {
     }
     const taking = group.filter((u) => u.owner === owner)
     p.attacker = owner
-    const resistance = (regions[i].city ? 1.5 : 1) * (1 + 0.2 * (p.build.fort ?? 0))
+    // Travel distance scales with the square root of a sector's share of
+    // the old province. Keep cities and forts slow enough to counterattack.
+    const fort = p.build.fort ?? 0
+    const depth = regions[i].city ? 1.5 : fort ? 1 : Math.max(0.45, Math.sqrt(regionWeight[i]))
+    const resistance = depth * (1 + 0.2 * fort)
     const speed = taking.reduce((v, u) => v + spirit(u), 0)
     p.capture = Math.min(100, (p.capture ?? 0) + (dt * (6 + 4 * Math.min(3, speed))) / resistance)
-    if (p.capture < 100) continue
+    if (p.capture < 100) {
+      active.add(i)
+      continue
+    }
     conquer(g, i, owner)
     for (const id of new Set(taking.map((u) => u.commander!))) {
       const c = commanders.get(id)

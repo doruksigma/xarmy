@@ -19,11 +19,13 @@ Maç başkentin yanında, beyaz karakterin arkasındaki takip kamerasıyla başl
 
 - Her iki görünümde de **WASD** ile yürü, **Shift** ile koş, **Boşluk** ile zıpla. Telefonda hareket kolunu, koşma ve zıplama düğmelerini ve kamera sürüklemeyi aynı anda kullanabilirsin. Koşmak için tavşan simgesini basılı tut. Yukarı ok zıplatır.
 - Sağ fare tuşunu basılı tutup sürükleyerek kamerayı karakterin çevresinde döndür. Telefonda bir parmakla sürükle. Tekerlekle veya iki parmakla göz hizasından kıta görünümüne kadar yakınlaştırıp uzaklaştır. En yakın görünümde karakterin gözünden bakarsın. Uzakta turkuaz halka yerini gösterir. **F** ile başkente ve başlangıç kamerasına dön. **Q/E** ile de kamerayı döndürebilirsin.
-- Birliğe veya şehir etiketine dokunarak seçim yap. Ordu seçiliyken zemine dokunmak emir verir. Seçim yoksa karakter o noktaya yürür.
+- Birliğe veya şehir etiketine dokunarak seçim yap. Ordu seçiliyken zemine dokunmak emir verir. Seçim yoksa dokunduğun toprağın güncel sahibinin diplomasi paneli açılır. Kendi toprağında bölge ve üs işlemlerini de buradan yönetebilirsin. Hareket eden birliklerin kesikli sarı okları her iki kamerada da görünür. Seçimi kaldırdığında oklar askerler durana kadar kalır.
 - **Harita** veya **M** ile taktik haritayı aç. Sağ tuşla sürükleyerek ya da oklarla kaydır. **M** veya **Karakter** ile takip kamerasına dön. **V** eski kısayol olarak çalışır. Asker seçimi ve basılı hareket tuşları korunur. **F** karakteri başkente getirir, taktik haritada kamerayı başkente götürür. **Esc** menüyü açar.
 - Sitede **Tam ekran** düğmesi ana menüde, oyun çubuğunda ve ayarlarda bulunur. Mobilde maça girerken tarayıcıdan tam ekran ve yatay yön istenir. Tarayıcı izin vermese bile oyun alanı sayfayı kaplar ve telefonu dik tutarken yatay gösterilir. Tarayıcı çubuğu görünür kalabilir. **Tam ekrandan çık** ile site gezinme çubuğuna dönebilirsin.
 
-Yeni coğrafyanın bölge numaraları önceki haritadan farklıdır. Eski haritadaki maçlar bu sürüme taşınmaz. Profil ve sıralama kayıtları aynı anahtarları kullanır.
+Kara bölgelerinin sayısı 1.879’dan 9.395’e çıktı. Yeni bölgeler bağımsız olarak ele geçirilir. Eski 2.807 bölgeli haritadaki kayıtlar açıldığında her alt bölge önceki sahibine geçer ve yollar yeniden hesaplanır. Güncelleme öncesinden açık kalan çevrim içi sekmeyi yenile.
+
+Oyun, ekranın yenileme hızını izler. Hedef 120 Hz destekli cihazlarda 120 FPS. Yoğun sahnelerde üç boyutlu görüntünün çözünürlüğü otomatik ayarlanır. Menü, yazılar ve dokunma alanları aynı ölçekte kalır. Uzaklaştığında küçük iç sınırlar sadeleşir. Eyalet ayrıntılarını görmek için haritaya yaklaş.
 
 ## Otomatik hava desteği
 

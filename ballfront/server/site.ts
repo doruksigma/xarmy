@@ -1,7 +1,8 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import { nations } from '../src/atlas'
+import { nations, regions } from '../src/atlas'
+import { archive, restore, type Stored } from '../src/campaign-storage'
 import { config } from '../src/balance'
 import { command, createGame, step } from '../src/engine'
 import { visionFor } from '../src/vision'
@@ -15,6 +16,7 @@ import { transact } from './site-storage'
 // Serverless transport for the Next site. A room advances to server time inside
 // one versioned transaction, regardless of the number or speed of clients.
 const envelope = z.strictObject({
+  atlas: z.int().optional(),
   token: z.string().regex(/^[0-9a-f]{64}$/),
   name: z.string().max(28),
   op: z.enum([
@@ -277,6 +279,10 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
         result: Object.values(v || {}),
       })),
     }
+  // A page opened before deployment still sends the previous region IDs.
+  // Refuse these requests before joining, advancing a room or spending money.
+  if (input.atlas !== regions.length)
+    return { expired: true, notice: 'Harita güncellendi. Sayfayı yenile.' }
   let code = input.code,
     joining: string | undefined,
     initial: Room | undefined,
@@ -308,10 +314,10 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
     } else if (password) lock = (await key(password, code, 32)) as Buffer
   }
   if (!code) return invalid()
-  const result = await transact<Room, Change>('room:' + code, lifetime, (prev) => {
+  const result = await transact<Stored<Room>, Change>('room:' + code, lifetime, (prev) => {
     if (initial && prev) return { result: { reply: fail('Biraz bekle') } }
     // CAS retries must start with an untouched candidate.
-    const r = prev || (initial && structuredClone(initial))
+    const r = prev ? restore<Room>(prev) : initial && structuredClone(initial)
     if (!r) return { result: { reply: joining ? fail('Oda bulunamadı') : { expired: true } } }
     if (joining && prev?.lock && (!lock || !timingSafeEqual(lock, Buffer.from(prev.lock, 'hex'))))
       return { result: { reply: fail('Şifre hatalı') } }
@@ -322,7 +328,7 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
     assignSquads(r.game)
     if (now - before >= 300 || input.op !== 'sync') advance(r, now)
     const change = handle(r, input, user, nick, now, joining)
-    return { next: change.write || (change.reply.game && before !== r.clock) ? r : undefined, result: change }
+    return { next: change.write || (change.reply.game && before !== r.clock) ? archive(r) : undefined, result: change }
   })
   if (result.listing) await list(result.listing)
   if (result.result) result.reply.profile = await profile(user, nick, result.result)

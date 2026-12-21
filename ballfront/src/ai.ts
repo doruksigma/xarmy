@@ -1,4 +1,4 @@
-import { nation, nations, regions } from './atlas'
+import { nation, nations, regions, regionWeight } from './atlas'
 import { aiProfiles as profiles, config, stats } from './balance'
 import { land, skills, techs } from './contract'
 import type { Building, Command, Game, Kind, Region, Unit } from './contract'
@@ -166,13 +166,14 @@ function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
   const secure = home.filter((r) => !g.provinces[r.id].attacker)
   const center = secure.find((r) => r.capital && r.home === id) ?? secure.find((r) => r.city) ?? secure[0]
   if (!center) return
-  const mainland = reachable(g, id, center.id)
+  let mainland: Set<number> | undefined
+  const connected = (r: Region) => (mainland ??= reachable(g, id, center.id)).has(r.id)
   // Array order is not a supply route: Germany's first barracks is in East
   // Prussia, behind neutral Poland. Recruit land reserves beside the capital
   // or in its connected territory; build a missing local facility there.
   const site = (building: Building) =>
     (g.provinces[center.id].build[building] ? center : undefined) ??
-    secure.find((r) => mainland.has(r.id) && g.provinces[r.id].build[building]) ??
+    secure.find((r) => connected(r) && g.provinces[r.id].build[building]) ??
     (building === 'port' ? secure.find((r) => g.provinces[r.id].build.port) : undefined)
   const fortify = (region: number, building: Building) => act({ type: 'build', region, building })
   // Restore damaged assembly lines before buying more queued orders.
@@ -184,7 +185,7 @@ function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
   if (!site('barracks')) fortify(center.id, 'barracks')
   if (!site('factory') || (round % 8 === 1 && c.money > 850)) {
     fortify(
-      secure.find((r) => mainland.has(r.id) && r.city && !g.provinces[r.id].build.factory)?.id ?? center.id,
+      secure.find((r) => connected(r) && r.city && !g.provinces[r.id].build.factory)?.id ?? center.id,
       'factory',
     )
   }
@@ -198,9 +199,13 @@ function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
   }
   // This strategic target limits peacetime overproduction. It is not a
   // server-imposed army cap, and the AI pays all costs in full.
+  // Splitting an existing province into smaller sectors must not give the
+  // AI an incentive to recruit five times the previous force.
+  const territory = home.reduce((area, r) => area + regionWeight[r.id], 0)
   const target = Math.min(
     profile.armyMax,
-    profile.armyBase + Math.ceil(Math.sqrt(home.length) * profile.armySize) +
+    profile.armyBase +
+      Math.ceil(Math.sqrt(territory) * profile.armySize - 1e-8) +
       opponents(g, id).length * profile.warReserve,
   )
   const queued = c.queue.reduce((sum, job) => sum + job.qty, 0)
@@ -295,14 +300,6 @@ function deploy(g: Game, id: string, intel: Intel, round: number, act: Action) {
     if (!active.length && launch()) continue
     if (!threats.length) continue
     const border = active.length ? active[index % active.length] : threats[index % threats.length]
-    const front = peers.get(border)!
-    // Favor a weak salient that can be cut off or a road to the capital.
-    const value = (r: number) => {
-      const tile = regions[r]
-      const exits = tile.neighbors.filter((n) => g.provinces[n].owner === border).length
-      return (strengthByProvince.get(r) ?? 0) + exits * 12 - (tile.capital ? 100 : tile.city ? 22 : 0)
-    }
-    const target = front.reduce((a, b) => (value(a) <= value(b) ? a : b))
     const defensive =
       !active.length ||
       reserveGuard ||
@@ -310,6 +307,22 @@ function deploy(g: Game, id: string, intel: Intel, round: number, act: Action) {
       intel.power < (enemyPower.get(border) ?? 0) * profile.caution
     const order = defensive ? 'guard' : 'attack'
     if (c.border === border && c.order === order) continue
+    const front = peers.get(border)!
+    // Favor a weak salient that can be cut off or a road to the capital.
+    const value = (r: number) => {
+      const tile = regions[r]
+      const exits = tile.neighbors.filter((n) => g.provinces[n].owner === border).length
+      return (strengthByProvince.get(r) ?? 0) + exits * 12 - (tile.capital ? 100 : tile.city ? 22 : 0)
+    }
+    let target = front[0],
+      best = value(target)
+    for (let i = 1; i < front.length; i++) {
+      const score = value(front[i])
+      if (score < best) {
+        best = score
+        target = front[i]
+      }
+    }
     // A colony can share a frontier the home army cannot reach over land.
     if (act({ type: 'order', id: c.id, order, border, region: target }) && active.length) launch()
   }
