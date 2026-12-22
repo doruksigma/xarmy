@@ -4,7 +4,8 @@ import { site, useStore } from './store'
 import { defenseDuration } from './thrace'
 import { Trophy } from 'lucide-react'
 import { Dialog, Flag } from './Base'
-import { nation, nations, regions } from './atlas'
+import { nation, countriesFor, regions } from './atlas'
+import { operationByCode } from './operation-list'
 import type { Game } from './contract'
 import { tr } from './labels'
 import { date } from './protocol'
@@ -24,33 +25,50 @@ export default function Report({ game, country, lang, exit }: Props) {
       <button onClick={() => site?.emit('discard')}>{t('Kaydetmeden çık', 'Exit without saving')}</button>
     </div>
   )
-  const m = game.thrace
+  const m = game.thrace ?? game.operation
   if (m) {
+    const op = game.operation && operationByCode(game.operation.code)
     const success = winners.includes(country)
-    const duration = m.warAt === undefined ? 0 : Math.min(defenseDuration, game.elapsed - m.warAt)
+    const duration =
+      m.warAt === undefined ? 0 : Math.min(op?.duration ?? defenseDuration, game.elapsed - m.warAt)
+    const victory =
+      op?.kind === 'take'
+        ? t('Zafer · Hedef ele geçirildi', 'Victory · Objective secured')
+        : t('Zafer · Hat korundu', 'Victory · Line held')
+    const reason = op
+      ? m.loss === 'deadline'
+        ? t('Hedef gereken süre boyunca tutulamadı.', 'The objective was not held long enough.')
+        : (m.loss === 'base' ? op.base : op.target) + t(' kaybedildi.', ' fell.')
+      : m.loss === 'istanbul'
+        ? t('İstanbul kaybedildi.', 'Istanbul fell.')
+        : m.loss === 'cut'
+          ? t('Kara hattı zamanında kurulamadı.', 'The land route was not restored in time.')
+          : t('Savunma sona erdiğinde hat kapalıydı.', 'The route was cut at the end of the defense.')
     return (
-      <Dialog title={t('Trakya Hattı', 'Thrace Line')} close={exit} wide>
-        <h3>
-          {success ? t('Zafer · Hat korundu', 'Victory · Line held') : t('Görev başarısız', 'Mission failed')}
-        </h3>
-        {!success && (
-          <span>
-            {m.loss === 'istanbul'
-              ? t('İstanbul kaybedildi.', 'Istanbul fell.')
-              : m.loss === 'cut'
-                ? t('Kara hattı zamanında kurulamadı.', 'The land route was not restored in time.')
-                : t('Savunma sona erdiğinde hat kapalıydı.', 'The route was cut at the end of the defense.')}
-          </span>
-        )}
+      <Dialog title={op?.[lang] ?? t('Trakya Hattı', 'Thrace Line')} close={exit} wide>
+        <h3>{success ? victory : t('Görev başarısız', 'Mission failed')}</h3>
+        {!success && <span>{reason}</span>}
         <div className="officerStats">
           <span>
-            {t('Savunma süresi', 'Defense time')} <b>{clock(duration)}</b>
+            {op?.kind === 'take' ? t('Çatışma süresi', 'Battle time') : t('Savunma süresi', 'Defense time')}{' '}
+            <b>{clock(duration)}</b>
           </span>
           <span>
             {t('Kayıplar', 'Losses')} <b>{stats.lost}</b>
           </span>
           <span>
-            {t('İkmal kesintileri', 'Supply cuts')} <b>{m.cuts}</b>
+            {'held' in m ? (
+              <>
+                {t('Kontrol süresi', 'Control time')}{' '}
+                <b>
+                  {clock(Math.floor(m.held + 1e-6))} / {clock(op!.hold)}
+                </b>
+              </>
+            ) : (
+              <>
+                {t('İkmal kesintileri', 'Supply cuts')} <b>{m.cuts}</b>
+              </>
+            )}
           </span>
         </div>
         {bestOfficer(game, country, lang)}
@@ -76,7 +94,7 @@ export default function Report({ game, country, lang, exit }: Props) {
       if (winners.includes(owner)) victoryLand++
     }
   }
-  const rows = nations
+  const rows = countriesFor(game)
     .map(({ id }) => ({
       id,
       winner: winners.includes(id),

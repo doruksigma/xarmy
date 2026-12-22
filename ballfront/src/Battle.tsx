@@ -47,6 +47,7 @@ import Economy from './EconomyPanel'
 import Forces from './Forces'
 import Report from './Report'
 import { MissionHUD, missionFocus } from './Mission'
+import { operationByCode } from './operation-list'
 import { tutorialNeighbors } from './tutorial'
 import { FrontPanel } from './FrontPanel'
 import { cutOff, frontsFor } from './fronts'
@@ -57,7 +58,7 @@ import { armyMarkers, columnIds, landBall } from './balls-view'
 import { send, set, site, socket, toast, useStore } from './store'
 import type { Aim, Common } from './panels'
 import { label, tr } from './labels'
-import { nation, nations, regions, provinceLabel } from './atlas'
+import { nation, countriesFor, regions, provinceLabel } from './atlas'
 import { air, type Layer, type Order, type Point, type SceneProps } from './contract'
 import { date, type Campaign } from './protocol'
 import { config } from './balance'
@@ -145,7 +146,9 @@ function ChatPanel() {
 export default function Battle({ game: g, country, room, coop }: Campaign) {
   const { lang, quality, paused, connected, chat, saving, saved, temporary, saveError } = useStore(),
     t = tr(lang)
-  const mission = g.thrace
+  const mission = g.thrace ?? g.operation
+  const operation = g.operation && operationByCode(g.operation.code)
+  const missionTitle = operation?.[lang] ?? t('Trakya Hattı', 'Thrace Line')
   const local = !!site && room.training
   const [discard, confirmDiscard] = useState(false)
   useEffect(() => {
@@ -164,10 +167,10 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
   const lesson = g.tutorial?.step
   const lessonTarget = g.tutorial?.target
   const home = nation[country],
-    capital = home.capital,
+    capital = g.operation?.base ?? home.capital,
     me = g.countries[country]
   const [panel, open] = useState<Panel>(),
-    [selected, select] = useState(mission?.istanbul ?? capital),
+    [selected, select] = useState(g.thrace?.istanbul ?? g.operation?.base ?? capital),
     [landingId, setLandingId] = useState<number>(),
     [multiple, setMultiple] = useState(false),
     [officer, inspect] = useState<number>(),
@@ -329,7 +332,8 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     setWalking(!walking)
   }
   function homeView() {
-    if (!walking) focusRegion(capital)
+    if (!walking && g.operation) go({ ...missionFocus(g.operation), key: performance.now() })
+    else if (!walking) focusRegion(capital)
     else {
       const reset = newWalk(capital)
       // The WebGL model holds the same mutable pose across renders.
@@ -419,8 +423,13 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     if (!units.length) return
     chooseSquad(id, units[0].region)
     if (action === 'attack' && lesson === 6) border = lessonTarget
+    if (g.operation) border = g.operation.enemy
     if (action === 'attack' && !war.some((pair) => !border || pair.includes(border))) {
-      toast(t('Önce savaş ilan et', 'Declare war first'))
+      toast(
+        mission
+          ? t('Hazırlık süresinin bitmesini bekle.', 'Wait for deployment to end.')
+          : t('Önce savaş ilan et', 'Declare war first'),
+      )
       return
     }
     if (!border) {
@@ -674,7 +683,14 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
         onCamera={(v) => locate((old) => (old && Math.hypot(old.x - v.x, old.y - v.y) < 0.02 ? old : v))}
       />
       <header className="glass hud">
-        <button onClick={homeView} title={t('Başkente dön (F)', 'Return to capital (F)')}>
+        <button
+          onClick={homeView}
+          title={
+            operation
+              ? t('Operasyona dön (F)', 'Return to operation (F)')
+              : t('Başkente dön (F)', 'Return to capital (F)')
+          }
+        >
           <Flag id={country} />
           <span>{home[lang]}</span>
         </button>
@@ -771,7 +787,10 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       </nav>
       <div className="mapTools">
         <div className="line">
-          <Icon label={t('Başkent', 'Capital')} click={homeView}>
+          <Icon
+            label={operation ? t('Operasyona dön', 'Return to operation') : t('Başkent', 'Capital')}
+            click={homeView}
+          >
             <LocateFixed />
           </Icon>
           <Icon label={t('Görünümler', 'Map views')} click={() => pop(!layers)}>
@@ -808,7 +827,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       </div>
       {!panel && !menu && (
         <div className="ticker">
-          {mission && !finished && <MissionHUD game={g} lang={lang} />}
+          {mission && !finished && <MissionHUD game={g} lang={lang} compact={!!operation && !!instruction} />}
           {hint}
           {instruction && (
             <div className="aimOrders">
@@ -824,7 +843,11 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
               )}
               {(aim === 'guard' || aim === 'attack') && (
                 <button className={aim === 'attack' ? 'danger' : 'success'} onClick={() => deploy()}>
-                  {aim === 'attack' ? t('Tüm cephelere', 'All fronts') : t('Tüm sınırlara', 'All borders')}
+                  {operation
+                    ? operation.target
+                    : aim === 'attack'
+                      ? t('Tüm cephelere', 'All fronts')
+                      : t('Tüm sınırlara', 'All borders')}
                 </button>
               )}
             </div>
@@ -892,11 +915,14 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
             ) : panel === 'diplomacy' ? (
               mission ? (
                 <>
-                  <strong>{t('Trakya Hattı · Kurgusal görev', 'Thrace Line · Fictional mission')}</strong>
+                  <strong>
+                    {missionTitle} · {t('Kurgusal görev', 'Fictional mission')}
+                  </strong>
                   <p className="note">
+                    {home[lang]} – {nation[operation?.enemy ?? 'bulgaria'][lang]}.{' '}
                     {t(
-                      'Türkiye ile Bulgaristan karşı karşıya. Diğer ülkeler tarafsız. Bu görevde diplomasi kapalı.',
-                      'Türkiye faces Bulgaria. Other countries remain neutral. Diplomacy is locked for this mission.',
+                      'Diğer ülkeler tarafsız. Bu görevde diplomasi kapalı.',
+                      'Other countries remain neutral. Diplomacy is locked for this mission.',
                     )}
                   </p>
                   {regionDetails()}
@@ -948,9 +974,12 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
             ) : panel === 'rank' ? (
               <>
                 <span className="note">
-                  {t('Avrupa’nın %75’ini 60 saniye kontrol et.', 'Hold 75% of Europe for 60 seconds.')}
+                  {operation?.goal[lang] ??
+                    (mission
+                      ? missionTitle
+                      : t('Avrupa’nın %75’ini 60 saniye kontrol et.', 'Hold 75% of Europe for 60 seconds.'))}
                 </span>
-                {nations
+                {countriesFor(g)
                   .slice()
                   .sort((a, b) => (count[b.id] || 0) - (count[a.id] || 0))
                   .map((n, i) => (
@@ -1035,7 +1064,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       )}
       {(menu || paused) && !finished && (
         <Dialog
-          title={settings ? t('Ayarlar', 'Settings') : mission ? t('Trakya Hattı', 'Thrace Line') : room.name}
+          title={settings ? t('Ayarlar', 'Settings') : mission ? missionTitle : room.name}
           close={() => dialog(false)}
         >
           {settings ? (

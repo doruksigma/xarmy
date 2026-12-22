@@ -1,4 +1,5 @@
-import { nation, nations, regions } from './atlas'
+import { nation, allNations, nations, countriesFor, regions } from './atlas'
+import { homeland, owners1941 } from './occupation1941'
 import { config } from './balance'
 import type { Command, Game, Offer, Treaty } from './contract'
 import { updateIncome } from './economy'
@@ -193,7 +194,8 @@ function settle(g: Game, id: string, cmd: Extract<Command, { type: 'settle' }>) 
       [...selected].some(
         (r) =>
           !Number.isInteger(r) ||
-          regions[r]?.home !== target ||
+          !regions[r] ||
+          homeland(g, regions[r]) !== target ||
           r === nation[target].capital ||
           ![id, target].includes(g.provinces[r].owner),
       ))
@@ -205,7 +207,8 @@ function settle(g: Game, id: string, cmd: Extract<Command, { type: 'settle' }>) 
   if (
     deal !== 'annex' &&
     !regions.some(
-      (r) => r.home === target && [id, target].includes(g.provinces[r.id].owner) && !selected.has(r.id),
+      (r) =>
+        homeland(g, r) === target && [id, target].includes(g.provinces[r.id].owner) && !selected.has(r.id),
     )
   )
     return 'Uygun bir bölge seç'
@@ -216,7 +219,7 @@ function settle(g: Game, id: string, cmd: Extract<Command, { type: 'settle' }>) 
         transfer(g, r.id, id)
         g.countries[id].stats.captured++
       }
-    } else if (r.home === target && (owner === target || owner === id)) {
+    } else if (homeland(g, r) === target && (owner === target || owner === id)) {
       // Peace retains the present front, except that the defeated government
       // gets its capital back. Release and puppet return occupied homeland.
       if (deal === 'take' && selected.has(r.id)) {
@@ -317,21 +320,27 @@ export function diplomacyAction(g: Game, id: string, cmd: Command): string | nul
   }
 }
 
-const important = Object.fromEntries(
-  nations.map((n) => [
-    n.id,
-    regions.filter((r) => r.home === n.id && (r.city || r.capital)).map((r) => r.id),
-  ]),
-)
+function keyCities(scenario: boolean) {
+  return Object.fromEntries(
+    (scenario ? allNations : nations).map((n) => [
+      n.id,
+      regions
+        .filter((r) => r.id === n.capital || (r.city && (scenario ? owners1941[r.id] : r.home) === n.id))
+        .map((r) => r.id),
+    ]),
+  )
+}
+const important = keyCities(false),
+  important1941 = keyCities(true)
 const europeanLand = regions.filter((r) => r.home && r.europe).map((r) => r.id)
 const surrenderSeconds = 20
 
 function resolveSurrenders(g: Game, dt: number) {
-  for (const { id, capital } of nations) {
+  for (const { id, capital } of countriesFor(g)) {
     const c = g.countries[id]
     if (c.fallen) continue
     const holder = g.provinces[capital].owner
-    const cities = important[id]
+    const cities = (g.countries.vichy ? important1941 : important)[id]
     if (
       !atWar(g, id, holder) ||
       cities.filter((i) => g.provinces[i].owner !== id).length <= cities.length / 2
@@ -370,7 +379,7 @@ export function checkVictory(g: Game, dt: number) {
   const threshold = Math.ceil(europeanLand.length * config.threshold)
   let winners: string[] = [],
     best = 0
-  for (const { id } of nations) {
+  for (const { id } of countriesFor(g)) {
     if (g.countries[id].fallen) continue
     const bloc = [id]
     let count = held[id] ?? 0

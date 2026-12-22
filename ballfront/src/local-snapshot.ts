@@ -1,9 +1,11 @@
 import { timeline } from './calendar'
-import { nation, nations, regions } from './atlas'
+import { nation, countriesFor, regions } from './atlas'
 import { archive, restore } from './campaign-storage'
 import { kinds } from './contract'
 import type { GarrisonHistory } from './garrison'
-import type { Slot } from './local-saves'
+import { slots, type Slot } from './local-saves'
+import { validOperation } from './operations'
+import { operationByCode } from './operation-list'
 import type { Campaign } from './protocol'
 import { validProgress } from './squad-progress'
 
@@ -31,6 +33,20 @@ function validMode(s: Snapshot) {
       e = timeline[h.results.length]
     if (!e || !Number.isSafeInteger(p.id) || !Number.isFinite(p.until) || ![e.from, e.to].includes(p.country))
       return false
+  }
+  if (operationByCode(s.room.code) || s.game.operation) {
+    const op = s.game.operation
+    return (
+      !!op &&
+      !m &&
+      !tutorial &&
+      !s.game.scenario &&
+      !s.room.scenario &&
+      !h &&
+      s.room.code === op.code &&
+      s.country === op.country &&
+      validOperation(s.game)
+    )
   }
   if (s.room.code === 'EAST' || s.game.scenario || s.room.scenario)
     return (
@@ -79,14 +95,14 @@ function validSave(s: Snapshot) {
   return (
     g &&
     s.room?.training &&
-    ['SOLO', 'TRAIN', 'THRACE', 'EAST'].includes(s.room.code) &&
+    slots.some((code) => code === s.room.code) &&
     (!g.tutorial ||
       (s.room.code === 'TRAIN' &&
         Number.isInteger(g.tutorial.step) &&
         g.tutorial.step >= 0 &&
         g.tutorial.step <= 7)) &&
     validMode(s) &&
-    Object.hasOwn(nation, s.country) &&
+    Object.hasOwn(g.countries, s.country) &&
     !!g.players?.[s.country] &&
     typeof s.paused === 'boolean' &&
     Number.isFinite(g.elapsed) &&
@@ -95,7 +111,7 @@ function validSave(s: Snapshot) {
     Array.isArray(g.provinces) &&
     g.provinces.length === regions.length &&
     g.provinces.every((p) => p?.build && typeof p.owner === 'string') &&
-    nations.every((n) => {
+    countriesFor(g).every((n) => {
       const c = g.countries?.[n.id]
       return Array.isArray(c?.queue) && c.stats && Object.values(c.squadProgress ?? {}).every(validProgress)
     }) &&

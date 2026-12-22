@@ -1,3 +1,4 @@
+import type { OperationCode } from './operation-list'
 import { regions } from './atlas'
 import { LocalSaves, slots, type Slot } from './local-saves'
 export type { SaveCard, Slot } from './local-saves'
@@ -8,7 +9,7 @@ type Auth = { name: string; token: string }
 interface Join {
   solo?: boolean
   scenario?: 'barbarossa'
-  mission?: 'THRACE'
+  mission?: 'THRACE' | OperationCode
   soloDifficulty?: Difficulty
   country: string
   create?: { training?: boolean; difficulty?: string; scenario?: 'barbarossa' }

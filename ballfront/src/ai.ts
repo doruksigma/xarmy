@@ -1,5 +1,5 @@
 import { timeline } from './calendar'
-import { nation, nations, regions, regionWeight } from './atlas'
+import { nation, countriesFor, regions, regionWeight } from './atlas'
 import { aiProfiles as profiles, config, stats } from './balance'
 import { land, skills, techs } from './contract'
 import type { Building, Command, Game, Kind, Region, Unit } from './contract'
@@ -357,6 +357,7 @@ function deploy(g: Game, id: string, intel: Intel, round: number, act: Action) {
 // general to plan on one tick. The schedule is reproducible from game time.
 export function aiStep(g: Game, dt: number, dispatch: (g: Game, id: string, cmd: Command) => string | null) {
   const period = profiles[g.difficulty].period
+  const nations=countriesFor(g)
   const slot = period / nations.length
   const first = Math.floor((g.elapsed - dt + 1e-7) / slot)
   const last = Math.floor((g.elapsed + 1e-7) / slot)

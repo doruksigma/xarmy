@@ -5,17 +5,7 @@ import type { Game, Command, Region } from './contract'
 import { absorb, atWar, beginWar, blocked, notify, transfer } from './diplomacy'
 import { updateIncome } from './economy'
 
-const transylvania = new Set([
-  'Satu Mare',
-  'Maramures',
-  'Bistrita-Nasaud',
-  'Salaj',
-  'Bihor',
-  'Cluj',
-  'Mures',
-  'Harghita',
-  'Covasna',
-])
+import { northTransylvania } from './occupation1941'
 export function award(kind: HistoricalEvent['kind'], r: Region) {
   switch (kind) {
     case 'vienna1':
@@ -25,7 +15,7 @@ export function award(kind: HistoricalEvent['kind'], r: Region) {
         r.neighbors.some((i) => regions[i].home === 'hungary')
       )
     case 'vienna2':
-      return r.home === 'romania' && transylvania.has(r.province ?? '')
+      return northTransylvania(r)
     case 'sudeten':
       return (
         r.home === 'czechoslovakia' &&

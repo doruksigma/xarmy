@@ -16,6 +16,9 @@ const green = '#12835c',
 const stripes: Record<string, string[]> = {
   germany: [black, white, '#dc2533'],
   france: [navy, white, red],
+  vichy: [navy,white,red],
+  croatia: [red,white,navy],
+  slovakia: [white,navy,red],
   italy: [green, white, red],
   poland: [white, '#e5234c'],
   czechoslovakia: [white, red],
@@ -37,7 +40,7 @@ const stripes: Record<string, string[]> = {
   syria: [green, white, black],
   lebanon: [navy, white, red],
 }
-const vertical = new Set(['france', 'belgium', 'romania', 'italy', 'ireland', 'lebanon'])
+const vertical = new Set(['vichy','france', 'belgium', 'romania', 'italy', 'ireland', 'lebanon'])
 const nordic: Record<string, [string, string, string?]> = {
   iceland: ['#12579f', red, white],
   finland: [white, navy],

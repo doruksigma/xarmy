@@ -1,3 +1,4 @@
+import { homeland } from './occupation1941'
 import { memo, useState, type ReactNode } from 'react'
 import {
   Check,
@@ -11,7 +12,7 @@ import {
   Swords,
   X,
 } from 'lucide-react'
-import { nation, nations, provinceLabel, regions } from './atlas'
+import { nation, countriesFor, capitalName, provinceLabel, regions } from './atlas'
 import { config } from './balance'
 import { Flag } from './Base'
 import type { Command, Deal, Game, Region, Treaty } from './contract'
@@ -42,7 +43,9 @@ function Conference({ game: g, country, lang, focus, loser }: Common & { loser: 
   const t = tr(lang)
   const [chosen, choose] = useState<Deal>('peace')
   const [claims, claim] = useState<number[]>([])
-  const home = regions.filter((r) => r.home === loser && [loser, country].includes(g.provinces[r.id].owner))
+  const home = regions.filter(
+    (r) => homeland(g, r) === loser && [loser, country].includes(g.provinces[r.id].owner),
+  )
   const available = home.filter((r) => r.id !== nation[loser].capital)
   const keep = available.filter((r) => claims.includes(r.id)).map((r) => r.id)
   const terms: Record<Deal, string> = {
@@ -162,7 +165,7 @@ export default function Diplomacy(props: Common & { children?: ReactNode }) {
   const target = owner || incoming[0]?.from || opponents(g, country)[0] || country
   const own = target === country
   const fallen = g.countries[target].fallen
-  const available = nations.filter((n) => n.id === target || !g.countries[n.id].fallen)
+  const available = countriesFor(g).filter((n) => n.id === target || !g.countries[n.id].fallen)
   const name = (id: string) => nation[id][lang]
   const flash = (id: string) => {
     const cap = nation[id].capital
@@ -232,9 +235,8 @@ export default function Diplomacy(props: Common & { children?: ReactNode }) {
   const ours = (action: Action) => () => send({ type: 'diplomacy', action, target })
   const capital = nation[target].capital
   const territory = regions.filter((r) => g.provinces[r.id].owner === target)
-  const claimable = own || fallen || war
-    ? []
-    : territory.filter((r) => r.id !== capital && !g.provinces[r.id].attacker)
+  const claimable =
+    own || fallen || war ? [] : territory.filter((r) => r.id !== capital && !g.provinces[r.id].attacker)
   const seen = g.units.filter((u) => u.owner === target).length
   const valid = Number.isSafeInteger(+amount) && +amount > 0 && +amount <= Math.min(1000000, me.money)
   const relations = (ids: string[]) => (ids.length ? ids.map(name).join(', ') : '—')
@@ -284,7 +286,7 @@ export default function Diplomacy(props: Common & { children?: ReactNode }) {
         </span>
       </div>
       <div className="line note">
-        {regions[capital]?.city} · {territory.length} {t('bölge', 'regions')}
+        {capitalName(target)} · {territory.length} {t('bölge', 'regions')}
       </div>
       <div className="line note">
         <Shield size={14} />
@@ -310,7 +312,9 @@ export default function Diplomacy(props: Common & { children?: ReactNode }) {
           {time(o.expires - g.elapsed, lang)}
         </small>
       ))}
-      {own ? props.children : fallen ? null : war ? (
+      {own ? (
+        props.children
+      ) : fallen ? null : war ? (
         <>
           {treaty('peace')}
           {concede === target ? (

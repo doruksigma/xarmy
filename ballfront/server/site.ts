@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import { nations, regions } from '../src/atlas'
+import { countriesFor, regions } from '../src/atlas'
 import { archive, restore, type Stored } from '../src/campaign-storage'
 import { config } from '../src/balance'
 import { command, createGame, step } from '../src/engine'
@@ -93,7 +93,9 @@ const info = (r: Room): RoomInfo => {
     free:
       r.game.winners || seats.length >= config.players
         ? []
-        : nations.map((n) => n.id).filter((id) => !taken.has(id) && !r.game.countries[id].fallen),
+        : countriesFor(r.game)
+            .map((n) => n.id)
+            .filter((id) => !taken.has(id) && !r.game.countries[id].fallen),
   }
 }
 function list(room?: RoomInfo) {
@@ -183,6 +185,7 @@ function handle(r: Room, input: Input, user: string, nick: string, now: number, 
   }
   if (joining && !retry) {
     if (g.winners) return denied('Oyun sona erdi')
+    if (!Object.hasOwn(g.countries, joining)) return denied('Geçersiz ülke')
     if (g.countries[joining].fallen) return denied('Ülke teslim oldu')
     const seats = Object.values(r.seats)
     const same = seat?.country === joining

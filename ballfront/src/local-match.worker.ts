@@ -1,7 +1,9 @@
+import { setupOperation } from './operations'
+import { operationByCode, type OperationCode } from './operation-list'
 import { changes } from '../server/delta'
 import { finished, readSnapshot, serialize, type Snapshot } from './local-snapshot'
 import type { Slot } from './local-saves'
-import { nation } from './atlas'
+import { nation, nations } from './atlas'
 import type { Command, Difficulty } from './contract'
 import { command, createGame, step } from './engine'
 import type { Campaign, Patch, RoomInfo } from './protocol'
@@ -16,7 +18,7 @@ import { assignSquads } from './squads'
 type Request =
   | {
       op: 'start'
-      mission?: 'THRACE'
+      mission?: 'THRACE' | OperationCode
       scenario?: 'barbarossa'
       name: string
       country: string
@@ -109,22 +111,27 @@ function open(s: Snapshot) {
 
 self.onmessage = ({ data: req }: MessageEvent<Request>) => {
   if (req.op === 'replay') {
-    if (!session?.game.thrace || !finished(session)) return
+    if ((!session?.game.thrace && !session?.game.operation) || !finished(session)) return
     req = {
       op: 'start',
-      name: session.game.players.turkey,
-      country: 'turkey',
+      name: session.game.players[session.country],
+      country: session.country,
       difficulty: 'easy',
       training: false,
-      mission: 'THRACE',
+      mission: session.game.operation?.code ?? 'THRACE',
     }
   }
   if (req.op === 'start') {
-    if (req.mission && (req.country !== 'turkey' || req.training)) return emit('notice', 'Geçersiz ülke')
+    const operation = operationByCode(req.mission ?? '')
+    if (
+      req.mission &&
+      (req.country !== (req.mission === 'THRACE' ? 'turkey' : operation?.country) || req.training)
+    )
+      return emit('notice', 'Geçersiz ülke')
     ready = false
     freshMatch = true
     localRound++
-    if (!Object.hasOwn(nation, req.country)) return emit('notice', 'Geçersiz ülke')
+    if (!nations.some((n) => n.id === req.country)) return emit('notice', 'Geçersiz ülke')
     const difficulty = req.training || req.mission ? 'easy' : (req.difficulty ?? 'normal')
     if (req.scenario && (req.training || req.mission || !['germany', 'ussr'].includes(req.country)))
       return emit('notice', 'Geçersiz ülke')
@@ -145,6 +152,7 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
     const fresh = { game, country: req.country, room, paused: false }
     claimGarrison(fresh, req.country)
     if (room.code === 'THRACE') setupThrace(game)
+    if (operation) setupOperation(game, operation.code)
     if (room.code === 'TRAIN') restoreTutorial(game, req.country)
     return open(fresh)
   }
@@ -175,7 +183,7 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
   }
   if (req.op === 'switch') {
     if (s.room.code !== 'SOLO') return emit('notice', 'Geçersiz ülke')
-    if (!Object.hasOwn(nation, req.data)) return emit('notice', 'Geçersiz ülke')
+    if (!Object.hasOwn(s.game.countries, req.data)) return emit('notice', 'Geçersiz ülke')
     if (finished(s)) return emit('notice', 'Oyun sona erdi')
     if (s.game.countries[req.data].fallen) return emit('notice', 'Ülke teslim oldu')
     const player = s.game.players[s.country]

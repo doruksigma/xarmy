@@ -194,12 +194,12 @@ export function Calendar({ g, close }: { g: Game; close: () => void }) {
             <Flag id="germany" />
             80 <span> / </span>
             <Flag id="ussr" />
-            40
+            70
           </div>
           <p>
             {t(
-              '22 Haziran 1941. Doğu Cephesi’nde savaş başladı. Almanya 80, Sovyetler Birliği 40 kara birliğiyle başlar. Avrupa’nın %75’ini 60 saniye tut.',
-              '22 June 1941. War on the Eastern Front. Germany starts with 80 ground units and the Soviet Union with 40. Hold 75% of Europe for 60 seconds.',
+              '22 Haziran 1941. Doğu Cephesi’nde savaş başladı. Almanya 80, Sovyetler Birliği 70 kara birliğiyle başlar. Avrupa’nın %75’ini 60 saniye tut.',
+              '22 June 1941. War on the Eastern Front. Germany starts with 80 ground units and the Soviet Union with 70. Hold 75% of Europe for 60 seconds.',
             )}
           </p>
         </>

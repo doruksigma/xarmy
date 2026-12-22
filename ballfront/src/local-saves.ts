@@ -1,6 +1,7 @@
+import { operations } from './operation-list'
 import type { Difficulty } from './contract'
 
-export const slots = ['SOLO', 'TRAIN', 'THRACE', 'EAST'] as const
+export const slots = ['SOLO', 'TRAIN', 'THRACE', 'EAST', ...operations.map((o) => o.code)] as const
 export type Slot = (typeof slots)[number]
 export type SaveCard = {
   code: Slot

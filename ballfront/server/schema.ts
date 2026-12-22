@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { buildings, kinds, skills, techs } from '../src/contract'
-import { regions, nations } from '../src/atlas'
+import { regions, allNations } from '../src/atlas'
 const id = z.int().positive()
 export const name = z
   .string()
@@ -17,7 +17,7 @@ const ids = z
   .min(1)
   .max(250)
   .refine((a) => new Set(a).size === a.length)
-const target = z.enum(nations.map((n) => n.id))
+const target = z.enum(allNations.map((n) => n.id))
 const obj = z.strictObject
 export const action = z.discriminatedUnion('type', [
   obj({ type: z.literal('history'), id: z.int().min(0), accept: z.boolean() }),

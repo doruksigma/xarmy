@@ -376,7 +376,7 @@ export function Board({
     for (const r of regions) {
       if (r.terrain === 'sea') continue
       const p = g?.provinces[r.id],
-        id = p?.owner ?? r.home
+        id = p?.owner ?? props.previewOwners?.[r.id] ?? r.home
       if (owners[r.id] !== id) {
         owners[r.id] = id
         ownersChanged = true
@@ -488,7 +488,7 @@ export function Board({
     b.ridges.flush()
     b.edges.flush()
     b.rim.flush()
-  }, [b, g, mode, layer, country, props.unitIds, front, hovered, selected])
+  }, [b, g, mode, layer, country, props.unitIds, props.previewOwners, front, hovered, selected])
   return (
     <>
       <mesh geometry={b.land.base}>

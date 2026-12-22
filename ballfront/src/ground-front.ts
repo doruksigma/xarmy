@@ -46,6 +46,13 @@ function frontier(g: Game, c: Commander, country: string, accessible: Set<number
         for (const segment of segments) result.push({ from, to, ...segment })
       }
   }
+  // A short operation fights for a single crossing. Use all reachable
+  // edges of that objective instead of spreading across the continent.
+  const m = g.operation
+  if (m && (c.owner === m.country ? country === m.enemy : country === m.country)) {
+    const sector = result.filter((e) => e.from === m.target || e.to === m.target)
+    if (sector.length) return sector
+  }
   return result
 }
 
@@ -201,7 +208,8 @@ export function formFront(g: Game, c: Commander, accessible = reachable(g, c.own
     const path = plan(commander.region, center.from)
     if (path) setPath(commander, path, slot(center.from, mix(center.p, regions[center.from], 0.89)))
     commander.target = center.from
-    const pushing = commander.order !== 'guard' && atWar(g, c.owner, c.border)
+    const occupying = g.operation && g.provinces[g.operation.target].owner === c.owner
+    const pushing = !occupying && commander.order !== 'guard' && atWar(g, c.owner, c.border)
     const covered = units.some((u) => u.kind !== 'artillery')
     const roles = { heavy: 0, tank: 1, motor: 2, artillery: 3, infantry: 4 } as Record<string, number>
     units.sort((a, b) => roles[a.kind] - roles[b.kind] || a.id - b.id)

@@ -1,3 +1,5 @@
+import { owners1941 } from './occupation1941'
+import { operations, type OperationCode } from './operation-list'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
@@ -24,16 +26,17 @@ import type { Slot, SaveCard } from './site-client'
 import { Brand, Dialog, Flag, Icon, Leaderboard, Profile, SettingsView, Utilities } from './Base'
 import { expandForPlay } from './Display'
 import { join as joinMatch, resumeLocal, site, socket, toast, useStore } from './store'
-import { nation, nations, regions } from './atlas'
+import { nation, nations, regions, allNations, capitalName } from './atlas'
 import { label, tr } from './labels'
 import { fronts1941, type Scenario } from './calendar'
 import { date } from './protocol'
 import type { Difficulty, SceneProps } from './contract'
 
-type Screen = 'east' | 'home' | 'select' | 'rooms' | 'private' | 'create' | 'settings' | 'profile' | 'rank'
+type Screen =
+  'operations' | 'east' | 'home' | 'select' | 'rooms' | 'private' | 'create' | 'settings' | 'profile' | 'rank'
 type JoinInput = {
   scenario?: Scenario
-  mission?: 'THRACE'
+  mission?: 'THRACE' | OperationCode
   solo?: boolean
   country: string
   soloDifficulty?: Difficulty
@@ -89,6 +92,7 @@ export default function Menu() {
     select = screen === 'select',
     canPlaySolo = import.meta.env.MODE === 'site' && !code && !create,
     room = rooms.find((r) => r.code === code)
+  const previewOwners = select && (room?.scenario ?? scenario) === 'barbarossa' ? owners1941 : undefined
   const close = () => show('home')
   useEffect(() => {
     function key(e: KeyboardEvent) {
@@ -163,6 +167,7 @@ export default function Menu() {
   }
   const names = {
     home: '',
+    operations: t('Özel Operasyonlar', 'Special Operations'),
     east: t('Barbarossa Harekâtı', 'Operation Barbarossa'),
     select: t('Ülkeni seç', 'Choose a country'),
     private: t('Özel Oda', 'Private room'),
@@ -201,7 +206,8 @@ export default function Menu() {
         lang={lang}
         quality={quality}
         layer="political"
-        onRegion={(id) => pick(regions[id].home)}
+        previewOwners={previewOwners}
+        onRegion={(id) => pick(previewOwners?.[id] ?? regions[id].home)}
         onCancel={() => {}}
         onUnit={() => {}}
         onCommander={() => {}}
@@ -265,11 +271,14 @@ export default function Menu() {
                   {t('Özel Oda', 'Private Room')}
                 </button>
               </div>
-              <button className="operationEast" onClick={() => start('east')}>
-                <Swords /> {names.east}
-                <strong className="push">1941</strong>
+              <button
+                className={site ? 'specialOperations' : 'operationEast'}
+                onClick={() => start(site ? 'operations' : 'east')}
+              >
+                <Swords /> {site ? names.operations : names.east}
+                <strong className="push">{site ? operations.length + 2 : 1941}</strong>
               </button>
-              <div className={site ? 'secondary practice' : 'practice'}>
+              <div className="practice">
                 <button
                   className="train"
                   disabled={disabled}
@@ -282,20 +291,8 @@ export default function Menu() {
                 >
                   <GraduationCap />
                   {t('Eğitim', 'Training')}
-                  {!site && <ChevronRight className="push" />}
+                  {<ChevronRight className="push" />}
                 </button>
-                {site && (
-                  <button
-                    className="train mission"
-                    disabled={disabled}
-                    onClick={() =>
-                      join({ country: 'turkey', solo: true, soloDifficulty: 'easy', mission: 'THRACE' })
-                    }
-                  >
-                    <Shield />
-                    {t('Trakya Hattı', 'Thrace Line')}
-                  </button>
-                )}
               </div>
             </div>
           </div>
@@ -373,7 +370,7 @@ export default function Menu() {
               )}
             </div>
             <div className="nations">
-              {nations
+              {(room?.scenario === 'barbarossa' ? allNations : nations)
                 .filter((n) => !create || !scenario || Object.hasOwn(fronts1941, n.id))
                 .filter((n) => n[lang].toLocaleLowerCase(lang).includes(query.toLocaleLowerCase(lang)))
                 .map((n) => (
@@ -385,7 +382,7 @@ export default function Menu() {
                   >
                     <Flag id={n.id} />
                     {n[lang]}
-                    <small className="push">{regions[n.capital].city}</small>
+                    <small className="push">{capitalName(n.id)}</small>
                   </button>
                 ))}
             </div>
@@ -423,9 +420,86 @@ export default function Menu() {
       ) : (
         screen !== 'home' &&
         !replace && (
-          <Dialog title={names[screen]} close={close} wide={screen === 'rooms'}>
-            {screen === 'east' ? (
+          <Dialog title={names[screen]} close={close} wide={screen === 'rooms' || screen === 'operations'}>
+            {screen === 'operations' ? (
+              <div className="operationGrid">
+                {[
+                  {
+                    code: 'EAST' as const,
+                    country: 'germany',
+                    name: names.east,
+                    goal: t(
+                      '22 Haziran 1941 · Almanya veya Sovyetler Birliği ile Doğu Cephesi’nde savaş.',
+                      '22 June 1941 · Fight on the Eastern Front as Germany or the Soviet Union.',
+                    ),
+                    kind: 'east',
+                    seconds: 0,
+                  },
+                  {
+                    code: 'THRACE' as const,
+                    country: 'turkey',
+                    name: t('Trakya Hattı', 'Thrace Line'),
+                    goal: t(
+                      'Edirne’yi savun. İstanbul ile kara bağlantısını açık tut.',
+                      'Defend Edirne. Keep the land route to Istanbul open.',
+                    ),
+                    kind: 'hold',
+                    seconds: 360,
+                  },
+                  ...operations.map((o) => ({
+                    code: o.code,
+                    country: o.country,
+                    name: o[lang],
+                    goal: o.goal[lang],
+                    kind: o.kind,
+                    seconds: o.prep + o.duration,
+                  })),
+                ].map(({ code, country, name, goal, kind, seconds }, i) => (
+                  <button
+                    className={
+                      'opCard ' + (code === 'EAST' ? 'operationEast' : code === 'THRACE' ? 'mission' : '')
+                    }
+                    data-code={code}
+                    data-kind={kind}
+                    key={code}
+                    disabled={disabled}
+                    aria-label={name}
+                    onClick={() => {
+                      if (code === 'EAST') show('east')
+                      else join({ country, solo: true, soloDifficulty: 'easy', mission: code })
+                    }}
+                  >
+                    <span className="opTag">
+                      {String(i + 1).padStart(2, '0')}
+                      {kind === 'hold' ? <Shield /> : <Swords />}
+                      {kind === 'east'
+                        ? t('Sefer', 'Campaign')
+                        : kind === 'hold'
+                          ? t('Savunma', 'Defend')
+                          : t('Taarruz', 'Offensive')}
+                      {slots?.some((c) => c.code === code) && <b>{t('Kayıtlı', 'Saved')}</b>}
+                      <time>
+                        {seconds
+                          ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+                          : '1941'}
+                      </time>
+                    </span>
+                    <strong>
+                      <Flag id={country} />
+                      {name}
+                    </strong>
+                    <small>{goal}</small>
+                  </button>
+                ))}
+              </div>
+            ) : screen === 'east' ? (
               <>
+                {site && (
+                  <button className="opBack" onClick={() => show('operations')}>
+                    <ArrowLeft />
+                    {names.operations}
+                  </button>
+                )}
                 <div className="line">
                   <strong>{date(0, lang, 'barbarossa')}</strong> · {t('Doğu Cephesi', 'Eastern Front')}
                 </div>

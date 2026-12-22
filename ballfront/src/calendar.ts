@@ -4,7 +4,7 @@ import type { Game } from './contract'
 export const daysPerSecond = 2
 const day = 86_400_000
 export type Scenario = 'barbarossa'
-export const fronts1941 = { germany: 80, ussr: 40 }
+export const fronts1941 = { germany: 80, ussr: 70 }
 export function calendarDate({ elapsed, scenario }: Pick<Game, 'elapsed' | 'scenario'>) {
   return new Date(
     (scenario ? Date.UTC(1941, 5, 22) : Date.UTC(1936, 0, 1)) +

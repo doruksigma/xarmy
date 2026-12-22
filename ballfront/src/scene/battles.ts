@@ -1,8 +1,9 @@
 import type { Game } from '../contract'
 import { land } from '../contract'
+import { groundRegion } from './walkground'
 
-// A balance of remaining fighting strength in contested districts, not a
-// prediction of victory. Only use units sent to this particular player.
+// A balance of visible fighting strength, never a forecast. The server has
+// already removed unseen units and shots from this player's snapshot.
 export function localBattles(g: Game, country: string) {
   const opponents = new Set(g.wars.flatMap(([a, b]) => (a === country ? [b] : b === country ? [a] : [])))
   const result = new Map<number, number>()
@@ -11,14 +12,56 @@ export function localBattles(g: Game, country: string) {
     hostile = new Map<number, number>()
   for (const u of g.units) {
     if (u.embarked || u.hp <= 0 || !land.some((kind) => kind === u.kind)) continue
+    if (g.provinces[u.region]?.visible === false) continue
     const forces = u.owner === country ? friendly : opponents.has(u.owner) ? hostile : null
     if (!forces) continue
     const strength = u.hp * (0.55 + 0.0045 * u.morale)
     forces.set(u.region, (forces.get(u.region) ?? 0) + strength)
   }
+  // A skirmish can start across the border, before any unit crosses it.
+  // Only link positions with a visible land shot and opposing ground troops.
+  // Multiple salvoes in one district must not multiply its fighting strength.
+  const contacts = new Map<number, Set<number>>()
+  for (const s of g.shots) {
+    if (!land.some((kind) => kind === s.kind) || g.elapsed - s.time > 1.5 || s.time > g.elapsed) continue
+    const a = groundRegion(s.from),
+      b = groundRegion(s.to)
+    if (a === undefined || b === undefined || a === b) continue
+    const [own, other] = friendly.has(a) ? [a, b] : [b, a]
+    if (!friendly.has(own) || !hostile.has(other) || friendly.has(other) || hostile.has(own)) continue
+    let locations = contacts.get(own)
+    if (!locations) contacts.set(own, (locations = new Set()))
+    locations.add(other)
+  }
   for (const [id, own] of friendly) {
-    const enemy = hostile.get(id)
+    let enemy = hostile.get(id) ?? 0
+    for (const next of contacts.get(id) ?? []) enemy += hostile.get(next)!
     if (enemy) result.set(id, Math.max(1, Math.min(99, Math.round((100 * own) / (own + enemy)))))
   }
   return result
+}
+
+type Battles = { seat: string; shares: Map<number, number>; active: number[]; fronts: number[] }
+const cache = new WeakMap<Game, Battles>()
+
+// Both cameras share this index. Reprojecting labels during a drag must never
+// scan thousands of provinces, or include stale sightings as ongoing battles.
+export function battleSnapshot(game: Game, seat: string) {
+  const old = cache.get(game)
+  if (old?.seat === seat) return old
+  const shares = localBattles(game, seat)
+  const fronts = [...shares.keys()]
+  const active: number[] = []
+  for (let i = 0; i < game.provinces.length; i++) {
+    const p = game.provinces[i]
+    if (p.visible === false) {
+      if (p.estimated) active.push(i)
+    } else if (p.capture) {
+      active.push(i)
+      if ((p.attacker === seat || p.owner === seat) && !shares.has(i)) fronts.push(i)
+    }
+  }
+  const data = { seat, shares, active, fronts }
+  cache.set(game, data)
+  return data
 }

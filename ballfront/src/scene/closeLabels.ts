@@ -1,8 +1,10 @@
+import { cities1941 } from '../occupation1941'
 import { selectionSight } from './insignia'
 import { Vector3, type PerspectiveCamera } from 'three'
 import { nation, regions } from '../atlas'
 import { stats } from '../balance'
-import type { Game, SceneProps } from '../contract'
+import type { Game, SceneProps, Point } from '../contract'
+import { battleSnapshot } from './battles'
 import { flagURL } from '../models/flags'
 import { GROUND } from './camera'
 import { movementRoutes, paintRoutes } from './routes'
@@ -13,6 +15,7 @@ import type { WalkerPose } from './WalkerModel'
 
 const cities = regions.filter((r) => r.city)
 const capitals = cities.filter((r) => r.capital)
+const capitals1941 = cities1941.filter((r) => r.capital)
 const flags = new Map<string, HTMLImageElement>()
 const vector = new Vector3()
 type Screen = { width: number; height: number }
@@ -171,6 +174,149 @@ export function closeUnits(
   })
 }
 
+// Match tactical strength and occupation without reusing the orthographic
+// projection. A held occupation can coexist with a battle in the same place.
+export function frontBadges(
+  camera: PerspectiveCamera,
+  size: Screen,
+  game: Game,
+  country: string,
+  avatar: Point,
+  blocks: Block[],
+  top: number,
+  bottom: number,
+) {
+  const { fronts, shares } = battleSnapshot(game, country)
+  const { width, height } = size
+  const limit = height < 520 ? 3 : 6
+  const edge = width > 1090 ? 112 : 58
+  const badges: (Block & { id: number; share?: number; capture?: number; origin?: Point; name?: string })[] =
+    []
+  if (!fronts.length) return badges
+  const distance = (id: number) => (regions[id].x - avatar.x) ** 2 + (regions[id].y - avatar.y) ** 2
+  const sorted = fronts.slice().sort((a, b) => distance(a) - distance(b))
+  const half = 42
+  const depth = viewDepth(camera)
+  const close = depth < OVERVIEW_DEPTH
+  const minY = top + 42
+  // Keep the bottom sides free for the joystick, jump and sprint buttons.
+  const maxY = bottom - (height <= 520 ? 86 : 116)
+  const maxDepth = Math.max(32, depth * 2.3 + 14)
+  for (const id of sorted) {
+    const r = regions[id]
+    if (close && distance(id) > 21 * 21) break
+    const pos = closeProjection(camera, size, r.x, r.y, GROUND + (r.capital ? 1.18 : 0.58))
+    if (!pos || pos.depth > maxDepth) continue
+    const share = shares.get(id)
+    const capture = game.provinces[id].capture
+    const name = r.city || undefined
+    const h = (share && capture ? 24 : 13) + (name ? 9 : 0)
+    const shift = half + 18
+    for (const [dx, dy] of [
+      [0, -1],
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [1, -1],
+      [-1, -1],
+      [1, 1],
+      [-1, 1],
+    ]) {
+      const x = Math.round(pos.x + dx * shift)
+      const y = Math.round(pos.y + dy * (h + 25))
+      if (
+        x - half < edge ||
+        x + half > width - 58 ||
+        y - h < minY ||
+        y + h > maxY ||
+        overlaps(blocks, x, y, half + 4, h + 4)
+      )
+        continue
+      const badge = { id, x, y, h, w: half, share, capture, origin: pos, name }
+      blocks.push(badge)
+      badges.push(badge)
+      break
+    }
+    if (badges.length >= limit) break
+  }
+  // Close third-person views often hide the very district under the avatar.
+  // A named readout reports the nearest known front, not the land behind it.
+  if (!badges.length) {
+    const id = sorted[0],
+      r = regions[id]
+    const share = shares.get(id),
+      capture = game.provinces[id].capture
+    const w = width < 430 ? 42 : 56
+    const h = share && capture ? 33 : 23
+    const badge = {
+      id,
+      x: edge + w + 5,
+      y: minY + h + 5,
+      w,
+      h,
+      share,
+      capture,
+      name: r.city || r.province || '#' + id,
+    }
+    blocks.push(badge)
+    badges.push(badge)
+  }
+  return badges
+}
+
+function paintFronts(
+  c: Context,
+  badges: ReturnType<typeof frontBadges>,
+  game: Game,
+  country: string,
+  lang: SceneProps['lang'],
+) {
+  if (!badges.length) return
+  c.save()
+  for (const { x, y, w, h, origin, share, capture, id, name } of badges) {
+    const ours = game.provinces[id].attacker === country
+    const green = '#82f3ca',
+      red = '#ff907b'
+    const edge = share ? '#ffda82' : ours ? green : red
+    if (origin) {
+      c.beginPath()
+      c.moveTo(x, y)
+      c.lineTo(origin.x, origin.y)
+      c.lineWidth = 3
+      c.strokeStyle = '#081726cf'
+      c.stroke()
+      c.lineWidth = 1.25
+      c.strokeStyle = edge
+      c.stroke()
+    }
+    c.beginPath()
+    c.roundRect(x - w, y - h, w * 2, h * 2, 6)
+    c.fillStyle = '#0c2034f5'
+    c.fill()
+    c.lineWidth = 1
+    c.strokeStyle = edge
+    c.stroke()
+    let line = y - h + 11
+    if (name) {
+      c.fillStyle = '#ffdfa0'
+      c.fillText(name, x, line, w * 2 - 10)
+      line += 18
+    }
+    function row(key: string, percent: number, ink: string, track: string) {
+      c.fillStyle = '#edf6ff'
+      c.fillText(key + ' ' + Math.floor(percent) + '%', x, line, w * 2 - 6)
+      c.fillStyle = track
+      c.fillRect(x - w + 5, line + 7, w * 2 - 10, 3)
+      c.fillStyle = ink
+      c.fillRect(x - w + 5, line + 7, ((w * 2 - 10) * percent) / 100, 3)
+      line += 22
+    }
+    if (share) row(lang === 'tr' ? 'Güç' : 'Force', share, green, '#f26551')
+    if (capture) row(lang === 'tr' ? 'İşgal' : 'Capture', capture, ours ? green : red, '#3d5570')
+  }
+  c.restore()
+}
+
 export function paintCloseHUD(
   el: HTMLCanvasElement,
   props: SceneProps,
@@ -309,11 +455,21 @@ export function paintCloseHUD(
       c.fillRect(x - half + 1, cy, ((half * 2 - 2) * health) / full, 2)
     }
   }
+  const fronts = frontBadges(camera, size, game, props.country, avatar, blocks, top, bottom)
+  paintFronts(c, fronts, game, props.country, props.lang)
   const nearby = []
-  for (const city of depth > 55 ? capitals : cities) {
+  const cityLabels = game.countries.vichy
+    ? depth > 55
+      ? capitals1941
+      : cities1941
+    : depth > 55
+      ? capitals
+      : cities
+  for (const city of cityLabels) {
     const distance = (city.x - avatar.x) ** 2 + (city.y - avatar.y) ** 2
     if (!wide && distance > (city.capital ? 130 : 56)) continue
     if (wide && !city.capital && distance > depth * depth * 0.25) continue
+    if (fronts.some((badge) => badge.id === city.id)) continue
     const pos = closeProjection(camera, size, city.x, city.y, GROUND + (city.capital ? 1.18 : 0.58))
     if (pos) nearby.push({ city, pos, distance })
   }

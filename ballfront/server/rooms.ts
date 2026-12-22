@@ -2,7 +2,7 @@ import { Server, type Socket } from 'socket.io'
 import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { Server as Http } from 'node:http'
-import { nations, regions } from '../src/atlas'
+import { nations, countriesFor, regions } from '../src/atlas'
 import { config } from '../src/balance'
 import type { Chat, RoomInfo } from '../src/protocol'
 import { command, createGame, step } from '../src/engine'
@@ -54,7 +54,9 @@ function summary(r: Room): RoomInfo {
     free:
       r.done || r.seats.size >= config.players
         ? []
-        : nations.map((n) => n.id).filter((id) => !g.countries[id].fallen && !taken.has(id)),
+        : countriesFor(g)
+            .map((n) => n.id)
+            .filter((id) => !g.countries[id].fallen && !taken.has(id)),
   }
 }
 export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) {
@@ -287,10 +289,12 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
             msg: 0,
             chat: [],
           }
+          if (!Object.hasOwn(room.game.countries, c)) return err('Geçersiz ülke')
           if (room.game.countries[c].fallen) return err('Ülke teslim oldu')
           if (training) room.game.tutorial = { step: 0 }
           rooms.set(code, room)
         } else if (!code) {
+          if (!nations.some((n) => n.id === c)) return err('Geçersiz ülke')
           room = [...rooms.values()].find(
             (x) => !x.private && !x.game.scenario && summary(x).free.includes(c),
           )

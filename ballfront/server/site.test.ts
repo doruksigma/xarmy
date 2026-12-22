@@ -329,16 +329,30 @@ test(
     code = first.room!.code
     const listing = (await send(guest, 'rooms')).rooms!.find((r) => r.code === code)!
     assert.equal(listing.scenario, 'barbarossa')
-    assert.ok(!listing.free.includes('austria'))
+    for (const lost of ['austria', 'france', 'belgium', 'netherlands', 'luxembourg'])
+      assert.ok(!listing.free.includes(lost))
+    for (const id of ['vichy', 'croatia', 'slovakia']) assert.ok(listing.free.includes(id))
     assert.equal((await send(guest, 'join', { country: 'austria', code })).notice, 'Ülke teslim oldu')
     const joined = await send(guest, 'join', { country: 'ussr', code })
     assert.equal(joined.room?.scenario, 'barbarossa')
-    assert.equal(stacks(unpack(joined.game!), 'ussr').flat().length, 40)
+    assert.equal(stacks(unpack(joined.game!), 'ussr').flat().length, 70)
     const resumed = await send(host, 'resume')
     assert.equal(resumed.game?.scenario, 'barbarossa')
     assert.equal(stacks(unpack(resumed.game!), 'germany').flat().length, 80)
+    const western = await send(nonce(32), 'join', { country: 'vichy', code })
+    assert.equal(western.country, 'vichy')
+    for (const view of [first, joined, resumed, western]) {
+      const g = unpack(view.game!)
+      assert.equal(g.provinces[nation.france.capital].owner, 'germany')
+      assert.equal(g.provinces[nation.vichy.capital].owner, 'vichy')
+    }
     const quick = await send(third, 'join', { country: 'turkey' })
     assert.notEqual(quick.room?.code, code)
     assert.equal(quick.room?.scenario, undefined)
+    assert.ok(!quick.room?.free.includes('vichy'))
+    assert.equal(
+      (await send(nonce(32), 'join', { country: 'vichy', code: quick.room!.code })).notice,
+      'Geçersiz ülke',
+    )
   },
 )

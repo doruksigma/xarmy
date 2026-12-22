@@ -1,5 +1,5 @@
 import data from './atlas.json'
-import type { Region, Nation, Point, Border } from './contract'
+import type { Game, Region, Nation, Point, Border } from './contract'
 
 // Constant theater geometry shared by the renderer, order validation and AI.
 // IDs are array offsets. Ownership changes live only in Game.provinces.
@@ -58,7 +58,46 @@ for (const r of regions) sectors[r.parent ?? r.id]++
 export const regionWeight = Float64Array.from(regions, (r) => 1 / sectors[r.parent ?? r.id])
 
 export const nations = data.nations as Nation[]
-export const nation: Record<string, Nation> = Object.fromEntries(nations.map((n) => [n.id, n]))
+function nearest(home: string, lon: number, lat: number) {
+  const x = ((lon + 25) * data.width) / 84,
+    y = ((72 - lat) * data.height) / 44
+  const d = (r: Region) => (r.x - x) ** 2 + (r.y - y) ** 2
+  return regions.filter((r) => r.home === home).reduce((best, r) => (d(r) < d(best) ? r : best)).id
+}
+export const states1941: Nation[] = [
+  {
+    id: 'vichy',
+    tr: 'Vichy Fransası',
+    en: 'Vichy France',
+    color: '#84a4c8',
+    flag: '🇫🇷',
+    capital: nearest('france', 3.43, 46.13),
+  },
+  {
+    id: 'slovakia',
+    tr: 'Slovakya',
+    en: 'Slovakia',
+    color: '#95c9be',
+    flag: '🇸🇰',
+    capital: nearest('czechoslovakia', 17.11, 48.15),
+  },
+  {
+    id: 'croatia',
+    tr: 'Hırvatistan',
+    en: 'Croatia',
+    color: '#c0838b',
+    flag: '🇭🇷',
+    capital: regions.find((r) => r.home === 'yugoslavia' && r.city === 'Zagreb')!.id,
+  },
+]
+export const allNations = [...nations, ...states1941]
+export function countriesFor(g: Pick<Game, 'countries'>) {
+  return g.countries?.vichy ? allNations : nations
+}
+export function capitalName(id: string) {
+  return id === 'vichy' ? 'Vichy' : id === 'slovakia' ? 'Bratislava' : regions[nation[id].capital].city
+}
+export const nation: Record<string, Nation> = Object.fromEntries(allNations.map((n) => [n.id, n]))
 export const { width, height } = data
 export const rivers = data.rivers.map(geometry)
 // Border strips reuse the exact vertices used for picking and navigation.

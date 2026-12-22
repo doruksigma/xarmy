@@ -1,8 +1,9 @@
 import { stepHistory, decide } from './history'
 import { barbarossa } from './barbarossa'
+import { stepOperation, resolveOperation } from './operations'
 import { attackThrace, resolveThrace } from './thrace'
 import { guidedCommand, reviewTutorial } from './tutorial'
-import { nations, regions } from './atlas'
+import { allNations, nations as original, regions, states1941 } from './atlas'
 import { ballAction } from './balls'
 import { cleanStacks } from './stack-physics'
 import { aiStep } from './ai'
@@ -41,6 +42,7 @@ const roster: Kind[] = [
 ]
 
 export function createGame(difficulty: Difficulty = 'normal', scenario?: Game['scenario']): Game {
+  const nations = scenario === 'barbarossa' ? allNations : original
   const g: Game = {
     elapsed: 0,
     difficulty,
@@ -67,6 +69,9 @@ export function createGame(difficulty: Difficulty = 'normal', scenario?: Game['s
     events: [],
     shots: [],
   }
+  if (scenario === 'barbarossa')
+    for (const { capital } of states1941)
+      Object.assign(g.provinces[capital].build, { barracks: 1, factory: 1, armor: 1, airfield: 1 })
   for (const { id, capital } of nations) {
     const commander = makeCommander(g, id, capital, '1. Ordu')
     const occupied: Point[] = [commander]
@@ -101,11 +106,17 @@ export function command(g: Game, id: string, cmd: Command): string | null {
   if (g.winners) return 'Oyun sona erdi'
   if (!Object.hasOwn(g.countries, id) || g.countries[id].fallen) return 'Geçersiz ülke'
   if (!cmd || typeof cmd !== 'object') return 'Geçersiz emir'
-  if (
-    g.thrace &&
-    (id !== 'turkey' || cmd.type === 'diplomacy' || cmd.type === 'respond' || cmd.type === 'settle')
-  )
+  const participant = g.operation?.country ?? (g.thrace && 'turkey')
+  if (participant && (id !== participant || ['diplomacy', 'respond', 'settle', 'history'].includes(cmd.type)))
     return 'Geçersiz emir'
+  if (
+    g.operation &&
+    (cmd.type === 'balls' || cmd.type === 'order') &&
+    ['guard', 'attack', 'advance'].includes(cmd.order) &&
+    !cmd.border &&
+    cmd.region === undefined
+  )
+    cmd = { ...cmd, border: g.operation.enemy }
   return g.tutorial ? guidedCommand(g, id, cmd, apply) : apply(g, id, cmd)
 }
 
@@ -165,15 +176,17 @@ export function step(g: Game, dt: number) {
     const quantum = Math.min(0.2, dt)
     dt -= quantum
     g.elapsed += quantum
-    if (!g.thrace && !g.tutorial && !g.scenario) stepHistory(g)
+    if (!g.operation && !g.thrace && !g.tutorial && !g.scenario) stepHistory(g)
     stepEconomy(g, quantum)
-    if (g.thrace) attackThrace(g)
+    if (g.operation) stepOperation(g)
+    else if (g.thrace) attackThrace(g)
     else aiStep(g, quantum, command)
     stepNavy(g, quantum)
     stepArmy(g, quantum)
     removeCasualties(g)
     cleanStacks(g)
-    if (g.thrace) resolveThrace(g)
+    if (g.operation) resolveOperation(g, quantum)
+    else if (g.thrace) resolveThrace(g)
     else stepDiplomacy(g, quantum)
     if (g.tutorial) reviewTutorial(g)
     if (g.shots.length) g.shots = g.shots.filter((s) => s.time >= g.elapsed - 1.5).slice(-300)

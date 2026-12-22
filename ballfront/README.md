@@ -8,9 +8,17 @@ Avrupa, Türkiye, Kuzey Afrika ve Sovyetler Birliği'nin batısını kapsayan, W
 
 Avusturya ilhakı, Münih Anlaşması, I. Viyana Kararı, Prag’ın işgali, Polonya Seferi, üç Benelüks ülkesi, II. Viyana Kararı ve Barbarossa sırayla değerlendirilir. Ülkeler varlığını korumalı ve kara sınırını paylaşmalıdır. Tarihî toprak devirlerinde iki taraf da onay verir. Yapay zekâ teklifleri %90 olasılıkla kabul eder. Oyuncu kararı kayıttan yükleyerek kabul olasılığını yeniden çekemez. Savaş kararları doğrudan ilan sayılır ve anlaşmaları aşamaz. Yapay zekâ savaş sayısı sınırını ve bekleme süresini korur. Olayların sonucu oyuncuya ve haritaya göre değişir.
 
-**Barbarossa Harekâtı · 1941** ayrı bir Doğu Cephesi senaryosudur. 22 Haziran 1941’de Almanya 80, Sovyetler Birliği 40 kara birliğiyle savaşta başlar. Onarlı ordular sınırda hazırdır. İlk 20 saniye kara birlikleri mevzi alabilir, ardından ateş açabilir. Hava ve deniz kuvvetleri bu sayılara dahil değildir. Sınırlar mevcut 1936 atlasındaki bölgelerle yaklaşık olarak temsil edilir. Polonya iki cepheye bölünür, Baltık devletleri Sovyet denetimine geçer. Çekoslovakya için ayrı bir Slovak devleti modellenmez. Batı Avrupa’da 1941 işgallerinin tümü canlandırılmaz.
+### Özel Operasyonlar
 
-Ana menüden **Barbarossa Harekâtı** ile taraf seç veya **Sunucu Oluştur** ekranından 1941 senaryosunu aç. Hızlı eşleşme 1936 odalarında kalır. Sitedeki yerel 1941 oyununun ayrı **Devam et** düğmesi Barbarossa penceresindedir.
+Sitede **Özel Operasyonlar** düğmesi 10 seçenek açar. **Barbarossa Harekâtı** ile yerel bir cephe seç veya **Sunucu Oluştur** üzerinden 1941 odası aç. Hızlı eşleşme 1936 odalarında kalır. Eski kayıtlar kendi sınır ve birlikleriyle devam eder. Güncel başlangıç düzeni için yeni oyun aç.
+
+**Barbarossa Harekâtı · 22 Haziran 1941** Almanya’nın 80, Sovyetler Birliği’nin 70 kara birliğiyle başlar. Onarlı ordular sınırda hazırdır. İlk 20 saniye kara birlikleri mevzi alabilir, ardından ateş açabilir. Hava ve deniz kuvvetleri bu sayılara dahil değildir. Başlangıçta aktif savaş Almanya ile Sovyetler Birliği arasındadır.
+
+Haritada başlangıçtaki fiilî denetim gösterilir. Paris ve Fransa’nın Atlantik kıyısı, Benelüks, Danimarka ve Norveç anakarası Alman kontrolündedir. Güney Fransa, Korsika ve Fransız Kuzey Afrikası Vichy yönetimindedir. Slovakya ve Hırvatistan ayrı yönetimlerdir. Polonya, Baltıklar, Finlandiya sınırı, Romanya, Balkanlar, Hatay, Levant ve Tobruk için de 1941 başlangıcı uygulanır. 1936 atlası değişmez. Tarihî çizgiler mevcut bölgeler boyunca yaklaşık ilerler. Bir bölgeden küçük işgal cepleri ayrılamaz. Grönland’da ve bazı Müttefik mevkilerinde Britanya, Sollum’da İtalya ortak denetimi temsil eder.
+
+**Kurgusal kısa görevler** tek oyunculudur. Trakya Hattı’nda kara bağlantısını koru. Kafkas Kalkanı, Batı Muhafızı, Kutup Nöbeti ve Ren Köprüleri’nde hedef şehri iki dalgaya karşı savun. Saar Taarruzu, Adriyatik Kapısı, Karadeniz Köprübaşı ve İberya Akını’nda hedefi ele geçirip belirtilen süre boyunca elde tut. Üssünü kaybetme. İlk ordu kartındaki kalkan konuşlanma, kılıç taarruz emri verir. Süreler oyun saatiyle ilerler.
+
+Karakter kamerasında **Güç** görünen kara birliklerinin can ve moral ağırlıklı güç payını gösterir. **İşgal** gerçek ele geçirme ilerlemesidir. Çatışma kadrajın dışında kalırsa görüş verisindeki en yakın etkin cephe özetlenir. Savaş sisindeki eski tahminler canlı göstergeye girmez.
 
 ## Birlikleri yönetme
 
@@ -69,7 +77,7 @@ npm start
 
 WebGL 2 ve donanım hızlandırma gerekir. Başlatma hatasında menüdeki **Yeniden dene** seçeneğini kullan. Görüntü kaybolduğunda yerel maç durur. Çevrim içi maç sunucuda sürer ve görüntü geri gelince durum yeniden alınır.
 
-**Hızlı Oyun**, **Eğitim**, **Trakya Hattı** ve **Barbarossa** sitede Web Worker içinde çalışır. IndexedDB `ballfront:1936:campaigns` veritabanındaki `SOLO`, `TRAIN`, `THRACE` ve `EAST` yuvaları bu cihaz ve tarayıcı profiline aittir. Eski sekme kaydı doğrulanarak bir kez taşınır. Eski eğitim kaydında adım bilgisi yoksa dersler seçimden başlar. Yerel puanlar çevrim içi sıralamaya gönderilmez.
+**Hızlı Oyun**, **Eğitim** ve yerel **Özel Operasyonlar** sitede Web Worker içinde çalışır. IndexedDB `ballfront:1936:campaigns` veritabanındaki `SOLO`, `TRAIN`, `THRACE` ve `EAST` yuvaları ile sekiz yeni görevin kendi koduyla tutulan kayıtları bu cihaz ve tarayıcı profiline aittir. Eski sekme kaydı doğrulanarak bir kez taşınır. Eski eğitim kaydında adım bilgisi yoksa dersler seçimden başlar. Yerel puanlar çevrim içi sıralamaya gönderilmez.
 
 Kayıt 15 oyun saniyesinde bir, duraklatmada ve **Kaydet ve çık** sırasında yazılır. Sekmeyi kapatmadan önce menünün açılmasını bekle. Son geçerli kopya yedeklenir. Daha eski bir sekme yeni kaydı ezemez. Depolama kapalıysa geçici veriler sekmeyle birlikte kaybolur. Yazma hatasında maç açık kalır. Depolama izinlerini düzelttikten sonra yeniden dene. Ana menüden **Sefere devam et** kartını veya **Eğitim** düğmesini kullan.
 
@@ -129,6 +137,7 @@ node tools/academy.mjs
 node tools/thrace-browser.mjs
 node tools/site-browser.mjs
 node tools/history-browser.mjs
+node tools/operations-browser.mjs
 node tools/local-saves.mjs
 ```
 

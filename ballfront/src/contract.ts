@@ -123,6 +123,7 @@ export type Deal = 'annex' | 'puppet' | 'peace' | 'take' | 'release'
 export type Notice = { id: number; tr: string; en: string; to?: string; time: number }
 export type Shot = { id: number; from: Point; to: Point; damage: number; time: number; kind: Kind }
 export type Game = {
+  operation?: import('./operations').Operation
   scenario?: import('./calendar').Scenario
   history?: import('./calendar').HistoryState
   consentRoll?: number
@@ -209,6 +210,7 @@ export type Layer = 'political' | 'terrain' | 'diplomacy' | 'military' | 'econom
 export type SceneProps = {
   mode: 'menu' | 'select' | 'play'
   game?: Game
+  previewOwners?: readonly string[]
   country: string
   commander?: number
   selected?: number

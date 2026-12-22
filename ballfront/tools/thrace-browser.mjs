@@ -73,11 +73,12 @@ try {
   const mission = 'Trakya Hattı'
   async function exit() {
     await tap('Kaydet ve çık')
-    await button(mission).waitFor()
+    await game.locator('.specialOperations').waitFor()
   }
   async function resume(elapsed) {
     if (elapsed !== undefined) await read('THRACE', elapsed)
     await page.reload({ waitUntil: 'domcontentloaded' })
+    await game.locator('.specialOperations').tap()
     await tap(mission)
     await tap('Devam et')
     await button('Kaydet ve çık').waitFor()
@@ -88,6 +89,7 @@ try {
   await tap('Menü')
   await exit()
   const solo = await read('SOLO')
+  await game.locator('.specialOperations').tap()
   await tap(mission)
   await hud.waitFor()
   await frame().waitForFunction(() => window.ready)

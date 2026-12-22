@@ -1,25 +1,19 @@
 import { makeCommander } from './army'
-import { regions } from './atlas'
+import { regions, nation } from './atlas'
 import { fronts1941 } from './calendar'
 import { land, type Game, type Kind } from './contract'
 import { absorb, beginWar, transfer } from './diplomacy'
 import { birth } from './economy'
-import { award } from './history'
+import { administrations, owners1941 } from './occupation1941'
+import { seaSpawn } from './navy'
 
 // Eastern-front scenario on the existing atlas. The rest of the world stays
 // playable. Historical sectors are grouped by region, never by array index.
 export function barbarossa(g: Game, roster: Kind[]) {
   g.scenario = 'barbarossa'
-  for (const r of regions) {
-    if (award('vienna1', r) || award('vienna2', r)) transfer(g, r.id, 'hungary')
-    if (r.home === 'poland') {
-      const district = regions[r.parent ?? r.id]
-      const east = district.x > (district.y < 44 ? 82.3 : district.y < 49 ? 84 : 82)
-      if (east) transfer(g, r.id, 'ussr')
-    }
-  }
-  for (const id of ['austria', 'czechoslovakia', 'poland']) absorb(g, id, 'germany')
-  for (const id of ['estonia', 'latvia', 'lithuania']) absorb(g, id, 'ussr')
+  for (const r of regions) if (r.home !== owners1941[r.id]) transfer(g, r.id, owners1941[r.id])
+  for (const [id, owner] of Object.entries(administrations)) absorb(g, id, owner)
+  rebaseFinland(g)
   for (const [owner, size] of Object.entries(fronts1941)) {
     const enemy = owner === 'ussr' ? 'germany' : 'ussr'
     const line = regions
@@ -41,4 +35,20 @@ export function barbarossa(g: Game, roster: Kind[]) {
     }
   }
   beginWar(g, 'germany', 'ussr')
+}
+
+function rebaseFinland(g: Game) {
+  // The 1936 Finnish fleet starts in Viipuri. Rebase the same ship at an
+  // open Finnish port before the match, without creating any extra units.
+  const base = nation.finland.capital
+  const sea = seaSpawn(base)
+  if (sea !== undefined) {
+    for (const ship of g.units) {
+      if (ship.owner !== 'finland' || ship.kind !== 'destroyer') continue
+      ship.base = base
+      ship.region = sea
+      ship.x = regions[sea].x
+      ship.y = regions[sea].y
+    }
+  }
 }

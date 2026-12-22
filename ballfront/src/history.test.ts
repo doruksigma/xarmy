@@ -110,7 +110,7 @@ test('expired decisions decline, signed pacts block scripted wars, legacy saves 
   assert.deepEqual((g as Game).history?.results, Array(5).fill('skipped'))
   assert.equal(g.wars.length, 0)
 })
-test('Barbarossa uses its own slot, eight vs four full formations, live land border and opening grace', () => {
+test('Barbarossa uses its own slot, eight vs seven full formations, live land border and opening grace', () => {
   const g = createGame('normal', 'barbarossa')
   g.players = { germany: 'a', ussr: 'b' }
   assert.equal(calendarDate(g).toISOString().slice(0, 10), '1941-06-22')
@@ -119,7 +119,7 @@ test('Barbarossa uses its own slot, eight vs four full formations, live land bor
   for (const id of ['germany', 'ussr']) {
     const enemy = id === 'ussr' ? 'germany' : 'ussr'
     const troops = g.units.filter((u) => u.owner === id && (land as readonly string[]).includes(u.kind))
-    assert.equal(troops.length, id === 'germany' ? 80 : 40)
+    assert.equal(troops.length, id === 'germany' ? 80 : 70)
     const groups = new Set(troops.map((u) => u.squad))
     assert.equal(groups.size, troops.length / 10)
     assert.equal(new Set(troops.map((u) => u.region)).size, groups.size)

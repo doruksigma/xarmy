@@ -1,7 +1,8 @@
+import { cities1941 } from '../occupation1941'
 import { garrisonPin, selectionSight } from './insignia'
 import { mapWalkerSize } from './walk'
-import { nation, regions, nations } from '../atlas'
-import { localBattles } from './battles'
+import { nation, regions, nations, states1941 } from '../atlas'
+import { battleSnapshot } from './battles'
 import { stats } from '../balance'
 import { flagURL } from '../Models'
 import { isLand, type Pose } from './spacing'
@@ -16,7 +17,10 @@ const cityRegions = regions
   .sort((a, b) => Number(!!b.capital) - Number(!!a.capital))
 const towns = regions.flatMap((r) => r.towns ?? [])
 const cityKeys = new Map(
-  cityRegions.map((r) => [r.id, (r.city ?? '').toLocaleUpperCase(r.home === 'turkey' ? 'tr' : 'en')]),
+  [...cityRegions, ...cities1941].map((r) => [
+    r.id,
+    (r.city ?? '').toLocaleUpperCase(r.home === 'turkey' ? 'tr' : 'en'),
+  ]),
 )
 // Largest pieces get first choice when a province includes detached islands.
 const districts = regions
@@ -63,6 +67,10 @@ const labelPositions = nations
     return { id: n.id, r: best, count: r.length }
   })
   .sort((a, b) => b.count - a.count)
+const labels1941 = [
+  ...labelPositions,
+  ...states1941.map((n) => ({ id: n.id, r: regions[n.capital], count: n.id === 'vichy' ? 60 : 16 })),
+]
 function flagFor(country: string) {
   if (!flags.has(country)) {
     const image = new Image()
@@ -72,10 +80,6 @@ function flagFor(country: string) {
   return flags.get(country)!
 }
 type C = CanvasRenderingContext2D
-const battleCache = new WeakMap<
-  NonNullable<SceneProps['game']>,
-  { seat: string; shares: Map<number, number>; active: number[] }
->()
 function drawFlag(ctx: C, country: string, x: number, y: number, w: number) {
   if (!nation[country]) return
   const pic = flagFor(country)
@@ -240,8 +244,8 @@ export function paintHUD(
   const taken = new Set<number>()
   const onMap = (p: Point, m = 40) => p.x > -m && p.x < v.sw + m && p.y > -m && p.y < v.sh + m
   if (z < 23 || props.mode === 'select') {
-    for (const { id, r, count } of labelPositions) {
-      const current = g?.provinces[r.id]?.owner ?? id
+    for (const { id, r, count } of g?.countries.vichy || props.previewOwners ? labels1941 : labelPositions) {
+      const current = g?.provinces[r.id]?.owner ?? props.previewOwners?.[r.id] ?? id
       if (current !== id) continue
       const p = locate(r.x, r.y, v)
       if (!onMap(p, 1)) continue
@@ -257,12 +261,12 @@ export function paintHUD(
     }
   }
   if (z >= 17 || props.mode === 'select')
-    for (const r of cityRegions) {
+    for (const r of g?.countries.vichy || props.previewOwners ? cities1941 : cityRegions) {
       if (!r.capital && z < 26) continue
       const p = locate(r.x, r.y, v)
       if (!onMap(p)) continue
       const province = g?.provinces[r.id],
-        country = province?.owner ?? r.home
+        country = province?.owner ?? props.previewOwners?.[r.id] ?? r.home
       const occupied = occupiedCities.get(r.id)
       if (drawProvinces) {
         shown.add(cityKeys.get(r.id)!)
@@ -454,24 +458,13 @@ export function paintHUD(
       )
     if (p.members.some((m) => m.supplied === false)) title(c, x - r * 0.76, y - r * 0.8, '!', '#ff995a', 15)
   }
-  // The same immutable game snapshot serves many camera frames. Only
-  // revisit contested districts and sightings when panning the atlas.
-  let battles = battleCache.get(g)
-  if (!battles || battles.seat !== props.country) {
-    const active: number[] = []
-    for (let i = 0; i < g.provinces.length; i++) {
-      const province = g.provinces[i]
-      if (province.capture || (province.estimated && province.visible === false)) active.push(i)
-    }
-    battles = { seat: props.country, shares: localBattles(g, props.country), active }
-    battleCache.set(g, battles)
-  }
+  const battles = battleSnapshot(g, props.country)
   for (const i of battles.active) {
     const province = g.provinces[i]
     const r = regions[i],
       p = locate(r.x, r.y, v, GROUND)
     if (!onMap(p)) continue
-    if (province.capture) {
+    if (province.capture && province.visible !== false) {
       const friendly = province.attacker === props.country
       // On a busy front, tint the capture progress by direction. Reflect
       // only the filtered province data already used for the percentage.
@@ -496,7 +489,7 @@ export function paintHUD(
     const r = regions[id],
       point = locate(r.x, r.y, v)
     if (!onMap(point)) continue
-    const y = point.y + (z > 20 ? 38 : 20)
+    const y = point.y + (g.provinces[id].capture ? -32 : z > 20 ? 38 : 20)
     marker(c, { x: point.x, y }, '⚔ ' + strength + '%', strength >= 50)
     c.fillStyle = '#dd5248'
     c.fillRect(point.x - 24, y + 10, 48, 5)

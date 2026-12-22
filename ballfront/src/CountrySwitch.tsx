@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowLeftRight } from 'lucide-react'
-import { nations, nation } from './atlas'
+import { countriesFor, nation } from './atlas'
 import { Flag } from './Base'
 import { tr } from './labels'
 import { switchCountry, useStore } from './store'
@@ -26,7 +26,7 @@ export default function CountrySwitch() {
           <option value="">
             {nation[country][lang]} · {t('Sen', 'You')}
           </option>
-          {nations
+          {countriesFor(game)
             .filter((n) => n.id !== country)
             .map((n) => (
               <option key={n.id} value={n.id} disabled={!free(n.id)}>
