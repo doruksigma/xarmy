@@ -1,27 +1,39 @@
 import { changes } from '../server/delta'
-import { archive, restore } from './campaign-storage'
-import { nation, nations, regions } from './atlas'
-import type { Command, Difficulty, Game } from './contract'
+import { finished, readSnapshot, serialize, type Snapshot } from './local-snapshot'
+import type { Slot } from './local-saves'
+import { nation } from './atlas'
+import type { Command, Difficulty } from './contract'
 import { command, createGame, step } from './engine'
 import type { Campaign, Patch, RoomInfo } from './protocol'
 import { visionFor } from './vision'
-import { claimGarrison, type GarrisonHistory } from './garrison'
+import { claimGarrison } from './garrison'
+import { setupThrace } from './thrace'
+import { restoreTutorial } from './tutorial'
 import { assignSquads } from './squads'
 
 // Private sessions run entirely in this worker. No local state or results are
 // accepted by the multiplayer service. Only a save includes the AI's full state.
-type Snapshot = GarrisonHistory & Pick<Campaign, 'country' | 'room'> & { paused: boolean }
 type Request =
-  | { op: 'start'; name: string; country: string; difficulty: Difficulty; training: boolean }
+  | {
+      op: 'start'
+      mission?: 'THRACE'
+      scenario?: 'barbarossa'
+      name: string
+      country: string
+      difficulty: Difficulty
+      training: boolean
+    }
   | { op: 'cmd'; data: Command }
   | { op: 'switch'; data: string }
-  | { op: 'resume'; data: string | null }
-  | { op: 'save' | 'pause' | 'resync' }
+  | { op: 'resume'; data: string; code: Slot }
+  | { op: 'pause'; data?: boolean }
+  | { op: 'save' | 'replay' | 'ready' | 'leave' | 'resync' }
 
 type Events = {
   world: Campaign
   delta: Patch
-  save: string
+  save: { code: Slot; raw: string; exit: boolean }
+  saveError: true
   notice: string
   expired: undefined
   paused: boolean
@@ -32,17 +44,25 @@ function emit<K extends keyof Events>(event: K, data: Events[K]) {
 }
 
 let session: Snapshot | undefined
+let ready = false
+let freshMatch = true
+let localRound = 0
 let delta = changes()
 let frame = 0
 let clock = 0
 let nextSave = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
-function save(s: Snapshot) {
+function save(s: Snapshot, exit = false) {
+  if (!ready) return
   s.room.elapsed = s.game.elapsed
   // Serialization stays on the worker to avoid a large main-thread clone
   // and JSON walk at each autosave.
-  emit('save', JSON.stringify(archive(s)))
+  try {
+    emit('save', { code: s.room.code as Slot, raw: serialize(s), exit })
+  } catch {
+    emit('saveError', true)
+  }
   nextSave = s.game.elapsed + 15
 }
 
@@ -50,18 +70,18 @@ function save(s: Snapshot) {
 // Never simulate a whole tab suspension in a single frame on return.
 function tick() {
   const s = session
-  if (!s || s.paused || s.game.winners) return
+  if (!s || s.paused || finished(s)) return
   const now = performance.now()
   clock = Math.max(clock, now - 500)
   let publish = false
-  while (now - clock >= 100 && !s.game.winners) {
+  while (now - clock >= 100 && !finished(s)) {
     step(s.game, 0.1)
     clock += 100
     if (++frame % 2 === 0) publish = true
   }
-  if (publish || s.game.winners) emit('delta', delta(visionFor(s.game, s.country)))
-  if (s.game.winners || s.game.elapsed >= nextSave) save(s)
-  if (!s.game.winners) timer = setTimeout(tick, Math.max(0, clock + 100 - performance.now()))
+  if (publish || finished(s)) emit('delta', delta(visionFor(s.game, s.country)))
+  if (finished(s) || s.game.elapsed >= nextSave) save(s)
+  if (!finished(s)) timer = setTimeout(tick, Math.max(0, clock + 100 - performance.now()))
 }
 
 function restartClock(s: Snapshot) {
@@ -69,7 +89,7 @@ function restartClock(s: Snapshot) {
   frame = 0
   clock = performance.now()
   emit('paused', s.paused)
-  if (!s.paused && !s.game.winners) timer = setTimeout(tick, 100)
+  if (ready && !s.paused && !finished(s)) timer = setTimeout(tick, 100)
 }
 
 function world(s: Snapshot) {
@@ -77,7 +97,7 @@ function world(s: Snapshot) {
   delta = changes()
   const { seq } = delta(game)
   s.room.elapsed = game.elapsed
-  emit('world', { game, country: s.country, room: s.room, seq })
+  emit('world', { localRound, game, country: s.country, room: s.room, seq })
 }
 
 function open(s: Snapshot) {
@@ -87,54 +107,33 @@ function open(s: Snapshot) {
   save(s)
 }
 
-function validSave(s: Snapshot) {
-  const g = s?.game
-  return (
-    g &&
-    s.room?.training &&
-    (s.room.code === 'SOLO' || s.room.code === 'TRAIN') &&
-    Object.hasOwn(nation, s.country) &&
-    !!g.players?.[s.country] &&
-    typeof s.paused === 'boolean' &&
-    Number.isFinite(g.elapsed) &&
-    g.elapsed >= 0 &&
-    ['easy', 'normal', 'hard'].includes(g.difficulty) &&
-    Array.isArray(g.provinces) &&
-    g.provinces.length === regions.length &&
-    nations.every((n) => g.countries?.[n.id]?.queue && g.countries[n.id].stats) &&
-    [
-      g.units,
-      g.commanders,
-      g.events,
-      g.shots,
-      g.offers,
-      g.wars,
-      g.alliances,
-      g.pacts,
-      g.access,
-      g.justifications,
-      g.settlements,
-    ].every(Array.isArray) &&
-    [...g.units, ...g.commanders].every(
-      (u) =>
-        regions[u.region] &&
-        Object.hasOwn(nation, u.owner) &&
-        Number.isFinite(u.x) &&
-        Number.isFinite(u.y) &&
-        Array.isArray(u.path),
-    )
-  )
-}
-
 self.onmessage = ({ data: req }: MessageEvent<Request>) => {
+  if (req.op === 'replay') {
+    if (!session?.game.thrace || !finished(session)) return
+    req = {
+      op: 'start',
+      name: session.game.players.turkey,
+      country: 'turkey',
+      difficulty: 'easy',
+      training: false,
+      mission: 'THRACE',
+    }
+  }
   if (req.op === 'start') {
+    if (req.mission && (req.country !== 'turkey' || req.training)) return emit('notice', 'Geçersiz ülke')
+    ready = false
+    freshMatch = true
+    localRound++
     if (!Object.hasOwn(nation, req.country)) return emit('notice', 'Geçersiz ülke')
-    const difficulty = req.training ? 'easy' : (req.difficulty ?? 'normal')
-    const game = createGame(difficulty)
+    const difficulty = req.training || req.mission ? 'easy' : (req.difficulty ?? 'normal')
+    if (req.scenario && (req.training || req.mission || !['germany', 'ussr'].includes(req.country)))
+      return emit('notice', 'Geçersiz ülke')
+    const game = createGame(difficulty, req.scenario)
     game.players[req.country] = req.name || nation[req.country].tr
     const room: RoomInfo = {
-      code: req.training ? 'TRAIN' : 'SOLO',
-      name: req.training ? 'Academy' : 'Ballfront 1936',
+      scenario: req.scenario,
+      code: req.mission ?? (req.scenario ? 'EAST' : req.training ? 'TRAIN' : 'SOLO'),
+      name: req.scenario ? 'Barbarossa 1941' : req.training ? 'Academy' : 'Ballfront 1936',
       difficulty,
       elapsed: 0,
       private: true,
@@ -145,13 +144,17 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
     }
     const fresh = { game, country: req.country, room, paused: false }
     claimGarrison(fresh, req.country)
+    if (room.code === 'THRACE') setupThrace(game)
+    if (room.code === 'TRAIN') restoreTutorial(game, req.country)
     return open(fresh)
   }
   if (req.op === 'resume') {
     try {
-      const saved = restore<Snapshot>(JSON.parse(req.data ?? 'null'))
-      if (validSave(saved)) {
+      const saved = readSnapshot(req.data, req.code)
+      if (saved && !finished(saved)) {
+        freshMatch = false
         assignSquads(saved.game)
+        if (saved.room.code === 'TRAIN') restoreTutorial(saved.game, saved.country)
         return open(saved)
       }
     } catch {
@@ -161,9 +164,19 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
   }
   const s = session
   if (!s) return
+  if (req.op === 'ready' && !ready) {
+    // The first working battle frame is the commit point for a new slot.
+    // Neither simulation time nor autosaves can run during a failed GL startup.
+    ready = true
+    nextSave = s.game.elapsed + 15
+    restartClock(s)
+    if (freshMatch) save(s)
+    return
+  }
   if (req.op === 'switch') {
+    if (s.room.code !== 'SOLO') return emit('notice', 'Geçersiz ülke')
     if (!Object.hasOwn(nation, req.data)) return emit('notice', 'Geçersiz ülke')
-    if (s.game.winners) return emit('notice', 'Oyun sona erdi')
+    if (finished(s)) return emit('notice', 'Oyun sona erdi')
     if (s.game.countries[req.data].fallen) return emit('notice', 'Ülke teslim oldu')
     const player = s.game.players[s.country]
     delete s.game.players[s.country]
@@ -175,13 +188,14 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
   }
   if (req.op === 'save') return save(s)
   if (req.op === 'resync') return world(s)
-  if (req.op === 'pause') {
-    s.paused = !s.paused
+  if (req.op === 'pause' || req.op === 'leave') {
+    s.paused = req.op === 'pause' ? (req.data ?? !s.paused) : true
     restartClock(s)
-    return save(s)
+    if (s.paused) save(s, req.op === 'leave')
+    return
   }
   if (req.op === 'cmd') {
-    if (s.paused) return emit('notice', 'Oyun duraklatıldı')
+    if (!ready || s.paused || finished(s)) return emit('notice', 'Oyun duraklatıldı')
     const error = command(s.game, s.country, req.data)
     if (error) emit('notice', error)
     else emit('ok', req.data.type)

@@ -759,3 +759,48 @@ button.gold:enabled:hover {
   .utils .ident { font-size: 0; padding: 0; gap: 0; }
   .utils button svg { width: 18px; }
 }
+
+.home:has(.resumeCard, .localAlert) .playOptions {
+  max-height: 63dvh;
+  overflow-y: auto;
+  padding: 3px 4px 7px;
+  margin-top: 3cqw;
+  scrollbar-width: thin;
+}
+.playOptions button.resumeCard {
+  flex: none;
+  height: auto;
+  min-height: 54px;
+  padding-block: 1.9cqw;
+  border-color: #60dfaf92;
+  color: #a1ffd9;
+  white-space: normal;
+  text-align: left;
+}
+.savedInfo {
+  display: grid;
+  margin-top: 2px;
+  font: 500 clamp(11px, 3.4cqw, 14px)/1.25 var(--body, sans-serif);
+  color: #f2f7ff;
+  letter-spacing: 0;
+}
+.savedInfo small { font-size: 0.92em; color: #c2d2e4 }
+.localAlert, .saveStatus { padding: 5px; color: #ffdc97; font-size: 13px }
+.localAlert { background: #14283ef5; border-radius: 6px }
+.saveStatus { display: flex; align-items:center; gap: 7px }
+.storageNotice { position: absolute; top: 17%; left: 50%; transform: translateX(-50%); z-index: 6; font-size:12px; background:#1f283b; color:#ffd884 }
+.practice .train {width:100%}
+.playOptions .practice.secondary .train { padding:0 2cqw; justify-content:center; gap:2cqw }
+.playOptions .practice button.mission {color:#ffdda1; border-color:#b89354; background:linear-gradient(130deg,#3d3629ee,#1d2836f2)}
+.playOptions .practice .mission svg.lucide {color:#ffcd75}
+.home .playOptions button.operationEast{
+ background:linear-gradient(110deg,#203f50,#152636 68%,#354454);
+ border-color:#6ea7b59c;
+ color:#e9faff;
+}
+.playOptions .operationEast strong{color:#96d6e6;letter-spacing:.08em}
+.eastSide .flag{width:34px}
+@media(max-height:440px){
+ .home .playOptions{gap:1.65cqw;margin-top:3cqw}
+ .home:has(.resumeCard,.localAlert) .playOptions{max-height:62dvh}
+}

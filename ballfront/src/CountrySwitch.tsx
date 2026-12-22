@@ -11,7 +11,8 @@ export default function CountrySwitch() {
   if (!session) return null
   const { game, country } = session
   const t = tr(lang)
-  const free = (id: string) => !game.players[id] && !game.countries[id].fallen
+  const occupied = (id: string) => !!game.players[id] || session.coop?.players.some((p) => p.country === id)
+  const free = (id: string) => !occupied(id) && !game.countries[id].fallen
   return (
     <>
       <div className="line">
@@ -32,7 +33,7 @@ export default function CountrySwitch() {
                 {n[lang]}
                 {free(n.id)
                   ? ''
-                  : game.players[n.id]
+                  : occupied(n.id)
                     ? t(' · Dolu', ' · Taken')
                     : t(' · Teslim oldu', ' · Surrendered')}
               </option>
@@ -41,10 +42,15 @@ export default function CountrySwitch() {
       </div>
       {next && (
         <small>
-          {t(
-            'Oyun kaldığı yerden sürer. Eski ülkeni yapay zekâ yönetir.',
-            'The campaign continues. AI will take over your previous country.',
-          )}
+          {session.coop?.players.some((p) => p.country === country && p.id !== session.coop?.self)
+            ? t(
+                'Ortak yönetimden ayrılırsın. Diğer oyuncu ülkeyi yönetmeye devam eder.',
+                'You will leave the team. The other player keeps control.',
+              )
+            : t(
+                'Oyun kaldığı yerden sürer. Eski ülkeni yapay zekâ yönetir.',
+                'The campaign continues. AI will take over your previous country.',
+              )}
         </small>
       )}
       <button disabled={!connected || joining || !next || !free(next)} onClick={() => switchCountry(next)}>

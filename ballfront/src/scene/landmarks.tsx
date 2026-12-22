@@ -74,6 +74,19 @@ function summit(snow: boolean) {
   return geometry
 }
 
+// A sunlit crown with blue-green occlusion under each tree. The colours
+// multiply each instance's own tint and do not add a second foliage pass.
+function canopy(shape: BufferGeometry) {
+  const position = shape.getAttribute('position')
+  const colors = []
+  for (let i = 0; i < position.count; i++) {
+    const t = position.getY(i) + 0.5
+    colors.push(0.46 + 0.96 * t, 0.59 + 0.72 * t, 0.77 + 0.22 * t)
+  }
+  shape.setAttribute('color', new Float32BufferAttribute(colors, 3))
+  return shape
+}
+
 function penumbra() {
   const disc = new CircleGeometry(0.5, 12).rotateX(-Math.PI / 2)
   const opacity = new Float32Array(disc.getAttribute('position').count * 4).fill(1)
@@ -124,12 +137,12 @@ const shape: Record<Form, () => BufferGeometry> = {
   cube: () => new BoxGeometry(),
   facade,
   lane,
-  pine: () => new ConeGeometry(0.5, 1, 6),
+  pine: () => canopy(new ConeGeometry(0.5, 1, 6)),
   peak: () => summit(false),
   snow: () => summit(true),
   shade: penumbra,
   roof: () => new ConeGeometry(0.707, 1, 4).rotateY(Math.PI / 4),
-  foliage: () => new DodecahedronGeometry(0.5, 0),
+  foliage: () => canopy(new DodecahedronGeometry(0.5, 0)),
 }
 function kit() {
   // Keep batches local so a close view does not submit every tree in Europe.
@@ -355,7 +368,7 @@ function decorate(quality: number, play: boolean) {
     const x = r.x,
       z = r.y
     const count = r.capital ? 7 : 3
-    main.shade(x, z, count === 7 ? 1.36 : 0.86)
+    main.shade(x, z, r.capital ? 1.01 : 0.62)
     for (let i = 0; i < count; i++) {
       const t = i * 2.38,
         rad = Math.sqrt(i) * 0.215
@@ -464,7 +477,18 @@ function facilities(key: string) {
       part('cube', x - 0.66, 0.42, z + 0.12, 0.095, 0.071, 0.094, '#ffefe4')
       chimneys.push({ x: x - 0.66, y: z + 0.12 })
     }
-    if (barracks) part('roof', x + 0.22, 0.1, z - 0.46, 0.3, 0.2, 0.3, '#7d893e')
+    if (barracks) {
+      // Ridge tents use existing box and roof batches. A plank plinth and
+      // bright ridge poles keep the canvas legible from both cameras.
+      const cx = x + 0.24,
+        cz = z - 0.46
+      shade(cx, cz, 0.34)
+      part('cube', cx, 0.02, cz, 0.31, 0.04, 0.33, '#745841')
+      part('cube', cx, 0.08, cz, 0.265, 0.092, 0.28, '#657856')
+      part('cube', cx, 0.081, cz + 0.142, 0.092, 0.102, 0.012, '#293c38')
+      part('roof', cx, 0.165, cz, 0.3, 0.123, 0.31, '#98a653')
+      part('cube', cx, 0.216, cz, 0.028, 0.025, 0.145, '#f1d997')
+    }
     if (fort) {
       const h = 0.14 + 0.039 * fort
       for (let i = -1; i <= 1; i++) part('cube', x + i * 0.16, h / 2, z + 0.52, 0.145, h, 0.129, '#818280')

@@ -15,7 +15,7 @@ export const canPass = (g: Game, visitor: string, owner: string) =>
   visitor === owner || allied(g, visitor, owner) || g.access.some(([a, b]) => a === visitor && b === owner)
 export const opponents = (g: Game, id: string) =>
   g.wars.flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : []))
-const blocked = (g: Game, a: string, b: string) =>
+export const blocked = (g: Game, a: string, b: string) =>
   allied(g, a, b) || linked(g.pacts, a, b) || g.countries[a].master === b || g.countries[b].master === a
 
 export function notify(g: Game, tr: string, en: string, to?: string) {
@@ -24,7 +24,7 @@ export function notify(g: Game, tr: string, en: string, to?: string) {
   if (g.events.length > 80) g.events.length = 80
 }
 
-function transfer(g: Game, region: number, owner: string) {
+export function transfer(g: Game, region: number, owner: string) {
   const p = g.provinces[region],
     old = p.owner
   if (!old || old === owner) return
@@ -54,7 +54,7 @@ function cancelPlans(g: Game, a: string, b: string) {
   g.offers = g.offers.filter((x) => !matches([x.from, x.to], a, b))
 }
 
-function beginWar(g: Game, from: string, to: string): string | null {
+export function beginWar(g: Game, from: string, to: string): string | null {
   if (blocked(g, from, to) || atWar(g, from, to)) return 'Anlaşma veya savaş sürüyor'
   cancelPlans(g, from, to)
   g.access = g.access.filter((pair) => !matches(pair, from, to))
@@ -138,7 +138,7 @@ function respond(g: Game, offer: Offer, accept: boolean) {
   return null
 }
 
-function surrender(g: Game, loser: string, winner: string) {
+function dissolve(g: Game, loser: string, winner: string) {
   const c = g.countries[loser]
   c.fallen = true
   delete c.surrender
@@ -160,9 +160,22 @@ function surrender(g: Game, loser: string, winner: string) {
   // Captured armies are demobilized, never converted to enemy troops.
   g.units = g.units.filter((u) => u.owner !== loser)
   g.commanders = g.commanders.filter((a) => a.owner !== loser)
-  g.countries[winner].stats.wins++
+
   // If the peace conference's chair itself falls, pass pending decisions on.
   for (const pending of g.settlements) if (pending.winner === loser) pending.winner = winner
+}
+// Historical unions clear outstanding diplomacy and production, but are
+// not military victories and must not create an extra peace conference.
+export function absorb(g: Game, loser: string, winner: string) {
+  dissolve(g, loser, winner)
+  g.provinces.forEach((p, i) => {
+    if (p.owner === loser) transfer(g, i, winner)
+  })
+}
+
+function surrender(g: Game, loser: string, winner: string) {
+  dissolve(g, loser, winner)
+  g.countries[winner].stats.wins++
   g.settlements.push({ winner, loser })
   updateIncome(g)
   notify(g, nation[loser].tr + ' teslim oldu.', nation[loser].en + ' surrendered.')

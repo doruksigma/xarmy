@@ -285,7 +285,7 @@
 .commandDock .squadStrip {
   position: relative;
   display: flex;
-  min-width: 76px;
+  min-width: 84px;
   gap: 4px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -296,9 +296,9 @@
   display: none;
 }
 .squadTile {
-  flex: 0 0 76px;
+  flex: 0 0 84px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   grid-template-rows: 25px 25px;
   scroll-snap-align: start;
   border: 1px solid #90aeca;
@@ -322,7 +322,7 @@
   touch-action: pan-x;
 }
 .squadTile .squadSelect {
-  grid-column: span 2;
+  grid-column: span 3;
 }
 .squadSelect b,
 .squadSelect strong {
@@ -395,3 +395,17 @@
     display: none;
   }
 }
+.commandDock .squadMedal, .bestOfficer svg, .officer svg {color: var(--gold)}
+.commandDock .squadMedal {position:relative; background:#2e3030}
+.squadMedal b {position:absolute; right:0; bottom:0; font-size:11px; padding:0 2px; border-radius:4px; color:#15263b; background:var(--gold)}
+.officer {display:grid; gap:10px}
+.officer progress {width:100%; height:8px; accent-color:var(--gold)}
+.officerStats {display:flex; gap:10px; justify-content:space-between; flex-wrap:wrap; color:#b8cfe1}
+.officerStats b {color:white}
+.officerSkills {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr)); gap:6px}
+.officerSkills article {display:flex; align-items:center; gap:9px; background:#07162688; padding:8px; border-radius:7px}
+.officerSkills small {display:block; color:#b8cfe1; margin-top:2px}
+.officerSkills button {margin-left:auto; flex:none}
+.bestOfficer {flex-wrap:wrap}
+.squadTile[data-cut] .squadSelect { grid-column:span 2 }
+.commandDock .squadCut { color:#ffd782; background:#654029 }

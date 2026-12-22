@@ -7,6 +7,9 @@ import { io, type Socket } from 'socket.io-client'
 import { nation, nations, regions } from '../src/atlas'
 import { config } from '../src/balance'
 import { stacks } from '../src/balls-view'
+import { timeline } from '../src/calendar'
+import { stepHistory } from '../src/history'
+import { earn } from '../src/squad-progress'
 import { merge, type Campaign, type Chat, type Patch, type RoomInfo } from '../src/protocol'
 import { service } from './rooms'
 import { readWorld, type WireCampaign } from '../src/site-protocol'
@@ -19,7 +22,7 @@ function next<T>(socket: Socket, event: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const done = (value: T) => {
       clearTimeout(timer)
-      resolve(event === 'world' ? readWorld(value as WireCampaign) as T : value)
+      resolve(event === 'world' ? (readWorld(value as WireCampaign) as T) : value)
     }
     const timer = setTimeout(() => {
       socket.off(event, done)
@@ -123,7 +126,11 @@ test('admission refuses invalid claims and occupied countries, preserves private
     stacks(restored.game, 'turkey').map((b) => b.length),
     [5, 5],
   )
-  assert.ok(stacks(restored.game, 'turkey').flat().every((u) => u.squad === initial))
+  assert.ok(
+    stacks(restored.game, 'turkey')
+      .flat()
+      .every((u) => u.squad === initial),
+  )
   assert.equal(restored.game.players.turkey, 'Copy')
   assert.ok(restored.game.elapsed >= guest.game.elapsed)
   assert.ok(restored.game.commanders.some((a) => a.id === privateGame.game.commanders[0].id))
@@ -230,7 +237,16 @@ test('30 clients may share one campaign, the next cannot take an unused country'
   const world = await join(first, { create, country: nations[0].id })
   const { code } = world.room
   const clients = await Promise.all(nations.slice(1, config.players).map((_, i) => connect('P' + (i + 1))))
-  await Promise.all(clients.map((s, i) => join(s, seat(nations[i + 1].id, code))))
+  const [peer] = await Promise.all(clients.map((s, i) => join(s, seat(nations[i + 1].id, code))))
+  first.emit('coop', { action: 'invite', id: peer.coop!.self })
+  await request(first, 'rooms')
+  const paired = await request<Campaign>(
+    clients[0],
+    'coop',
+    { action: 'accept', id: world.coop!.self },
+    'world',
+  )
+  assert.equal(paired.country, world.country)
   const last = await connect('Extra')
   const summary = await request<RoomInfo[]>(last, 'rooms')
   assert.equal(summary[0].count, 30)
@@ -239,7 +255,7 @@ test('30 clients may share one campaign, the next cannot take an unused country'
   const switched = await request<Campaign>(first, 'switch', nations[30].id, 'world')
   assert.equal(switched.country, nations[30].id)
   assert.equal(switched.room.count, 30)
-  assert.equal(switched.game.players[nations[0].id], undefined)
+  assert.equal(switched.game.players[nations[0].id], 'P1', 'the partner retains the original country')
 })
 
 test('private training pauses the simulation and its recruitment timer together', async (t) => {
@@ -293,4 +309,195 @@ test('a country change keeps the same campaign, rejects occupied seats and inval
   assert.equal(await refuse(first, 'greece', 'switch'), 'Geçersiz istek')
   await request(first, 'leave', undefined, 'left')
   assert.ok(room.seats.has('spain'))
+})
+
+test('Socket.IO shares earned squad points only with their seat and resumes the spent delta', async (t) => {
+  const { server, connect } = await harness(t)
+  const token = identity()
+  const host = await connect('Host', token)
+  const guest = await connect('Guest')
+  const {
+    room: { code },
+  } = await join(host, { create, country: 'turkey' })
+  const room = server.rooms.get(code)!
+  const soldier = room.game.units.find((u) => u.owner === 'turkey' && u.squad)!
+  const id = soldier.squad!
+  // Seed only on the authority, through the combat award path.
+  earn(room.game, soldier, undefined, 100)
+  const spend = { type: 'squadSkill', id, skill: 'defense', spent: 0 }
+  const other = await join(guest, seat('bulgaria', code))
+  assert.equal(other.game.countries.turkey.squadProgress, undefined)
+  assert.equal(other.game.countries.turkey.stats.best, undefined)
+  const guestPatches: Patch[] = []
+  guest.on('delta', (patch) => guestPatches.push(patch))
+  // Force a countries delta for the other seat as well.
+  const rival = room.game.units.find((u) => u.owner === 'bulgaria' && u.squad)!
+  earn(room.game, rival, undefined, 100)
+  assert.ok(await refuse(guest, spend))
+  assert.ok(await refuse(host, { ...spend, skill: 'invalid' }))
+  assert.ok(await refuse(host, { ...spend, points: 9 }))
+
+  const full = await request<Campaign>(host, 'resync', undefined, 'world')
+  const before = full.game.countries.turkey.squadProgress![id]
+  assert.equal(before.level, 2)
+  assert.equal(before.points, 1)
+  const patches: Patch[] = []
+  host.on('delta', (p) => patches.push(p))
+  // Both commands travel before the first acknowledgement.
+  const [ok, error] = await Promise.all([accepted(host, spend), refuse(host, { ...spend, skill: 'speed' })])
+  assert.equal(ok, 'squadSkill')
+  assert.ok(error)
+  await next(host, 'delta')
+  let view = full.game
+  let seq = full.seq
+  for (const patch of patches) {
+    assert.equal(patch.seq, ++seq)
+    view = merge(view, patch)
+  }
+  const after = view.countries.turkey.squadProgress![id]
+  assert.deepEqual(after, { ...before, points: 0, skills: { ...before.skills, defense: 1 } })
+  await next(guest, 'delta')
+  const hidden = guestPatches.reduce(merge, other.game)
+  assert.equal(hidden.countries.bulgaria.squadProgress![rival.squad!].points, 1)
+  assert.equal(hidden.countries.turkey.squadProgress, undefined)
+  assert.equal(hidden.countries.turkey.stats.best, undefined)
+
+  const closed = once(room.seats.get('turkey')!.socket!, 'disconnect', { signal: AbortSignal.timeout(8000) })
+  host.disconnect()
+  await closed
+  const again = await connect('Host', token)
+  const restored = await request<Campaign>(again, 'resume', code, 'world')
+  assert.equal(restored.country, 'turkey')
+  assert.deepEqual(restored.game.countries.turkey.squadProgress![id], after)
+  assert.ok(await refuse(again, spend))
+})
+
+test('Socket co-op sends private invites and shares an army without resetting it on disconnect', async (t) => {
+  const { connect, server } = await harness(t)
+  const one = identity(),
+    two = identity()
+  const host = await connect('Ada', one)
+  const guest = await connect('Ali', two)
+  const other = await connect('Cem')
+  const first = await join(host, { create, country: 'turkey' })
+  const code = first.room.code
+  const second = await join(guest, seat('france', code))
+  const third = await join(other, seat('italy', code))
+  const a = first.coop!.self
+  const b = second.coop!.self
+  const c = third.coop!.self
+  const room = server.rooms.get(code)!
+  assert.ok(!JSON.stringify(third.coop).includes(one))
+  const unit = stacks(first.game, 'turkey')[0][0].id
+  assert.ok(await refuse(guest, { action: 'accept', id: a }, 'coop'))
+  assert.equal(await accepted(host, { type: 'split', id: unit, percent: 50 }), 'split')
+  const incoming = (async () => {
+    for (let i = 0; i < 10; i++) {
+      const patch = await next<Patch>(guest, 'delta')
+      if (patch.coop?.incoming) return patch.coop
+    }
+  })()
+  host.emit('coop', { action: 'invite', id: b })
+  assert.equal((await incoming)?.incoming, a)
+  assert.ok(await refuse(other, { action: 'accept', id: a }, 'coop'))
+  const shared = await request<Campaign>(guest, 'coop', { action: 'accept', id: a }, 'world')
+  assert.equal(shared.country, 'turkey')
+  assert.equal(shared.room.count, 3)
+  assert.ok(shared.room.free.includes('france'))
+  assert.equal(shared.game.players.france, undefined)
+  assert.deepEqual(
+    stacks(shared.game, 'turkey').map((g) => g.length),
+    [5, 5],
+  )
+  assert.equal(shared.game.countries.france.money, 0)
+  assert.deepEqual(
+    shared.coop!.players.filter((p) => p.country === 'turkey').map((p) => p.name),
+    ['Ada', 'Ali'],
+  )
+  assert.equal(await refuse(host, { action: 'invite', id: c }, 'coop'), 'Ülke dolu')
+  assert.equal(
+    await accepted(guest, { type: 'produce', kind: 'infantry', qty: 1, region: nation.turkey.capital }),
+    'produce',
+  )
+  const view = await request<Campaign>(host, 'resync', undefined, 'world')
+  assert.equal(view.game.countries.turkey.queue.length, 1)
+  assert.equal(view.coop!.outgoing, undefined)
+  const chat = next<Chat>(host, 'chat')
+  guest.emit('say', { channel: 'ally', text: 'Selam' })
+  assert.equal((await chat).name, 'Ali')
+  const closed = once(room.seats.get('turkey')!.socket!, 'disconnect', { signal: AbortSignal.timeout(8000) })
+  host.disconnect()
+  await closed
+  assert.equal(room.game.players.turkey, 'Ali')
+  assert.equal(await refuse(other, 'turkey', 'switch'), 'Ülke dolu')
+  const restored = await connect('Ada', one)
+  const back = await request<Campaign>(restored, 'resume', code, 'world')
+  assert.equal(back.country, 'turkey')
+  assert.equal(back.coop!.self, a)
+  assert.equal(back.room.count, 3)
+  await request(restored, 'leave', undefined, 'left')
+  assert.equal(room.game.players.turkey, 'Ali')
+  assert.equal(await refuse(other, 'turkey', 'switch'), 'Ülke dolu')
+  const switched = await request<Campaign>(guest, 'switch', 'france', 'world')
+  assert.equal(switched.game.players.turkey, undefined)
+  assert.ok(switched.room.free.includes('turkey'))
+})
+
+test('Socket.IO publishes Barbarossa via room code, but normal quick join stays in 1936', async (t) => {
+  const { connect } = await harness(t)
+  const host = await connect('Host')
+  const guest = await connect('Guest')
+  const third = await connect('Quick')
+  const setup = { ...create, scenario: 'barbarossa' }
+  assert.equal(await refuse(host, { country: 'austria', create: setup }, 'join'), 'Ülke teslim oldu')
+  assert.deepEqual(await request(host, 'rooms'), [])
+  const { room, game } = await join(host, { country: 'germany', create: setup })
+  assert.equal(room.scenario, 'barbarossa')
+  assert.equal(game.scenario, 'barbarossa')
+  assert.ok(game.wars.some((pair) => pair.includes('germany') && pair.includes('ussr')))
+  assert.equal(stacks(game, 'germany').flat().length, 80)
+  assert.ok(!room.free.includes('austria'))
+  assert.equal(await refuse(host, 'austria', 'switch'), 'Ülke teslim oldu')
+  assert.equal(await refuse(guest, seat('austria', room.code), 'join'), 'Ülke teslim oldu')
+  const joined = await join(guest, seat('ussr', room.code))
+  assert.equal(joined.room.scenario, 'barbarossa')
+  assert.equal(stacks(joined.game, 'ussr').flat().length, 40)
+  const quick = await join(third, seat('turkey'))
+  assert.notEqual(quick.room.code, room.code)
+  assert.equal(quick.room.scenario, undefined)
+})
+
+test('only the first co-op response to a historical decision counts, then the target chooses', async (t) => {
+  const { server, connect } = await harness(t)
+  const host = await connect('Host')
+  const guest = await connect('Partner')
+  const target = await connect('Target')
+  const first = await join(host, { create, country: 'germany' })
+  const code = first.room.code
+  const second = await join(guest, seat('turkey', code))
+  await join(target, seat('austria', code))
+  host.emit('coop', { action: 'invite', id: second.coop!.self })
+  await request(host, 'rooms')
+  await request<Campaign>(guest, 'coop', { action: 'accept', id: first.coop!.self }, 'world')
+  const g = server.rooms.get(code)!.game
+  g.elapsed = timeline[0].at
+  stepHistory(g)
+  const sync = (socket: Socket) => request<Campaign>(socket, 'resync', undefined, 'world')
+  const a = (await sync(host)).game
+  const b = (await sync(guest)).game
+  const c = (await sync(target)).game
+  assert.equal(a.history!.pending!.country, 'germany')
+  assert.deepEqual(a.history!.pending, b.history!.pending)
+  assert.equal(c.history!.pending, undefined)
+  assert.equal(a.consentRoll, undefined)
+  const answer = { type: 'history', id: a.history!.pending!.id, accept: true }
+  assert.ok(await refuse(target, answer))
+  assert.equal(await accepted(guest, answer), 'history')
+  assert.ok(await refuse(host, { ...answer, accept: false }))
+  assert.equal(g.history!.pending!.country, 'austria')
+  const reply = { ...answer, id: g.history!.pending!.id }
+  assert.ok(await refuse(guest, reply))
+  assert.equal(await accepted(target, reply), 'history')
+  assert.deepEqual(g.history!.results, ['accepted'])
+  assert.equal(g.countries.austria.fallen, true)
 })

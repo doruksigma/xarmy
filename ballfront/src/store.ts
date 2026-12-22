@@ -4,7 +4,8 @@ import type { Campaign, Chat, Patch, Player, RoomInfo } from './protocol'
 import { merge } from './protocol'
 import type { Command, SceneProps } from './contract'
 import type { Lang } from './panels'
-import { SiteClient } from './site-client'
+import { canStartGraphics, whenGraphicsReady } from './graphics'
+import { SiteClient, type Slot, type SaveCard } from './site-client'
 import { regions } from './atlas'
 import { readWorld, type WireCampaign } from './site-protocol'
 
@@ -34,6 +35,11 @@ const quality = Number(
   read('quality') ?? (matchMedia('(pointer:coarse)').matches ? 1 : 2),
 ) as SceneProps['quality']
 type Store = {
+  slots?: SaveCard[]
+  temporary: boolean
+  saving: boolean
+  saved?: number
+  saveError: boolean
   connected: boolean
   session?: Campaign
   rooms: RoomInfo[]
@@ -51,6 +57,9 @@ type Store = {
   ack?: { type: string; at: number }
 }
 export const useStore = create<Store>(() => ({
+  temporary: false,
+  saving: false,
+  saveError: false,
   connected: false,
   rooms: [],
   profile: { name, games: 0, wins: 0, regions: 0 },
@@ -68,8 +77,18 @@ export const set = useStore.setState,
   get = useStore.getState
 const integrated = import.meta.env.MODE === 'site'
 const standard = integrated ? null : io({ auth: { name, token, atlas: regions.length }, autoConnect: false })
-const site = integrated ? new SiteClient({ name, token }) : null
+export const site = integrated ? new SiteClient({ name, token }) : null
 export const socket = site ?? standard!
+site?.on('slots', (slots: SaveCard[]) => set({ slots }))
+site?.on('temporary', (temporary: boolean) => set({ temporary }))
+site?.on('saving', (saving: boolean) => set({ saving }))
+site?.on('saved', (saved: number) => set({ saved, saveError: false }))
+site?.on('saveError', (saveError: boolean) => set({ saveError }))
+export function resumeLocal(code: Slot) {
+  if (!site || get().joining || !canStartGraphics()) return
+  set({ joining: true, saved: undefined, saveError: false })
+  site.emit('resume', code)
+}
 site?.on('frame', (session: Campaign) => set({ session }))
 site?.on('ping', (ping: number) => set({ ping }))
 function listen<T>(event: string, fn: (data: T) => void) {
@@ -93,7 +112,19 @@ function mark(code: string) {
 }
 const leave = () => {
   mark('')
-  set({ session: undefined, paused: false, joining: false, chat: [], muted: [], ack: undefined })
+  set({
+    session: undefined,
+    paused: false,
+    joining: false,
+    chat: [],
+    muted: [],
+    ack: undefined,
+    slots: undefined,
+    saved: undefined,
+    saving: false,
+    saveError: false,
+  })
+  void site?.refreshSaves()
   socket.emit('rooms')
   socket.emit('profile', get().profile.name)
 }
@@ -111,6 +142,7 @@ export function switchCountry(id: string) {
   socket.emit('switch', id)
 }
 export function join(input: unknown) {
+  if (!canStartGraphics() || get().joining) return
   if (!get().connected) return toast('Bağlantı bekleniyor')
   set({ joining: true })
   socket.emit('join', input)
@@ -129,7 +161,13 @@ listen('connect', () => {
   try {
     code = code || sessionStorage.getItem(key + 'room') || undefined
   } catch {}
-  if (code) socket.emit('resume', code)
+  if (site && !get().session) void site.refreshSaves()
+  if (code && (!site || /^[A-F0-9]{6}$/.test(code))) {
+    set({ joining: true })
+    whenGraphicsReady(() => {
+      if (socket.connected) socket.emit('resume', code)
+    })
+  }
   lobby()
 })
 listen('disconnect', () => set({ connected: false, joining: false }))
@@ -143,12 +181,13 @@ listen('rank', (rank: Player[]) => set({ rank }))
 site?.on('world', begin)
 standard?.on('world', (world: WireCampaign) => begin(readWorld(world)))
 function begin(session: Campaign) {
-  mark(session.room.code)
+  mark(site && session.room.training ? '' : session.room.code)
   const current = get().session
   const changed =
     !!current && (session.country !== current.country || session.room.code !== current.room.code)
   set({
     session,
+    ...(current && current.localRound !== session.localRound ? { saved: undefined, saveError: false } : {}),
     joining: false,
     toast: undefined,
     ...(changed ? { chat: [], muted: [], ack: undefined } : {}),
@@ -160,7 +199,7 @@ listen('delta', (p: Patch) => {
     socket.emit('resync')
     return
   }
-  set({ session: { ...session, game: merge(session.game, p), seq: p.seq } })
+  set({ session: { ...session, coop: p.coop ?? session.coop, game: merge(session.game, p), seq: p.seq } })
 })
 listen('chat', (m: Chat) => {
   if (!get().muted.includes(m.from)) set({ chat: [...get().chat.slice(-60), m] })

@@ -3,6 +3,7 @@ import { config } from './balance'
 import { land, skills } from './contract'
 import type { Command, Commander, Game, Unit } from './contract'
 import { atWar, canPass } from './diplomacy'
+import { newProgress } from './squad-progress'
 import { reviewOrders } from './squad-orders'
 import { arrive, followStack, mergeArrivals, prune, settle } from './stack-physics'
 import { fight, resupply } from './ground-combat'
@@ -34,12 +35,8 @@ export function makeCommander(g: Game, owner: string, region: number, name: stri
     x,
     y,
     path: [],
-    name,
+    ...newProgress(name),
     order: 'stop',
-    xp: 0,
-    level: 1,
-    points: 0,
-    skills: { attack: 0, defense: 0, speed: 0, morale: 0, artillery: 0, armor: 0 },
   }
   g.commanders.push(c)
   return c
@@ -66,7 +63,7 @@ function regroup(g: Game, c: Commander) {
     const route = landPath(g, c.owner, u.region, goal)
     if (route) setPath(u, route, offset(goal, i))
   })
-  eta(c, batch)
+  eta(g, c, batch)
 }
 
 /** Verify the entire route before modifying any unit or overriding its order. */
@@ -105,7 +102,7 @@ function moveTo(g: Game, c: Commander, target: number, order: 'move' | 'retreat'
       setPath(u, path, meet ? regions[target] : offset(target, i))
     } else pauseEntity(u) // an isolated unit cannot jump over a blockade
   })
-  eta(c, batch)
+  eta(g, c, batch)
   return true
 }
 
@@ -210,7 +207,8 @@ export function armyAction(g: Game, owner: string, cmd: Command): string | null 
     return null
   }
   if (cmd.type === 'skill') {
-    if (!skills.includes(cmd.skill)) return invalid
+    if (c.manual || !skills.includes(cmd.skill) || g.units.some((u) => u.commander === c.id && u.squad))
+      return invalid
     if (c.points < 1) return 'Özellik puanı yok'
     c.points--
     c.skills[cmd.skill]++
@@ -227,7 +225,9 @@ export function armyAction(g: Game, owner: string, cmd: Command): string | null 
     return result
   }
   if (c.voyage) return transport
-  const free = config.capacity - members(g, c).length
+  const free =
+    config.capacity -
+    g.units.filter((u) => u.commander === c.id && u.owner === owner && u.hp > 0 && isLand(u)).length
   if (free <= 0) return full
   if (cmd.type === 'assign') {
     const u = g.units.find((t) => t.id === cmd.unit && t.hp > 0 && t.owner === owner)
@@ -328,6 +328,12 @@ function review(g: Game, groups: Map<number, Unit[]>) {
   // instruction for the next army. Embarked soldiers still hold their slots.
   const living = new Set<number>()
   for (const u of g.units) if (u.hp > 0 && u.squad) living.add(u.squad)
+  for (const country of Object.values(g.countries)) {
+    if (!country.squadProgress) continue
+    for (const id of Object.keys(country.squadProgress)) {
+      if (!living.has(+id)) delete country.squadProgress[+id]
+    }
+  }
   for (const id of Object.keys(g.players)) reviewOrders(g, id, living)
   const scheduled = new Map<string, Commander>()
   const signatures = new Map<number, string>()
@@ -335,7 +341,7 @@ function review(g: Game, groups: Map<number, Unit[]>) {
     if (c.voyage) continue
     if (c.border && c.order !== 'guard' && hasFront(c) && !atWar(g, c.owner, c.border)) c.order = 'guard'
     const members = groups.get(c.id) ?? []
-    eta(c, members)
+    eta(g, c, members)
     if (!hasFront(c)) continue
     const key = c.owner + '/' + c.border
     const state = key + '/' + c.order + '/' + members.map((u) => u.id).join(',')
@@ -367,14 +373,14 @@ export function stepArmy(g: Game, dt: number): void {
   for (const c of g.commanders)
     if (!c.voyage?.embarked && (c.path.length || c.tx !== undefined)) {
       if (c.path.some((id) => !canPass(g, c.owner, g.provinces[id].owner))) pauseEntity(c)
-      else march(c, dt, groundSpeed(c))
+      else march(c, dt, groundSpeed(g, c))
     }
   const pace = new Map<number, number>()
   for (const u of g.units)
     if (u.stack && !u.embarked && u.hp > 0) {
       pace.set(
         u.stack,
-        Math.min(pace.get(u.stack) ?? Infinity, groundSpeed(leaders.get(u.commander ?? -1), u)),
+        Math.min(pace.get(u.stack) ?? Infinity, groundSpeed(g, leaders.get(u.commander ?? -1), u)),
       )
     }
   for (const u of g.units)
@@ -406,7 +412,7 @@ export function stepArmy(g: Game, dt: number): void {
       )
         pauseEntity(u)
       else {
-        march(u, dt, (u.stack && pace.get(u.stack)) || groundSpeed(c, u))
+        march(u, dt, (u.stack && pace.get(u.stack)) || groundSpeed(g, c, u))
         if (
           c.manual &&
           !c.regroup &&

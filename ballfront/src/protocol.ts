@@ -1,6 +1,13 @@
-import { config } from './balance'
+import { calendarDate, type Scenario } from './calendar'
 import type { Commander, Difficulty, Game, Province, Unit } from './contract'
+export type Coop = {
+  self: string
+  players: { id: string; name: string; country: string; away?: boolean }[]
+  incoming?: string
+  outgoing?: string
+}
 export type RoomInfo = {
+  scenario?: 'barbarossa'
   code: string
   name: string
   count: number
@@ -14,6 +21,7 @@ export type RoomInfo = {
 export type Player = { name: string; games: number; wins: number; regions: number }
 export type Chat = { id: number; from: string; name: string; channel: 'all' | 'ally'; text: string }
 export type Patch = {
+  coop?: Coop
   seq: number
   state: Partial<Omit<Game, 'units' | 'provinces' | 'commanders'>>
   provinces: [number, Province][]
@@ -22,7 +30,14 @@ export type Patch = {
   lost: number[]
   gone: number[]
 }
-export type Campaign = { room: RoomInfo; country: string; game: Game; seq: number }
+export type Campaign = {
+  coop?: Coop
+  localRound?: number
+  room: RoomInfo
+  country: string
+  game: Game
+  seq: number
+}
 function applyList<T extends { id: number }>(old: T[], updates: T[], deleted: number[]) {
   if (!updates.length && !deleted.length) return old
   const map = new Map(old.map((a) => [a.id, a]))
@@ -42,9 +57,11 @@ export function merge(game: Game, p: Patch): Game {
     commanders: applyList(game.commanders, p.commanders, p.gone),
   }
 }
-export function date(seconds: number, lang: string) {
-  return new Date(Date.UTC(1936, 0, 1 + Math.floor((seconds + 1e-7) / config.day))).toLocaleDateString(
-    lang === 'en' ? 'en-GB' : 'tr-TR',
-    { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' },
-  )
+export function date(seconds: number, lang: string, scenario?: Scenario) {
+  return calendarDate({ elapsed: seconds, scenario }).toLocaleDateString(lang === 'en' ? 'en-GB' : 'tr-TR', {
+    timeZone: 'UTC',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
 }

@@ -1,3 +1,7 @@
+import { bestOfficer } from './Officer'
+import { clock } from './Mission'
+import { site, useStore } from './store'
+import { defenseDuration } from './thrace'
 import { Trophy } from 'lucide-react'
 import { Dialog, Flag } from './Base'
 import { nation, nations, regions } from './atlas'
@@ -12,6 +16,54 @@ export default function Report({ game, country, lang, exit }: Props) {
   const winners = game.winners ?? []
   const seconds = Math.floor(game.elapsed)
   const stats = game.countries[country].stats
+  const { saving, saveError } = useStore()
+  const failure = site && saveError && !saving && (
+    <div role="alert" className="saveStatus">
+      {t('Sonuç kaydedilemedi.', 'Could not save the result.')}
+      <button onClick={() => site?.emit('save')}>{t('Yeniden dene', 'Retry')}</button>
+      <button onClick={() => site?.emit('discard')}>{t('Kaydetmeden çık', 'Exit without saving')}</button>
+    </div>
+  )
+  const m = game.thrace
+  if (m) {
+    const success = winners.includes(country)
+    const duration = m.warAt === undefined ? 0 : Math.min(defenseDuration, game.elapsed - m.warAt)
+    return (
+      <Dialog title={t('Trakya Hattı', 'Thrace Line')} close={exit} wide>
+        <h3>
+          {success ? t('Zafer · Hat korundu', 'Victory · Line held') : t('Görev başarısız', 'Mission failed')}
+        </h3>
+        {!success && (
+          <span>
+            {m.loss === 'istanbul'
+              ? t('İstanbul kaybedildi.', 'Istanbul fell.')
+              : m.loss === 'cut'
+                ? t('Kara hattı zamanında kurulamadı.', 'The land route was not restored in time.')
+                : t('Savunma sona erdiğinde hat kapalıydı.', 'The route was cut at the end of the defense.')}
+          </span>
+        )}
+        <div className="officerStats">
+          <span>
+            {t('Savunma süresi', 'Defense time')} <b>{clock(duration)}</b>
+          </span>
+          <span>
+            {t('Kayıplar', 'Losses')} <b>{stats.lost}</b>
+          </span>
+          <span>
+            {t('İkmal kesintileri', 'Supply cuts')} <b>{m.cuts}</b>
+          </span>
+        </div>
+        {bestOfficer(game, country, lang)}
+        {failure}
+        <div className="row">
+          <button className="gold" disabled={saving} onClick={() => site?.emit('replay')}>
+            {t('Tekrar oyna', 'Play again')}
+          </button>
+          <button onClick={exit}>{t('Ana menüye dön', 'Return to menu')}</button>
+        </div>
+      </Dialog>
+    )
+  }
   const held: Record<string, number> = {}
   let european = 0,
     victoryLand = 0
@@ -49,7 +101,7 @@ export default function Report({ game, country, lang, exit }: Props) {
     <Dialog title={title} wide close={exit}>
       <div className="line note">
         <Flag id={country} />
-        {nation[country][lang]} · {date(game.elapsed, lang)}
+        {nation[country][lang]} · {date(game.elapsed, lang, game.scenario)}
         <span className="push">
           {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
         </span>
@@ -89,6 +141,7 @@ export default function Report({ game, country, lang, exit }: Props) {
           </div>
         ))}
       </div>
+      {bestOfficer(game, country, lang)}
       <strong>{t('Sıralama', 'Standings')}</strong>
       <div style={{ maxHeight: 240, overflowY: 'auto', display: 'grid', gap: 7 }}>
         {rows.map((r, i) => (
@@ -120,6 +173,7 @@ export default function Report({ game, country, lang, exit }: Props) {
           </div>
         ))}
       </div>
+      {failure}
       <button className="gold" onClick={exit}>
         {t('Ana menüye dön', 'Return to menu')}
       </button>

@@ -84,13 +84,16 @@ export function enamel(material: MeshStandardMaterial) {
           float bounce = smoothstep(.36,1.,ray.y);
           vec3 reflection = mix(vec3(.93,.97,1.),diffuseColor.rgb,metalnessFactor*2.);
           outgoingLight += reflection * (.051 * rim + finish *
-            (.048 * bounce + .37 * strip*strip + .092 * rim));
+            (.056 * bounce + .45 * strip*strip + .105 * rim));
+          // Cool edge-light against warm flag colours and brushed brass.
+          float kicker = smoothstep(.42,.98,dot(ray,vec3(.79,.52,-.317)));
+          outgoingLight += vec3(.32,.54,.72) * kicker * (rim + .084) * finish;
           #ifdef USE_MAP
             float visor = smoothstep(.065,.203,vMini.y);
             vec2 eye = (vec2(abs(vMini.x),vMini.y) - vec2(.153,.005)) * vec2(6.,7.4);
             float recess = (1. - smoothstep(.68,1.14,length(eye))) * step(.24,vMini.z);
             outgoingLight *= (1. - .59*visor) * (1. - .44*recess);
-            outgoingLight *= mix(vec3(.37,.33,.48),vec3(1.),smoothstep(-.434,-.16,vMini.y));
+            outgoingLight *= mix(vec3(.36,.36,.54),vec3(1.),smoothstep(-.434,-.16,vMini.y));
           #else
             outgoingLight *= mix(vec3(.31,.34,.42),vec3(1.),smoothstep(.034,.335,vMini.y));
             if(vHull > .5) {

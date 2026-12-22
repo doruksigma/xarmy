@@ -27,6 +27,8 @@ export type WalkerPose = {
 
 const porcelain = new MeshStandardMaterial({ vertexColors: true, roughness: 0.49 })
 const white = '#ffffff'
+const seam = '#b2c3d7'
+const trim = '#f0f6fc'
 const ink = '#192337'
 
 // Use one mesh per pivot. The white blocks have a little baked contact
@@ -69,17 +71,35 @@ function eyes() {
 function torso() {
   const kit = block(0.324, 0.347, 0.193, 0.026, 0.26)
   kit.cylinder(white, [0, 0.179, 0], 0.087, 0.087, 0.063)
-  kit.box('#e3e9f0', [0, -0.136, 0], [0.33, 0.029, 0.201], undefined, 0.009)
-  // Raised chevrons catch the sun as the white tunic turns.
+  // The belt, epaulettes and silver rank badge are cast into the same
+  // porcelain mesh as the torso. No extra draw calls per moving joint.
+  kit.box(seam, [0, -0.134, 0], [0.337, 0.039, 0.209], undefined, 0.007)
+  kit.box(trim, [0, -0.133, 0], [0.34, 0.024, 0.211], undefined, 0.007)
+  kit.box(white, [0, -0.134, -0.107], [0.066, 0.042, 0.018], undefined, 0.006)
+  kit.box(trim, [0, -0.134, 0.109], [0.066, 0.042, 0.018], undefined, 0.006)
+  kit.box(seam, [0, -0.134, 0.117], [0.038, 0.022, 0.006])
+  kit.star('#cad7e5', [0, 0.109, 0.099], 0.03, 0.01)
+  for (const y of [-0.083, -0.029, 0.025, 0.079])
+    kit.cylinder(seam, [0, y, -0.099], 0.008, 0.008, 0.006, [Math.PI / 2, 0, 0], 8)
   for (const side of [-1, 1]) {
-    for (const y of [0.026, 0.063])
-      kit.box('#f8fbff', [side * 0.034, y, 0.099], [0.079, 0.015, 0.009], [0, 0, side * 0.42], 0.003)
+    kit.box(trim, [side * 0.082, -0.01, -0.099], [0.091, 0.089, 0.018], undefined, 0.009)
+    kit.box(seam, [side * 0.082, 0.023, -0.107], [0.094, 0.013, 0.008])
+    kit.box(white, [side * 0.082, 0.033, -0.11], [0.094, 0.019, 0.012], undefined, 0.004)
+    for (const y of [0.012, 0.05]) {
+      const tilt = side * 0.42
+      kit.box(seam, [side * 0.034, y, 0.099], [0.08, 0.021, 0.009], [0, 0, tilt])
+      kit.box(white, [side * 0.034, y + 0.006, 0.104], [0.079, 0.013, 0.009], [0, 0, tilt], 0.003)
+    }
   }
   return kit.finish()
 }
 function glove() {
   const kit = block(0.145, 0.35, 0.173, 0.031, 0.07)
-  kit.box('#e7edf4', [0, -0.068, 0], [0.151, 0.027, 0.178], undefined, 0.01)
+  kit.box(seam, [0, -0.068, 0], [0.151, 0.032, 0.178], undefined, 0.01)
+  kit.box(trim, [0, -0.07, 0], [0.154, 0.017, 0.181], undefined, 0.006)
+  kit.box(seam, [0, 0.144, 0], [0.151, 0.035, 0.176], undefined, 0.014)
+  kit.box(white, [0, 0.157, 0], [0.153, 0.036, 0.18], undefined, 0.016)
+  kit.box(trim, [0, 0.177, 0], [0.044, 0.008, 0.144], undefined, 0.003)
   return kit.finish()
 }
 function boot() {

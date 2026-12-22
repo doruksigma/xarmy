@@ -12,7 +12,7 @@ import {
 import { regions, nation, borders, rivers } from '../atlas'
 import type { Border, Point, SceneProps } from '../contract'
 import { boardVisibility } from './culling'
-import { terrainVertex, terrainFragment, pixelsPerUnit, type Surface } from './surface'
+import { terrainVertex, terrainFragment, surfaceCommon, pixelsPerUnit, type Surface } from './surface'
 import { GROUND, locate, type View } from './camera'
 
 const relief = { forest: '#519969', mountain: '#cbb299', sea: '#146492', desert: '#f1cc78', plain: '#b7d483' }
@@ -65,7 +65,7 @@ function makeAtlas() {
         [q.x, 0, q.y],
       ]) {
         walls.push(x, y, z)
-        const c = new Color(y ? '#d2b485' : '#755a3f').multiplyScalar(light)
+        const c = new Color(y ? '#dbbc8b' : '#4f6278').multiplyScalar(light)
         wallTones.push(c.r, c.g, c.b)
       }
     }
@@ -91,6 +91,36 @@ function makeAtlas() {
     mode: '',
   }
 }
+// Layered cut edge of the raised board. Reuse the top surface shader's
+// noise atlas, drift and fog so the sides also respond to passing clouds.
+const cliffVertex = `
+  varying vec3 vPoint, vTint;
+  varying vec2 vClip;
+  void main() {
+    vPoint = position;
+    vTint = color;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+    vClip = gl_Position.xy * projectionMatrix[3][3];
+  }
+`
+const cliffFragment =
+  surfaceCommon +
+  `
+  varying vec3 vPoint, vTint;
+  varying vec2 vClip;
+  void main() {
+    float y = vPoint.y / ${GROUND};
+    vec2 p = vPoint.xz;
+    float rock = texture2D(paper, p * .65).r - .5;
+    float layer = y + rock * .16;
+    float strata = smoothstep(.29,.33,layer) - .68 * smoothstep(.73,.78,layer);
+    float lip = smoothstep(.86,.9,layer) - .84 * smoothstep(.96,1.,layer);
+    vec3 col = vTint * (.82 + strata*.42 - lip*.32 + rock*.53);
+    col += vec3(.008,.057,.068) * (1. - smoothstep(.08,.35,y));
+    gl_FragColor = vec4(daylight(col,p,vClip),1.);
+    #include <colorspace_fragment>
+  }
+`
 function ribbon(paths: readonly Point[][]) {
   const points: number[] = [],
     normals: number[] = [],
@@ -158,26 +188,40 @@ type Stroke = ReturnType<typeof strokeBuffers>
 const strokeVertex = `
 attribute vec2 offset;
 attribute vec4 ink;
-uniform float pixel, altitude;
+uniform float pixel, altitude, strokeFloor;
 uniform float time;
 varying vec3 vColor;
+varying float coverage;
 void main(){
   vColor=ink.rgb;
   float weight=abs(ink.a);
-  if(!isOrthographic && weight<1.)weight*=1.-smoothstep(.08,.26,pixel);
+  if(weight<1.) {
+    if(!isOrthographic) weight*=1.-smoothstep(.08,.26,pixel);
+    else weight*=.63+.37*smoothstep(.027,.055,pixel);
+  }
   if(ink.a<0.)weight*=1.+.16*sin(5.*time);
   vec3 p=position;
   p.y=altitude;
-  p.xz+=offset*weight*pixel*.5;
+  float thickness = isOrthographic ? max(.013,pixel-.009) : pixel;
+  float width = weight * thickness;
+  coverage = 1.;
+  if(strokeFloor>0. && weight>0.) {
+    float depth = isOrthographic ? 1. : -(modelViewMatrix*vec4(p,1.)).z;
+    float expanded = max(width, strokeFloor * depth);
+    coverage = width / expanded;
+    width = expanded;
+  }
+  p.xz+=offset*width*.5;
   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }
 `
 const strokeFragment = `
 varying vec3 vColor;
+varying float coverage;
 uniform float opacity;
 uniform vec2 fogRange;
 void main(){
-  gl_FragColor=vec4(vColor,opacity * (1. - smoothstep(fogRange.x, fogRange.y, 1. / gl_FragCoord.w)));
+  gl_FragColor=vec4(vColor,opacity * coverage * (1. - smoothstep(fogRange.x, fogRange.y, 1. / gl_FragCoord.w)));
   #include <colorspace_fragment>
 }
 `
@@ -197,6 +241,7 @@ function Ink({
       uniforms: {
         time: surface.drift,
         pixel: surface.pixel,
+        strokeFloor: surface.strokeFloor,
         altitude: { value: stroke.altitude },
         fogRange: surface.fogRange,
         opacity: { value: opacity },
@@ -426,13 +471,13 @@ export function Board({
         b.ridges.set(i, gold ? 8 : 4.5, 0x283048)
         b.edges.set(i, gold ? -5.5 : available ? 3 : 2.9, gold ? 0xffdc05 : available ? 0x7affef : 0xffce59)
       } else if (a !== z) {
-        b.ridges.set(i, 2.5, 0x4b4950)
-        b.edges.set(i, 1.17, 0xfff1ca)
+        b.ridges.set(i, 2.5, 0x292b44)
+        b.edges.set(i, 1.17, 0xffebc5)
       } else {
         b.ridges.set(i, 0, 0x000000)
         const seam =
           regions[e.a].home === regions[e.b].home && regions[e.a].province === regions[e.b].province
-        b.edges.set(i, seam ? (mode === 'menu' ? 0 : 0.56) : mode === 'menu' ? 0.42 : 0.83, 0x535668)
+        b.edges.set(i, seam ? (mode === 'menu' ? 0 : 0.56) : mode === 'menu' ? 0.42 : 0.83, 0x42465b)
       }
     })
     shore.forEach((e, i) => {
@@ -456,7 +501,13 @@ export function Board({
         />
       </mesh>
       <mesh geometry={b.land.edges}>
-        <meshBasicMaterial vertexColors side={DoubleSide} />
+        <shaderMaterial
+          args={[shader]}
+          vertexShader={cliffVertex}
+          fragmentShader={cliffFragment}
+          vertexColors
+          side={DoubleSide}
+        />
       </mesh>
       <Ink surface={surface} stroke={b.aqua} opacity={0.18} order={1} />
       <Ink surface={surface} stroke={b.foam} opacity={0.77} order={2} />

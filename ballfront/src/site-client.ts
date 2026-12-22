@@ -1,15 +1,18 @@
 import { regions } from './atlas'
+import { LocalSaves, slots, type Slot } from './local-saves'
+export type { SaveCard, Slot } from './local-saves'
 import { unpack, type Reply } from './site-protocol'
 import type { Difficulty } from './contract'
 import type { Campaign } from './protocol'
 type Auth = { name: string; token: string }
 interface Join {
   solo?: boolean
+  scenario?: 'barbarossa'
+  mission?: 'THRACE'
   soloDifficulty?: Difficulty
   country: string
-  create?: { training?: boolean; difficulty?: string }
+  create?: { training?: boolean; difficulty?: string; scenario?: 'barbarossa' }
 }
-const key = 'ballfront:1936:local:3'
 const seatKey = 'ballfront:1936:lease'
 const nonce = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => n.toString(16).padStart(2, '0')).join('')
@@ -20,6 +23,11 @@ const nonce = () =>
 export class SiteClient {
   private events = new EventTarget()
   private worker?: Worker
+  private saves = new LocalSaves()
+  private writes = Promise.resolve()
+  private loading?: Promise<void>
+  private ready = false
+  private leaving = false
   private room?: string
   private lease?: string
   private lastChat = 0
@@ -47,7 +55,31 @@ export class SiteClient {
     this.connected = false
     this.reset()
   }
+  async refreshSaves() {
+    if (this.worker) return
+    this.loading ??= this.saves
+      .refresh()
+      .then((cards) => {
+        this.publish('slots', cards)
+        this.publish('temporary', this.saves.temporary)
+      })
+      .catch(() => {
+        this.publish('slots', [])
+        this.publish('temporary', true)
+      })
+      .finally(() => {
+        this.loading = undefined
+      })
+    await this.loading
+  }
+  sceneReady() {
+    if (!this.worker || this.ready) return
+    this.ready = true
+    this.worker.postMessage({ op: 'ready' })
+  }
   private reset() {
+    this.ready = false
+    this.leaving = false
     this.room = undefined
     this.lease = undefined
     try {
@@ -58,19 +90,45 @@ export class SiteClient {
     this.worker?.terminate()
     this.worker = undefined
   }
-  private local(start?: Join) {
+  private save(worker: Worker, data: { code: Slot; raw: string; exit: boolean }) {
+    this.publish('saving', true)
+    // Queue snapshots in worker order. A leave is acknowledged only by the
+    // final snapshot, never by an older autosave already in flight.
+    const job = this.writes
+      .then(async () => {
+        if (worker !== this.worker) return
+        const updated = await this.saves.write(data.code, data.raw)
+        if (worker !== this.worker) return
+        this.publish('temporary', this.saves.temporary)
+        this.publish('saved', updated)
+        if (data.exit) {
+          this.reset()
+          this.publish('left')
+        }
+      })
+      .catch(() => {
+        if (worker !== this.worker) return
+        if (data.exit) this.leaving = false
+        this.publish('temporary', true)
+        this.publish('saveError', true)
+      })
+      .finally(() => {
+        if (this.writes === job && worker === this.worker && !this.leaving) this.publish('saving', false)
+      })
+    this.writes = job
+  }
+  private async local(start?: Join, code?: Slot) {
+    if (this.loading) await this.loading
+    if (this.worker || this.closed) return
     this.reset()
     const worker = new Worker(new URL('./local-match.worker.ts', import.meta.url), { type: 'module' })
     this.worker = worker
     worker.onmessage = ({ data: { event, data } }) => {
       if (worker !== this.worker) return
-      if (event === 'save') {
-        try {
-          sessionStorage.setItem(key, data)
-        } catch {
-          /* tab storage may be disabled */
-        }
-        return
+      if (event === 'save') return this.save(worker, data)
+      if (event === 'saveError') {
+        this.leaving = false
+        this.publish('saving', false)
       }
       if (event === 'expired') this.reset()
       this.publish(event, data)
@@ -86,15 +144,11 @@ export class SiteClient {
         name: this.auth.name,
         country: start.country,
         training: start.create?.training,
+        mission: start.mission,
+        scenario: start.scenario,
         difficulty: start.solo ? (start.soloDifficulty ?? 'easy') : start.create?.difficulty,
       })
-    else {
-      let data
-      try {
-        data = sessionStorage.getItem(key)
-      } catch {}
-      worker.postMessage({ op: 'resume', data })
-    }
+    else if (code) worker.postMessage({ op: 'resume', code, data: this.saves.read(code) })
   }
   emit(event: string, data?: unknown) {
     if (this.closed) return
@@ -102,18 +156,23 @@ export class SiteClient {
       this.local(data as Join)
       return
     }
-    if (event === 'resume' && (data === 'TRAIN' || data === 'SOLO')) {
-      this.local()
+    if (event === 'resume' && slots.includes(data as Slot)) {
+      this.local(undefined, data as Slot)
       return
     }
     if (this.worker) {
-      if (event === 'leave') {
+      if (this.leaving) return
+      if (event === 'discard' || (event === 'leave' && !this.ready)) {
+        // A failed scene never started. Otherwise this is an explicit
+        // opt-out after a failed write, not a successful save.
         this.reset()
-        try {
-          sessionStorage.removeItem(key)
-        } catch {}
         this.publish('left')
         return
+      }
+      if (event === 'replay') this.ready = false
+      if (event === 'leave') {
+        this.leaving = true
+        this.publish('saving', true)
       }
       this.worker.postMessage({ op: event, data })
       return
@@ -149,11 +208,20 @@ export class SiteClient {
   }
   private async request(op: string, data: unknown, rid: string) {
     if (this.closed || this.worker) return
-    if (!this.room && ['leave', 'sync', 'switch', 'cmd', 'say', 'report'].includes(op)) return
+    if (!this.room && ['leave', 'sync', 'switch', 'coop', 'cmd', 'say', 'report'].includes(op)) return
     if (this.room) clearTimeout(this.timer)
     const start = performance.now()
     const lease = op === 'join' ? rid : this.lease
-    const body = JSON.stringify({ ...this.auth, atlas: regions.length, code: this.room, op, data, rid, lease, after: this.lastChat })
+    const body = JSON.stringify({
+      ...this.auth,
+      atlas: regions.length,
+      code: this.room,
+      op,
+      data,
+      rid,
+      lease,
+      after: this.lastChat,
+    })
     const query = () =>
       fetch('/api/ballfront', {
         method: 'POST',
@@ -163,7 +231,7 @@ export class SiteClient {
         signal: AbortSignal.timeout(12000),
       })
     const response = await query().catch((e) =>
-      op === 'cmd' || op === 'switch' ? query() : Promise.reject(e),
+      op === 'cmd' || op === 'switch' || op === 'coop' ? query() : Promise.reject(e),
     )
     const reply: Reply = await response.json()
     if (this.closed || this.worker) return
@@ -179,7 +247,11 @@ export class SiteClient {
     }
     if (reply.game && reply.country && reply.room) {
       this.room = reply.room.code
-      if (op === 'join' || op === 'switch') {
+      const changed =
+        op === 'join' ||
+        op === 'switch' ||
+        (op === 'coop' && (data as { action: string }).action === 'accept')
+      if (changed) {
         this.lastChat = 0
         this.lease = lease ? rid : undefined
         if (this.lease)
@@ -187,8 +259,14 @@ export class SiteClient {
             sessionStorage.setItem(seatKey, this.lease)
           } catch {}
       }
-      const s: Campaign = { game: unpack(reply.game), room: reply.room, country: reply.country, seq: 1 }
-      this.publish(op === 'join' || op === 'resume' || op === 'switch' ? 'world' : 'frame', s)
+      const s: Campaign = {
+        game: unpack(reply.game),
+        room: reply.room,
+        country: reply.country,
+        seq: 1,
+        coop: reply.coop,
+      }
+      this.publish(changed || op === 'resume' ? 'world' : 'frame', s)
       for (const msg of reply.chat ?? []) {
         this.lastChat = Math.max(this.lastChat, msg.id)
         this.publish('chat', msg)

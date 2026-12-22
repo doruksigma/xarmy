@@ -1,15 +1,17 @@
-import type { Command, Commander, Entity, Game, Kind, Point, Unit } from './contract'
+import type { Command, Commander, Entity, Game, Point, Unit } from './contract'
 import { regions, borders } from './atlas'
-import { stats } from './balance'
+import { config, stats } from './balance'
+import { missionRange, sortie, validBase, type Mission } from './air'
 import { atWar, notify } from './diplomacy'
 import { sendToPort } from './army'
 import { contains, dist, interior, landAt, pauseEntity } from './ground-routes'
 import { sight } from './vision'
 
+export { missionRange } from './air'
+
 const aircraft = (u: Unit) => u.kind === 'fighter' || u.kind === 'bomber'
 const ship = (u: Unit) => u.kind === 'destroyer' || u.kind === 'battleship' || u.kind === 'submarine'
 const water = (id: number) => Number.isSafeInteger(id) && regions[id]?.terrain === 'sea'
-export const missionRange = (kind: Kind) => (kind === 'fighter' ? 20 : kind === 'bomber' ? 28 : 0)
 const berth = (port: number) => (landAt(port) ? regions[port].neighbors.filter(water) : [])
 
 // Sea components do not change when a port changes hands. Flood each one
@@ -126,9 +128,6 @@ function cruise(e: Entity, budget: number) {
     e.path.shift()
   }
 }
-function validBase(g: Game, owner: string, id?: number): id is number {
-  return id !== undefined && g.provinces[id]?.owner === owner && !!g.provinces[id].build.airfield
-}
 function unitsFor(g: Game, owner: string, ids: number[], eligible: (u: Unit) => boolean) {
   if (!Array.isArray(ids) || !ids.length || ids.length > g.units.length || !ids.every(Number.isSafeInteger))
     return null
@@ -161,34 +160,6 @@ function landing(g: Game, owner: string, id: number, target: number) {
     return null
   }
   return 'Uygun liman veya açık deniz yolu yok'
-}
-type Mission = Extract<Command, { type: 'sortie' }>['mission']
-function sortie(g: Game, country: string, planes: Unit[], id: number, mission: Mission) {
-  if (!Number.isSafeInteger(id) || !regions[id]) return invalid
-  const fighter = mission === 'escort' || mission === 'patrol'
-  if (!fighter && !['bomb', 'factory', 'airfield'].includes(mission)) return invalid
-  const owner = g.provinces[id].owner
-  if (
-    owner &&
-    owner !== country &&
-    !atWar(g, country, owner) &&
-    !(fighter && g.alliances.some((pair) => pair.includes(owner) && pair.includes(country)))
-  )
-    return 'Önce savaş ilan et'
-  if (!fighter && mission !== 'bomb' && (!owner || !atWar(g, country, owner))) return 'Düşman bölgesi seç'
-  if (mission === 'bomb' && !g.wars.some((pair) => pair.includes(country))) return 'Önce savaş ilan et'
-  for (const p of planes) {
-    if ((p.kind === 'fighter') !== fighter) return 'Uçak bu görev için uygun değil'
-    if (!validBase(g, country, p.base) || p.region !== p.base || p.mission || p.cooldown > 0)
-      return 'Uçak hazır değil'
-    if (dist(p, regions[id]) > missionRange(p.kind)) return 'Menzil dışında'
-  }
-  for (const p of planes) {
-    p.target = id
-    p.mission = mission
-    p.path = [id]
-  }
-  return null
 }
 export function navyAction(g: Game, country: string, cmd: Command): string | null {
   if (!g.countries[country] || g.countries[country].fallen) return invalid
@@ -309,7 +280,7 @@ function combatIndex(g: Game) {
             if (aircraft(v)) continue
             if (v.kind === 'submarine' && u.kind !== 'destroyer' && !v.cooldown) continue
             if (u.kind === 'destroyer' && v.kind === 'submarine') priority -= range
-            if (u.kind !== 'bomber' && !ship(v) && !v.embarked) {
+            if (!ship(v) && !v.embarked) {
               if (u.kind !== 'battleship' || !berth(v.region).length) continue
               priority += range
             }
@@ -394,7 +365,7 @@ function flight(g: Game, p: Unit, dt: number, acquire: Acquire) {
         p.cooldown = 4
         return
       }
-      p.stationUntil = g.elapsed + (p.kind === 'fighter' ? 12 : 2)
+      p.stationUntil = g.elapsed + (p.kind === 'fighter' ? 12 : config.supportSeconds)
     } else locate(p)
   }
   if (p.returning) return
@@ -413,6 +384,18 @@ function flight(g: Game, p: Unit, dt: number, acquire: Acquire) {
     return
   }
   if (p.path.length) return
+  if (p.mission === 'bomb') {
+    // Close support only modifies friendly ground fire in fight(). A
+    // bomber cannot pick a victim or fire when the front goes quiet.
+    if ((p.stationUntil ?? 0) <= g.elapsed || !g.wars.some((pair) => pair.includes(p.owner))) {
+      flyHome(p)
+    } else {
+      const a = g.elapsed * 1.2 + p.id
+      p.x = r.x + 0.3 * Math.cos(a)
+      p.y = r.y + 0.3 * Math.sin(a)
+    }
+    return
+  }
   const site = g.provinces[p.target]
   // A single payload, always rechecking current hostilities at impact.
   if (p.mission === 'factory' || p.mission === 'airfield') {
@@ -430,9 +413,6 @@ function flight(g: Game, p: Unit, dt: number, acquire: Acquire) {
       })
       notify(g, 'Hava saldırısı tesise hasar verdi.', 'Air raid damaged a facility.', site.owner)
     }
-  } else {
-    const target = acquire(p)
-    if (target) strike(g, p, target)
   }
   flyHome(p)
 }
@@ -557,14 +537,14 @@ function convoy(g: Game, c: Commander, members: Unit[], dt: number) {
   notify(g, 'Ordu kıyıya ulaştı.', 'Army reached the shore.', c.owner)
 }
 
-// Schedule player flights only. AI strategy, fleet orders and manual missions
-// are independent. A player may disable future launches while flights are out.
-function autoAir(g: Game, forces: Unit[]) {
+// Player intercepts and escorts. Both bot and player bomber dispatch is
+// driven by actual land combat in AirSupport, never by spotting alone.
+function autoFighters(g: Game, forces: Unit[]) {
   const ready = new Map<string, Unit[]>()
   for (const u of forces) {
     const c = g.countries[u.owner]
     if (
-      !aircraft(u) ||
+      u.kind !== 'fighter' ||
       !g.players[u.owner] ||
       c.fallen ||
       c.autoAir === false ||
@@ -584,21 +564,18 @@ function autoAir(g: Game, forces: Unit[]) {
     const intel = sight(g, owner)
     // Count contacts by province, not by rendered stack. Reserve one target
     // for each outbound aircraft so squadrons spread across nearby fronts.
-    const targets = new Map<number, number>(),
-      threats = new Map<number, number>(),
+    const threats = new Map<number, number>(),
       cover = new Map<number, number>()
     for (const v of g.units) {
-      if (!foes.has(v.owner) || !intel.canSee(v) || (aircraft(v) && !v.mission)) continue
+      if (!aircraft(v) || !v.mission || !foes.has(v.owner) || !intel.canSee(v)) continue
       const territory = g.provinces[v.region].owner
       if (territory && territory !== owner && !foes.has(territory)) continue
-      const contacts = aircraft(v) ? threats : targets
-      contacts.set(v.region, (contacts.get(v.region) ?? 0) + 1)
+      threats.set(v.region, (threats.get(v.region) ?? 0) + 1)
     }
     for (const p of forces) {
       if (p.owner !== owner || p.returning || !p.mission || p.target === undefined) continue
       const region = p.target
       if (p.kind === 'bomber') {
-        if (p.mission === 'bomb') targets.set(region, (targets.get(region) ?? 0) - 1)
         cover.set(region, (cover.get(region) ?? 0) + 1)
       } else if (p.kind === 'fighter') {
         const jobs = p.mission === 'escort' ? cover : threats
@@ -620,11 +597,7 @@ function autoAir(g: Game, forces: Unit[]) {
       jobs.set(region, jobs.get(region)! - 1)
       return true
     }
-    for (const p of wing)
-      if (p.kind === 'bomber' && dispatch(p, targets, 'bomb'))
-        cover.set(p.target!, (cover.get(p.target!) ?? 0) + 1)
-    for (const p of wing)
-      if (p.kind === 'fighter' && !dispatch(p, threats, 'patrol')) dispatch(p, cover, 'escort')
+    for (const p of wing) if (!dispatch(p, threats, 'patrol')) dispatch(p, cover, 'escort')
   }
 }
 
@@ -645,7 +618,8 @@ export function stepNavy(g: Game, dt: number) {
   }
   for (const c of g.commanders) if (c.voyage) convoy(g, c, troops.get(c.id)!, dt)
   // Once per simulation second, including after loading an old campaign.
-  if (g.wars.length && Math.floor(g.elapsed + 1e-7) > Math.floor(g.elapsed - dt + 1e-7)) autoAir(g, forces)
+  if (g.wars.length && Math.floor(g.elapsed + 1e-7) > Math.floor(g.elapsed - dt + 1e-7))
+    autoFighters(g, forces)
   const acquire = g.wars.length ? combatIndex(g) : () => undefined
   for (const u of forces)
     if (u.hp > 0) {
@@ -655,8 +629,6 @@ export function stepNavy(g: Game, dt: number) {
 }
 
 const navalTargets = regions.filter((r) => (r.port || r.city) && r.neighbors.some(water))
-const cities = regions.filter((r) => r.city)
-
 /** AI receives the same intelligence and validates orders exactly as humans.
  * Visible fronts first, then public enemy cities and known coastal approaches. */
 export function aiNavy(g: Game, owner: string) {
@@ -665,18 +637,10 @@ export function aiNavy(g: Game, owner: string) {
   const intel = sight(g, owner)
   const seen = g.units.filter((u) => foes.has(u.owner) && intel.canSee(u))
   const coasts = navalTargets.filter((r) => foes.has(g.provinces[r.id].owner))
-  const aircraftTarget = cities.filter((r) => foes.has(g.provinces[r.id].owner))
   const own = g.units.filter((u) => u.owner === owner && u.hp > 0)
-  const cover: number[] = []
-  for (const u of own)
-    if (u.kind === 'bomber' && !u.mission && !u.cooldown) {
-      const v = seen.filter((v) => !aircraft(v)).sort((a, b) => dist(a, u) - dist(b, u))[0]
-      const fallback = aircraftTarget.sort((a, b) => dist(a, u) - dist(b, u))[0]
-      const region = v && dist(u, regions[v.region]) <= missionRange(u.kind) ? v.region : fallback?.id
-      if (region === undefined) continue
-      const mission = region === v?.region ? 'bomb' : 'factory'
-      if (!navyAction(g, owner, { type: 'sortie', ids: [u.id], region, mission })) cover.push(region)
-    }
+  const cover = own.flatMap((u) =>
+    u.kind === 'bomber' && u.mission && !u.returning && u.target !== undefined ? [u.target] : [],
+  )
   for (const u of own) {
     if (u.kind === 'fighter' && !u.mission && !u.cooldown) {
       const nearby = seen.filter((v) => aircraft(v) && v.mission).sort((a, b) => dist(a, u) - dist(b, u))[0]

@@ -1,7 +1,7 @@
 import { Anchor, Check, Crosshair, LocateFixed, Plane, Ship, ShieldCheck, Bomb, X } from 'lucide-react'
 import { armyMarkers } from './balls-view'
 import { provinceLabel } from './atlas'
-import { stats } from './balance'
+import { config, stats } from './balance'
 import { air, sea } from './contract'
 import type { Unit } from './contract'
 import { label, tr } from './labels'
@@ -118,8 +118,8 @@ export default function Forces({
           <p className="note">
             {autoAir
               ? t(
-                  'Savaşta bombardıman uçakları menzildeki görünür düşmanları vurur. Avcılar önleme ve eskort görevi yapar.',
-                  'At war, bombers strike visible enemies in range. Fighters intercept threats and escort bombers.',
+                  'Kara birliklerin ateş açınca bombardıman uçakları desteğe gider. Avcılar önleme ve eskort görevi yapar.',
+                  'Bombers support your ground troops when they open fire. Fighters intercept threats and escort bombers.',
                 )
               : t(
                   'Devam eden uçuşlar tamamlanır. Yeni görevleri sen verirsin.',
@@ -172,8 +172,8 @@ export default function Forces({
             <div className="note">
               {current === 'bomber'
                 ? t(
-                    'Bir sorti, tek yük. Birlikleri vur veya tesisi bir seviye düşür.',
-                    'One payload per sortie. Strike troops or damage a facility by one level.',
+                    `Yakın destek ${config.supportSeconds} sn boyunca kara saldırısını %${config.supportPercent} artırır. Tesis emri binayı bir seviye düşürür.`,
+                    `Close support boosts ground attack by ${config.supportPercent}% for ${config.supportSeconds}s. Manual facility raids remove one level.`,
                   )
                 : t(
                     'Avcılar düşman uçaklarını önler. Eskort için bombardımanla aynı hedefi seç.',
@@ -233,6 +233,20 @@ export default function Forces({
                             : u.fleet
                               ? t('Filo ', 'Fleet ') + u.fleet
                               : t('Hazır', 'Ready')}
+                    {u.mission === 'bomb' && !u.returning && u.target !== undefined && (
+                      <>
+                        {' · '}
+                        {title(u.target)}
+                        {u.stationUntil !== undefined && u.stationUntil > game.elapsed && (
+                          <>
+                            {' '}
+                            · {t(`+%${config.supportPercent}`, `+${config.supportPercent}%`)} ·{' '}
+                            {Math.ceil(u.stationUntil - game.elapsed)}
+                            {t(' sn', 's')}
+                          </>
+                        )}
+                      </>
+                    )}
                   </small>
                 </button>
                 <button

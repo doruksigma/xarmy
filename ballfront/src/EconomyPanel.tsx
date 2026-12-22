@@ -14,7 +14,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import { nation, provinceLabel, regions } from './atlas'
-import { stats } from './balance'
+import { config, stats } from './balance'
 import { buildings, kinds, techs } from './contract'
 import type { Building, Kind, Tech } from './contract'
 import {
@@ -155,8 +155,8 @@ export default function Economy({ game: g, country, selected, focus, select, lan
     artillery: t('Uzak ateş desteği, yakında savunmasız.', 'Ranged fire support, vulnerable up close.'),
     fighter: t('Önleme ve refakat, sınırlı menzil.', 'Interception and escort, limited reach.'),
     bomber: t(
-      'Bina ve kara hedefleri, avcılara karşı zayıf.',
-      'Attacks ground targets, vulnerable to fighters.',
+      'Kara saldırılarını destekler. Avcılara karşı zayıftır.',
+      'Supports ground attacks. Vulnerable to fighters.',
     ),
     destroyer: t('Hızlı denizaltı avcısı, hafif zırhlı.', 'Fast submarine hunter with light armor.'),
     battleship: t('Güçlü kıyı ateşi, yavaş ve pahalı.', 'Heavy coastal guns, slow and costly.'),
@@ -242,8 +242,11 @@ export default function Economy({ game: g, country, selected, focus, select, lan
         <>
           <div className="note">{unitHint[kind]}</div>
           <div className="line">
-            {t('Can', 'HP')} {unit.hp} · {t('Saldırı', 'ATK')} {unit.attack} · {t('Savunma', 'DEF')}{' '}
-            {unit.defense}
+            {t('Can', 'HP')} {unit.hp} ·{' '}
+            {kind === 'bomber'
+              ? t(`Destek +%${config.supportPercent}`, `Support +${config.supportPercent}%`)
+              : t('Saldırı', 'ATK') + ' ' + unit.attack}{' '}
+            · {t('Savunma', 'DEF')} {unit.defense}
           </div>
           {here ? (
             <>

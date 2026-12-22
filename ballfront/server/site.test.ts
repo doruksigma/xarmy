@@ -5,7 +5,10 @@ import { nation, regions } from '../src/atlas'
 import { stacks } from '../src/balls-view'
 import { unpack, type Reply } from '../src/site-protocol'
 import { siteRequest } from './site'
-import { sharedStorage } from './site-storage'
+import { archive, restore, type Stored } from '../src/campaign-storage'
+import type { Game } from '../src/contract'
+import { earn } from '../src/squad-progress'
+import { sharedStorage, transact } from './site-storage'
 
 const nonce = (bytes = 12) => randomBytes(bytes).toString('hex')
 
@@ -69,7 +72,11 @@ test(
       [5, 5],
     )
     assert.equal((await send(host, 'cmd', { type: 'disband', id: squad })).ok, 'disband')
-    assert.ok(own(await send(host, 'sync')).flat().every((u) => !u.squad))
+    assert.ok(
+      own(await send(host, 'sync'))
+        .flat()
+        .every((u) => !u.squad),
+    )
     await send(guest, 'say', { text: 'Merhaba', channel: 'all' })
     assert.equal((await send(host, 'sync')).chat?.at(-1)?.text, 'Merhaba')
     assert.ok((await send(guest, 'leave')).left)
@@ -94,7 +101,15 @@ test(
     })
     code = first.room!.code
     const joining = { code, country: 'germany', password: 'sifre' }
-    const guest = { atlas: regions.length, name: 'Guest', token: nonce(32), code, op: 'join', rid: nonce(), data: joining }
+    const guest = {
+      atlas: regions.length,
+      name: 'Guest',
+      token: nonce(32),
+      code,
+      op: 'join',
+      rid: nonce(),
+      data: joining,
+    }
     assert.equal((await siteRequest(guest)).room?.count, 2)
     assert.equal((await host('switch', 'germany')).notice, 'Ülke dolu')
     assert.equal((await host('switch', 'constructor')).notice, 'Geçersiz ülke')
@@ -154,3 +169,176 @@ test('a stale client cannot enter or issue commands on a new map', { skip: share
   assert.match(reply.notice!, /Harita/)
   assert.equal(reply.game, undefined)
 })
+
+test(
+  'site room protects private squad XP and rejects duplicate or competing skill upgrades across resume',
+  { skip: sharedStorage },
+  async (t) => {
+    const now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    const host = nonce(32),
+      guest = nonce(32)
+    const leases = { [host]: nonce(), [guest]: nonce() }
+    let code: string | undefined
+    const send = (token: string, op: string, data?: unknown, rid = nonce()) =>
+      siteRequest({ atlas: regions.length, token, name: 'Player', op, code, lease: leases[token], rid, data })
+    const first = await send(host, 'join', {
+      country: 'turkey',
+      create: { name: 'Army', difficulty: 'normal', private: true },
+    })
+    code = first.room!.code
+    const soldier = stacks(unpack(first.game!), 'turkey')[0][0]
+    const id = soldier.squad!
+    type Fixture = { game: Game }
+    // The client cannot submit XP. Award it on the room stored by the real handler.
+    const battle = () =>
+      transact<Stored<Fixture>, void>('room:' + code, 180, (stored) => {
+        assert.ok(stored)
+        const room = restore<Fixture>(stored)
+        earn(
+          room.game,
+          room.game.units.find((u) => u.id === soldier.id)!,
+          undefined,
+          100,
+        )
+        return { next: archive(room), result: undefined }
+      })
+    const progress = (reply: Reply) => unpack(reply.game!).countries.turkey.squadProgress![id]
+    await battle()
+    const other = await send(guest, 'join', { country: 'bulgaria', code })
+    assert.equal(other.game!.countries.turkey.squadProgress, undefined)
+    const spend = { type: 'squadSkill', id, skill: 'defense', spent: 0 }
+    assert.ok((await send(guest, 'cmd', spend)).notice)
+    assert.ok((await send(host, 'cmd', { ...spend, skill: 'invalid' })).notice)
+    const before = progress(await send(host, 'sync'))
+    assert.equal(before.xp, 100)
+    assert.equal(before.points, 1)
+    const rid = nonce()
+    const replies = await Promise.all([send(host, 'cmd', spend, rid), send(host, 'cmd', spend)])
+    assert.equal(replies.filter((r) => r.ok === 'squadSkill').length, 1)
+    assert.equal(replies.filter((r) => r.notice).length, 1)
+    const after = progress(await send(host, 'resume'))
+    assert.deepEqual(after, { ...before, points: 0, skills: { ...before.skills, defense: 1 } })
+    assert.equal((await send(guest, 'sync')).game!.countries.turkey.squadProgress, undefined)
+
+    // A delayed retry must not use a point earned after the first approval.
+    await battle()
+    await send(host, 'cmd', spend, rid)
+    assert.ok((await send(host, 'cmd', spend)).notice)
+    const newer = progress(await send(host, 'resume'))
+    assert.deepEqual(newer, { ...after, xp: 200, points: 1, level: 3 })
+    const next = progress(await send(host, 'cmd', { ...spend, skill: 'speed', spent: 1 }))
+    assert.deepEqual(next, { ...newer, points: 0, skills: { ...newer.skills, speed: 1 } })
+  },
+)
+
+test(
+  'Next site co-op uses one shared treasury, two private leases and only the intended recipient',
+  { skip: sharedStorage },
+  async (t) => {
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    const host = nonce(32),
+      guest = nonce(32),
+      other = nonce(32)
+    const leases = { [host]: nonce(), [guest]: nonce(), [other]: nonce() }
+    const names = { [host]: 'Ada', [guest]: 'Ali', [other]: 'Cem' }
+    let code: string | undefined
+    const send = (token: string, op: string, data?: unknown, rid = nonce(), lease = leases[token]) =>
+      siteRequest({ atlas: regions.length, token, op, code, name: names[token], rid, lease, data })
+    const first = await send(host, 'join', {
+      country: 'turkey',
+      create: { name: 'Oda', difficulty: 'normal', private: true },
+    })
+    code = first.room!.code
+    const second = await send(guest, 'join', { country: 'france', code })
+    const third = await send(other, 'join', { country: 'italy', code })
+    const a = first.coop!.self,
+      b = second.coop!.self,
+      c = third.coop!.self
+    const invite = { action: 'invite', id: b },
+      accept = { action: 'accept', id: a }
+    assert.ok((await send(guest, 'coop', accept)).notice)
+    assert.ok((await send(host, 'coop', { ...invite, country: 'italy' })).notice)
+    assert.equal((await send(host, 'coop', invite)).coop?.outgoing, b)
+    assert.equal((await send(guest, 'sync')).coop?.incoming, a)
+    const observer = await send(other, 'sync')
+    assert.equal(observer.coop?.incoming, undefined)
+    assert.equal(observer.coop?.outgoing, undefined)
+    for (const secret of [host, leases[host], guest, leases[guest]])
+      assert.ok(!JSON.stringify(observer).includes(secret))
+    assert.ok((await send(other, 'coop', accept)).notice)
+    assert.equal((await send(guest, 'coop', { action: 'decline', id: a })).coop?.incoming, undefined)
+    assert.ok((await send(guest, 'coop', accept)).notice)
+    await send(host, 'coop', invite)
+    await send(host, 'coop', { action: 'cancel', id: b })
+    assert.ok((await send(guest, 'coop', accept)).notice)
+    await send(guest, 'say', { channel: 'ally', text: 'private' })
+    await send(host, 'coop', invite)
+    const rid = nonce(),
+      old = leases[guest]
+    const joined = await send(guest, 'coop', accept, rid)
+    assert.equal(joined.room?.count, 3)
+    assert.equal(joined.country, 'turkey')
+    assert.deepEqual(joined.chat, [])
+    assert.equal(joined.game!.players.france, undefined)
+    assert.ok(joined.room?.free.includes('france'))
+    assert.ok(!joined.room?.free.includes('turkey'))
+    assert.equal((await send(guest, 'coop', accept, rid)).country, 'turkey')
+    leases[guest] = rid
+    const train = { type: 'produce', kind: 'infantry', qty: 1, region: nation.turkey.capital }
+    assert.ok((await send(guest, 'cmd', train, nonce(), old)).expired)
+    assert.equal((await send(guest, 'cmd', train)).ok, 'produce')
+    const together = await send(host, 'sync')
+    assert.deepEqual(
+      together.coop!.players.filter((p) => p.country === 'turkey').map((p) => p.name),
+      ['Ada', 'Ali'],
+    )
+    assert.equal(together.game!.countries.turkey.queue.length, 1)
+    assert.equal((await send(other, 'sync')).game!.countries.turkey.queue.length, 0)
+    assert.ok((await send(host, 'coop', { action: 'invite', id: c })).notice)
+    now += 16000
+    const back = await send(guest, 'resume')
+    assert.equal(back.game!.players.turkey, 'Ali')
+    assert.equal(back.country, 'turkey')
+    assert.equal((await send(host, 'resume')).country, 'turkey')
+    assert.ok((await send(host, 'leave')).left)
+    assert.equal((await send(other, 'switch', 'turkey')).notice, 'Ülke dolu')
+    assert.equal((await send(guest, 'sync')).game!.players.turkey, 'Ali')
+    assert.ok((await send(guest, 'leave')).left)
+    assert.equal((await send(other, 'switch', 'turkey')).country, 'turkey')
+  },
+)
+
+test(
+  'Next site preserves the 1941 scenario in storage, room listings, coded joins and resume',
+  { skip: sharedStorage },
+  async (t) => {
+    const now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    const host = nonce(32),
+      guest = nonce(32),
+      third = nonce(32)
+    let code: string | undefined
+    const send = (token: string, op: string, data?: unknown) =>
+      siteRequest({ atlas: regions.length, name: 'Oyuncu', token, op, data, rid: nonce(), code })
+    const create = { name: 'Barbarossa', private: false, difficulty: 'normal', scenario: 'barbarossa' }
+    assert.equal((await send(host, 'join', { country: 'austria', create })).notice, 'Ülke teslim oldu')
+    const first = await send(host, 'join', { country: 'germany', create })
+    assert.equal(first.game?.scenario, 'barbarossa')
+    code = first.room!.code
+    const listing = (await send(guest, 'rooms')).rooms!.find((r) => r.code === code)!
+    assert.equal(listing.scenario, 'barbarossa')
+    assert.ok(!listing.free.includes('austria'))
+    assert.equal((await send(guest, 'join', { country: 'austria', code })).notice, 'Ülke teslim oldu')
+    const joined = await send(guest, 'join', { country: 'ussr', code })
+    assert.equal(joined.room?.scenario, 'barbarossa')
+    assert.equal(stacks(unpack(joined.game!), 'ussr').flat().length, 40)
+    const resumed = await send(host, 'resume')
+    assert.equal(resumed.game?.scenario, 'barbarossa')
+    assert.equal(stacks(unpack(resumed.game!), 'germany').flat().length, 80)
+    const quick = await send(third, 'join', { country: 'turkey' })
+    assert.notEqual(quick.room?.code, code)
+    assert.equal(quick.room?.scenario, undefined)
+  },
+)

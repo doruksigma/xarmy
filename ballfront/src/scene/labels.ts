@@ -1,3 +1,4 @@
+import { garrisonPin, selectionSight } from './insignia'
 import { mapWalkerSize } from './walk'
 import { nation, regions, nations } from '../atlas'
 import { localBattles } from './battles'
@@ -82,6 +83,20 @@ function drawFlag(ctx: C, country: string, x: number, y: number, w: number) {
   ctx.fillStyle = '#132437'
   ctx.fillRect(x - 1, y - 1, w + 2, w * 0.64 + 2)
   ctx.drawImage(pic, x, y, w, w * 0.64)
+}
+function plaque(c: C, x: number, y: number, country: string, name: string, important: boolean) {
+  c.font = important ? 'bold 13px Barlow, sans-serif' : 'bold 12px Barlow, sans-serif'
+  const half = Math.ceil(c.measureText(name).width / 2) + 16
+  c.beginPath()
+  c.roundRect(x - half, y - 10, half * 2, 20, 5)
+  c.fillStyle = '#102136e6'
+  c.fill()
+  c.strokeStyle = important ? '#f6cd6d' : '#c6e4ff66'
+  c.lineWidth = 1
+  c.stroke()
+  drawFlag(c, country, x - half + 5, y - 4.5, 14)
+  c.fillStyle = important ? '#ffebaa' : '#ffffff'
+  c.fillText(name, x + 9, y)
 }
 function title(c: C, x: number, y: number, label: string, color: string, size: number) {
   c.font = 'bold ' + size + 'px Barlow, sans-serif'
@@ -210,6 +225,18 @@ export function paintHUD(
     if (regions[id].city && isLand(p.entity))
       occupiedCities.set(id, Math.max(occupiedCities.get(id) ?? 0, p.screen.y + p.radius + 6))
   }
+  if (drawProvinces) {
+    for (const id of models) {
+      const p = poses.get(id)
+      if (!p) continue
+      const u = p.entity,
+        city = regions[u.region]
+      if (u.owner !== props.country || !city.city || !isLand(u) || u.path.length || u.tx !== undefined)
+        continue
+      const anchor = locate(city.x, city.y, v)
+      garrisonPin(c, p.screen.x, p.screen.y, p.radius, anchor.x, anchor.y)
+    }
+  }
   const taken = new Set<number>()
   const onMap = (p: Point, m = 40) => p.x > -m && p.x < v.sw + m && p.y > -m && p.y < v.sh + m
   if (z < 23 || props.mode === 'select') {
@@ -243,7 +270,7 @@ export function paintHUD(
         blocked.push(p.x, p.y, size, size + 10)
       }
       if (occupied) {
-        const below = Math.max(p.y + z * 0.62, occupied) + 12
+        const below = Math.max(p.y + 6, occupied) + 12
         const half = Math.max(48, (r.city?.length || 0) * 4 + 24)
         let x = p.x
         if (
@@ -253,9 +280,7 @@ export function paintHUD(
         )
           x = actor.x + (actor.x >= x ? -1 : 1) * (half + z * walkerSize * 0.36)
         const cityName = (r.capital ? '★ ' : '') + (r.city || '')
-        c.font = 'bold 13px Barlow, sans-serif'
-        drawFlag(c, country, x - 9 - c.measureText(cityName).width / 2, below - 5, 14)
-        title(c, x + 10, below, cityName, '#fff4b6', 13)
+        plaque(c, x, below, country, cityName, true)
         if (drawProvinces)
           blocked.push(x, below, Math.max(48, c.measureText(r.city || '').width / 2 + 24), 12)
         continue
@@ -285,21 +310,19 @@ export function paintHUD(
       }
       if (!r.capital && z < 38 && taken.has(Math.floor(y / 24) * 1000 + Math.floor(p.x / 64))) continue
       taken.add(Math.floor(y / 24) * 1000 + Math.floor(p.x / 64))
-      c.strokeStyle = '#2b3748'
-      c.lineWidth = 1.8
-      c.beginPath()
-      c.moveTo(p.x, y - 19)
-      c.lineTo(p.x, y)
-      c.stroke()
-      drawFlag(c, country, p.x + 1, y - 20, r.capital ? 17 : 13)
-      title(
-        c,
-        p.x,
-        p.y + 12,
-        (r.capital ? '★ ' : '') + (r.city || nation[r.home]?.[props.lang] || ''),
-        r.capital ? '#fff4b6' : '#ffffff',
-        r.capital ? 13 : 11,
-      )
+      const city = (r.capital ? '★ ' : '') + (r.city || nation[r.home]?.[props.lang] || '')
+      if (z >= 54 && props.mode === 'play') {
+        plaque(c, p.x, p.y + 12, country, city, Boolean(r.capital))
+      } else {
+        c.strokeStyle = '#2b3748'
+        c.lineWidth = 1.8
+        c.beginPath()
+        c.moveTo(p.x, y - 19)
+        c.lineTo(p.x, y)
+        c.stroke()
+        drawFlag(c, country, p.x + 1, y - 20, r.capital ? 17 : 13)
+        title(c, p.x, p.y + 12, city, r.capital ? '#fff4b6' : '#ffffff', r.capital ? 13 : 11)
+      }
       if (drawProvinces) blocked.push(p.x, p.y + 12, c.measureText(r.city || '').width / 2 + 13, 12)
       if (z > 35 && g && province?.visible !== false) {
         const f = province?.build
@@ -359,16 +382,7 @@ export function paintHUD(
       r = p.radius,
       size = 2 * r
     const actual = models.has(key)
-    if (chosen) {
-      c.beginPath()
-      c.arc(x, y, r + 2, 0, Math.PI * 2)
-      c.strokeStyle = '#57380b'
-      c.lineWidth = 4
-      c.stroke()
-      c.strokeStyle = '#ffed69'
-      c.lineWidth = 2.4
-      c.stroke()
-    }
+    if (chosen) selectionSight(c, x, y, r + 2)
     if (own) hits.push({ id: u.id, x, y, radius: r + 1, region: u.region })
     if (!actual) {
       c.save()
@@ -458,13 +472,22 @@ export function paintHUD(
       p = locate(r.x, r.y, v, GROUND)
     if (!onMap(p)) continue
     if (province.capture) {
-      marker(
-        c,
-        { x: p.x, y: p.y + 35 },
-        Math.floor(province.capture) + '%',
-        province.attacker === props.country,
-      )
-      bars(c, p.x, p.y + 46, Math.min(1, province.capture / 100), 41, '#ffd156')
+      const friendly = province.attacker === props.country
+      // On a busy front, tint the capture progress by direction. Reflect
+      // only the filtered province data already used for the percentage.
+      if (z > 28) {
+        const radius = Math.min(30, z * 0.43)
+        c.beginPath()
+        c.arc(p.x, p.y, radius, -Math.PI * 0.5, Math.PI * (province.capture / 50 - 0.5))
+        c.lineWidth = 5
+        c.strokeStyle = '#122136bf'
+        c.stroke()
+        c.lineWidth = 2.4
+        c.strokeStyle = friendly ? '#9bffd9' : '#ff784f'
+        c.stroke()
+      }
+      marker(c, { x: p.x, y: p.y + 35 }, Math.floor(province.capture) + '%', friendly)
+      bars(c, p.x, p.y + 46, Math.min(1, province.capture / 100), 41, friendly ? '#88f4c4' : '#ff784f')
     } else if (province.estimated && z > 17 && province.visible === false) {
       title(c, p.x, p.y, '≈' + province.estimated + ' ?', '#dbc4b8', 12)
     }
@@ -484,6 +507,17 @@ export function paintHUD(
     const age = g.elapsed - s.time
     if (age < 0 || age > 1.4) continue
     const p = locate(s.to.x, s.to.y, v, GROUND + 0.54)
+    // Match the shell arrival in Salvos. A short expanding ring helps
+    // locate the impact point even among stacked strength labels.
+    if (z > 16 && age >= 0.29 && age < 0.64 && onMap(p)) {
+      const t = (age - 0.29) / 0.35
+      c.globalAlpha = 0.83 * (1 - t)
+      c.beginPath()
+      c.arc(p.x, p.y, 4 + Math.min(28, z * 0.43) * Math.sqrt(t), 0, Math.PI * 2)
+      c.lineWidth = 2.8 - 1.7 * t
+      c.strokeStyle = '#ffda83'
+      c.stroke()
+    }
     c.globalAlpha = Math.max(0, 1 - age * 0.72)
     title(c, p.x, p.y - 11 - age * 24, '−' + Math.round(s.damage), '#ffbd69', 14)
   }

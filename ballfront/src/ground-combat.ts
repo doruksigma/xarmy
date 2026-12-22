@@ -1,8 +1,10 @@
 import { nation, regions, regionWeight } from './atlas'
-import { stats } from './balance'
+import { config, stats } from './balance'
+import { AirSupport } from './air'
 import { land } from './contract'
-import type { Commander, Game, Province, Unit } from './contract'
-import { atWar, canPass, conquer, notify } from './diplomacy'
+import { leadership, earn } from './squad-progress'
+import type { Commander, Game, Province, SquadProgress, Unit } from './contract'
+import { atWar, canPass, conquer } from './diplomacy'
 import { dist } from './ground-routes'
 import { sight } from './vision'
 
@@ -64,25 +66,7 @@ export function resupply(g: Game, rebuild = true) {
     }
 }
 
-function earn(g: Game, commander: Commander | undefined, value: number) {
-  if (!commander) return
-  commander.xp += value
-  const next = Math.min(10, 1 + Math.floor(commander.xp / 100))
-  const stats = g.countries[commander.owner].stats
-  if (commander.xp >= (stats.best?.xp ?? 0))
-    stats.best = { name: commander.name, xp: commander.xp, level: Math.max(next, commander.level) }
-  if (next <= commander.level) return
-  commander.points += next - commander.level
-  commander.level = next
-  notify(
-    g,
-    commander.name + ' seviye ' + next + ' oldu.',
-    commander.name + ' reached level ' + next + '.',
-    commander.owner,
-  )
-}
-
-const experience = (c?: Commander) => 1 + ((c?.level ?? 1) - 1) * 0.02
+const experience = (c?: SquadProgress) => 1 + ((c?.level ?? 1) - 1) * 0.02
 const armored = (u: Unit) => u.kind === 'heavy' || u.kind === 'tank'
 const tech = (g: Game, u: Unit) => 1 + 0.085 * (g.countries[u.owner].tech[stats[u.kind].tech] - 1)
 const spirit = (u: Unit) => (0.55 + 0.0045 * u.morale) * (u.supplied === false ? 0.72 : 1)
@@ -97,9 +81,11 @@ export function landDamage(
   const gun = stats[source.kind],
     target = stats[victim.kind],
     r = regions[victim.region]
-  const armorSkill = armored(source) ? (leader?.skills.armor ?? 0) : 0
-  const battery = source.kind === 'artillery' ? (leader?.skills.artillery ?? 0) : 0
-  const bonus = 1 + ((leader?.skills.attack ?? 0) + armorSkill + battery) * 0.06
+  const attack = leadership(g, source, leader),
+    guard = leadership(g, victim, defender)
+  const armorSkill = armored(source) ? (attack?.skills.armor ?? 0) : 0
+  const battery = source.kind === 'artillery' ? (attack?.skills.artillery ?? 0) : 0
+  const bonus = 1 + ((attack?.skills.attack ?? 0) + armorSkill + battery) * 0.06
   const armorTerrain = !armored(source)
     ? 1
     : r.terrain === 'plain' && !r.city
@@ -115,10 +101,10 @@ export function landDamage(
     gun.attack *
     tech(g, source) *
     bonus *
-    experience(leader) *
+    experience(attack) *
     spirit(source) *
     armorTerrain *
-    (air ? 1.12 : 1) *
+    (air ? 1 + config.supportPercent / 100 : 1) *
     flank *
     river
   const fort = g.provinces[r.id].owner === victim.owner ? (g.provinces[r.id].build.fort ?? 0) : 0
@@ -126,8 +112,8 @@ export function landDamage(
     (target.defense + target.armor) *
     tech(g, victim) *
     spirit(victim) *
-    experience(defender) *
-    (1 + 0.06 * (defender?.skills.defense ?? 0)) *
+    experience(guard) *
+    (1 + 0.06 * (guard?.skills.defense ?? 0)) *
     (defender?.order === 'defend' ? 1.4 : 1)
   const cover =
     (r.terrain === 'mountain' ? 1.35 : r.terrain === 'forest' ? 1.12 : 1) *
@@ -173,7 +159,7 @@ export function fight(g: Game, dt: number, commanders: Map<number, Commander>) {
     occupied: Grid = new Map()
   const spotted = new Map<string, Uint8Array>()
   const fighting = new Map<string, string[]>(),
-    support = new Set<string>()
+    support = new AirSupport(g)
   const incoming = new Map<Unit, number>(),
     fired = new Set<Unit>()
   for (const [a, b] of g.wars) {
@@ -186,10 +172,7 @@ export function fight(g: Game, dt: number, commanders: Map<number, Commander>) {
   }
   for (const u of g.units) {
     if (!ground(u)) {
-      if (u.hp > 0 && u.mission && (u.kind === 'fighter' || u.kind === 'bomber')) {
-        support.add(u.owner + '/' + u.region)
-        for (const n of regions[u.region].neighbors) support.add(u.owner + '/' + n)
-      }
+      if (u.hp > 0 && u.kind === 'bomber' && fighting.has(u.owner)) support.index(u)
       continue
     }
     u.cooldown = Math.max(0, u.cooldown - dt)
@@ -247,12 +230,12 @@ export function fight(g: Game, dt: number, commanders: Map<number, Commander>) {
       victim,
       leader,
       commanders.get(victim.commander ?? -1),
-      support.has(u.owner + '/' + victim.region),
+      support.forShot(u.owner, victim.region),
     )
     incoming.set(victim, (incoming.get(victim) ?? 0) + damage)
     fired.add(u)
     u.cooldown = (u.kind === 'artillery' ? 4.2 : u.kind === 'heavy' ? 3.4 : 2.4) + (u.id % 7) * 0.06
-    earn(g, leader, 2)
+    earn(g, u, leader, 2)
     g.shots.push({
       id: g.nextId++,
       from: { x: u.x, y: u.y },
@@ -266,10 +249,10 @@ export function fight(g: Game, dt: number, commanders: Map<number, Commander>) {
     if (ground(u)) {
       const leader = commanders.get(u.commander ?? -1),
         damage = incoming.get(u) ?? 0
-      const morale = leader?.skills.morale ?? 0
+      const morale = leadership(g, u, leader)?.skills.morale ?? 0
       if (damage) {
         u.hp = Math.max(0, u.hp - damage)
-        earn(g, leader, 1)
+        earn(g, u, leader, 1)
       }
       const isolated = u.supplied === false
       const losses = (damage / stats[u.kind].hp) * 45 + (fired.has(u) ? 0.6 : 0)
@@ -327,9 +310,16 @@ export function fight(g: Game, dt: number, commanders: Map<number, Commander>) {
       continue
     }
     conquer(g, i, owner)
-    for (const id of new Set(taking.map((u) => u.commander!))) {
-      const c = commanders.get(id)
-      earn(g, c, 15)
+    // A single army can arrive through multiple columns, and a column
+    // can contain several armies. Occupation awards belong to armies.
+    const credited = new Set<SquadProgress>()
+    for (const u of taking) {
+      const c = commanders.get(u.commander!)
+      const p = leadership(g, u, c)
+      if (p && !credited.has(p)) {
+        credited.add(p)
+        earn(g, u, c, 15)
+      }
       if (c?.order === 'advance') c.order = 'guard'
     }
   }

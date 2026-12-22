@@ -1,3 +1,4 @@
+import { selectionSight } from './insignia'
 import { Vector3, type PerspectiveCamera } from 'three'
 import { nation, regions } from '../atlas'
 import { stats } from '../balance'
@@ -273,16 +274,7 @@ export function paintCloseHUD(
     const own = u.owner === props.country
     const chosen = own ? p.members.reduce((count, m) => count + Number(selected.has(m.id)), 0) : 0
     if (own) hits.push({ x, y, radius, id: u.id, region: u.region })
-    if (chosen) {
-      c.beginPath()
-      c.arc(x, y, radius + 3, 0, Math.PI * 2)
-      c.lineWidth = 4
-      c.strokeStyle = '#1e2331c9'
-      c.stroke()
-      c.lineWidth = 2
-      c.strokeStyle = '#ffdb68'
-      c.stroke()
-    }
+    if (chosen) selectionSight(c, x, y, radius + 3)
     const count = p.members.length
     let health = 0,
       full = 0

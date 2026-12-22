@@ -1,6 +1,8 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Fog, NoToneMapping, PerspectiveCamera, Vector2, type OrthographicCamera } from 'three'
+import { GraphicsBoundary, GraphicsFrame } from './GraphicsBoundary'
+import { mountGraphics, useGraphicsStatus } from './graphics'
 import { regions } from './atlas'
 import type { Point, SceneProps } from './contract'
 import { reachable } from './ground-routes'
@@ -224,12 +226,12 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
       {walking && <primitive attach="fog" object={fog} />}
       {walking && <Sky surface={surface} />}
       {walker && <WalkerModel pose={walker.pose} map={walking ? undefined : view} />}
-      <hemisphereLight args={['#e3f2ff', '#939dc1', 1.65]} />
-      <directionalLight position={[-6, 8, 4]} color="#ffebc8" intensity={2.55} />
+      <hemisphereLight args={['#eef6ff', '#92a9d1', 1.46]} />
+      <directionalLight position={[-6, 8, 4]} color="#fff0d8" intensity={2.84} />
       <directionalLight
         position={[4, 3, -5]}
-        color={walking ? '#cadeff' : '#ffe6a8'}
-        intensity={walking ? 1.6 : 1.88}
+        color={walking ? '#cbecff' : '#ffe1a1'}
+        intensity={walking ? 1.84 : 2.2}
       />
       <Ocean surface={surface} />
       <Board surface={surface} props={props} front={frontier} hovered={hover} />
@@ -258,6 +260,16 @@ function Resolution({ scale, change }: { scale: number; change: (value: number) 
   return null
 }
 export default function Scene(props: MapProps) {
+  const status = useGraphicsStatus()
+  useLayoutEffect(mountGraphics, [])
+  if (status === 'failed' || status === 'checking') return null
+  return (
+    <GraphicsBoundary>
+      <MapCanvas {...props} />
+    </GraphicsBoundary>
+  )
+}
+function MapCanvas(props: MapProps) {
   const [scale, setScale] = useState(1)
   const overlay = useRef<HTMLCanvasElement>(null)
   return (
@@ -285,6 +297,7 @@ export default function Scene(props: MapProps) {
         }}
         flat
       >
+        <GraphicsFrame />
         <Resolution scale={scale} change={setScale} />
         <BoardGame props={props} overlay={overlay} />
       </Canvas>

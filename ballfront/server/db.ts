@@ -46,8 +46,10 @@ export async function repository(store?: string) {
         room,
       ])
     },
-    async finish(game: Game, room: string, seats: Map<string, { user: string }>) {
-      for (const [country, seat] of seats) {
+    async finish(game: Game, room: string, seats: Map<string, { user: string; country: string }>) {
+      // Leaving while a previous result is being written cannot skip a partner.
+      for (const seat of [...seats.values()]) {
+        const { country } = seat
         await db.query(
           `WITH score AS (INSERT INTO bf_results (room,player,won,captured) VALUES ($1,$2,$3,$4)
       ON CONFLICT DO NOTHING RETURNING *) UPDATE bf_users SET games=games+1,wins=wins+score.won,regions=regions+score.captured FROM score WHERE bf_users.id=score.player`,

@@ -1,3 +1,4 @@
+import { timeline } from './calendar'
 import { nation, nations, regions, regionWeight } from './atlas'
 import { aiProfiles as profiles, config, stats } from './balance'
 import { land, skills, techs } from './contract'
@@ -132,8 +133,23 @@ function relations(g: Game, id: string, intel: Intel, round: number, act: Action
     // from disconnected players or an obsolete frontier cannot freeze play.
     (plan || !g.justifications.some((j) => !g.players[j.from] && g.elapsed <= j.ready + profile.period))
   if (!seekAlly && !allowed) return
+  // Let the Austrian and Czech questions reach the negotiating table.
+  // Existing plans, player diplomacy and defensive responses still stand.
+  const scheduled =
+    g.history && !g.tutorial && !plan
+      ? timeline.slice(g.history.results.length).filter((e) => e.at >= g.elapsed || !!g.history?.pending)
+      : []
   const candidates = [...new Set([...peers.keys(), ...intel.coast.keys()])].filter(
-    (x) => !allied(g, id, x) && !pairwise(g.pacts, id, x),
+    (x) =>
+      !allied(g, id, x) &&
+      !pairwise(g.pacts, id, x) &&
+      !scheduled.some(
+        (e) =>
+          (e.from === id && e.to === x) ||
+          (e.to === id && e.from === x) ||
+          ((e.kind === 'annex' || e.kind === 'prague') && (e.to === x || e.to === id || e.from === x)) ||
+          (e.kind === 'war' && e.at - g.elapsed < 300 && (e.to === x || e.to === id)),
+      ),
   )
   // Fog of war hides reserves. Budget for a modest garrison instead of
   // treating every unseen capital as completely undefended.
@@ -243,6 +259,15 @@ function deploy(g: Game, id: string, intel: Intel, round: number, act: Action) {
     const location = reserve.find((u) => g.provinces[u.region].owner === id)?.region ?? home[0]?.id
     if (location !== undefined && !act({ type: 'create', name: own.length + 1 + '. Ordu', region: location }))
       own.push(g.commanders.at(-1)!)
+  }
+  for (const [key, army] of Object.entries(g.countries[id].squadProgress ?? {})) {
+    if (army.points)
+      act({
+        type: 'squadSkill',
+        id: +key,
+        skill: skills[(round + Number(key)) % skills.length],
+        spent: army.level - 1 - army.points,
+      })
   }
   const wars = opponents(g, id)
   const threats = [...peers.keys()].filter((x) => !allied(g, id, x))

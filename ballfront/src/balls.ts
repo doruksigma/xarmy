@@ -6,6 +6,7 @@ import type { Command, Game, SquadOrder, Unit } from './contract'
 import { atWar } from './diplomacy'
 import { dist, landAt, reachable } from './ground-routes'
 import { navyAction } from './navy'
+import { newProgress } from './squad-progress'
 import { rememberOrder, forgetSquad } from './squad-orders'
 import { followStack, prune, splitStack } from './stack-physics'
 
@@ -116,11 +117,17 @@ function commandGroup(g: Game, owner: string, cmd: Extract<BallCommand, { type: 
   if (whole) {
     if (chosen[0].squadName === name) return 'Bu grubun zaten komutanı var'
     for (const u of chosen) u.squadName = name
+    const c = g.countries[owner]
+    const progress = ((c.squadProgress ??= {})[prior] ??= newProgress(name))
+    progress.name = name
+    if (c.stats.best?.squad === prior) c.stats.best.name = name
     return null
   }
   if (g.countries[owner].money < config.commander) return 'Yetersiz para'
   const previous = new Set(chosen.map((u) => u.squad))
   const key = g.nextId++
+  const ledger = (g.countries[owner].squadProgress ??= {})
+  ledger[key] = newProgress(name)
   g.countries[owner].money -= config.commander
   for (const u of chosen) {
     u.squad = key

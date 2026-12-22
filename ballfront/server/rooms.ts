@@ -10,10 +10,12 @@ import { politicalView, visionFor } from '../src/vision'
 import { claimGarrison, type GarrisonHistory } from '../src/garrison'
 import type { repository } from './db'
 import { changes } from './delta'
+import { cooperate, member, presence, roster, type Member } from './coop'
 import { pack } from '../src/site-protocol'
 import { action, admission, message, name, filter } from './schema'
 const key = promisify(scrypt)
-type Seat = {
+type Seat = Member & {
+  sentRoster?: string
   revoke: () => void
   user: string
   socket?: Socket
@@ -35,10 +37,12 @@ type Room = GarrisonHistory & {
   paused: boolean
 }
 const fresh = () => randomBytes(3).toString('hex').toUpperCase()
-const count = (room: Room) => Object.keys(room.game.players).length
+const count = (room: Room) => [...room.seats.values()].filter((s) => !s.away).length
 function summary(r: Room): RoomInfo {
   const g = r.game
+  const taken = new Set([...r.seats.values()].map((s) => s.country))
   return {
+    scenario: g.scenario,
     code: r.code,
     name: r.name,
     count: count(r),
@@ -50,7 +54,7 @@ function summary(r: Room): RoomInfo {
     free:
       r.done || r.seats.size >= config.players
         ? []
-        : nations.map((n) => n.id).filter((id) => !g.countries[id].fallen && !r.seats.has(id)),
+        : nations.map((n) => n.id).filter((id) => !g.countries[id].fallen && !taken.has(id)),
   }
 }
 export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) {
@@ -67,11 +71,14 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
     },
   })
   const rooms = new Map<string, Room>()
-  function sync(room: Room, country: string, seat: Seat) {
+  function sync(room: Room, seat: Seat) {
+    const { country } = seat
     const g = visionFor(room.game, country)
     seat.delta = changes()
     const { seq } = seat.delta(g)
-    seat.socket?.emit('world', { game: pack(g), room: summary(room), country, seq })
+    const coop = room.training ? undefined : roster([...room.seats.values()], seat)
+    seat.sentRoster = JSON.stringify(coop)
+    seat.socket?.emit('world', { game: pack(g), room: summary(room), country, seq, coop })
   }
   let last = performance.now(),
     carry = 0,
@@ -97,9 +104,20 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
         }
         if (frame % 2 === 0 || r.done) {
           const board = politicalView(r.game)
-          for (const [country, seat] of r.seats) {
+          const members = [...r.seats.values()]
+          presence(r.game, members, Date.now())
+          for (const seat of members) {
             if (!seat.socket?.connected || (!seat.socket.conn.transport.writable && !r.done)) continue
-            seat.socket.emit('delta', seat.delta(visionFor(r.game, country, board)))
+            const delta = seat.delta(visionFor(r.game, seat.country, board))
+            if (!r.training) {
+              const coop = roster(members, seat)
+              const json = JSON.stringify(coop)
+              if (json !== seat.sentRoster) {
+                delta.coop = coop
+                seat.sentRoster = json
+              }
+            }
+            seat.socket.emit('delta', delta)
           }
         }
       }
@@ -115,7 +133,7 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
     const user = createHash('sha256').update(token).digest('hex')
     let player = filter(name.safeParse(socket.handshake.auth.name).data || 'Komutan')
     let r: Room | undefined,
-      country = '',
+      seatKey = '',
       joining = false,
       lastChat = 0,
       allowance = 40,
@@ -134,36 +152,38 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
     })
     const leave = (reserve: boolean) => {
       if (!r) return
-      const s = r.seats.get(country)
+      const s = r.seats.get(seatKey)
       if (s?.socket === socket) {
         if (reserve) {
           s.socket = undefined
+          s.away = true
           s.until = Date.now() + 120000
-        } else r.seats.delete(country)
-        delete r.game.players[country]
+        } else r.seats.delete(seatKey)
+        presence(r.game, [...r.seats.values()], Date.now())
         if (!count(r)) r.empty = Date.now()
       }
       r = undefined
-      country = ''
+      seatKey = ''
     }
-    const take = (room: Room, c: string) => {
-      country = c
+    const take = (room: Room, c: string, previous?: [string, Seat]) => {
+      seatKey = previous?.[0] ?? c
       r = room
-      const seat = {
+      const seat: Seat = {
+        ...(previous ? { id: previous[1].id, country: c, name: player } : member(player, c)),
         user,
         socket,
         until: 0,
         delta: changes(),
         revoke: () => {
           // Disconnected reservations have no active socket to revoke.
-          if (r !== room || country !== c || room.seats.get(c)?.socket !== socket) return
+          if (r !== room || room.seats.get(seatKey)?.socket !== socket) return
           leave(false)
           socket.emit('expired')
         },
       }
-      r.seats.set(c, seat)
-      r.game.players[c] = player
-      sync(room, c, seat)
+      r.seats.set(seatKey, seat)
+      presence(room.game, [...room.seats.values()], Date.now())
+      sync(room, seat)
       socket.emit('paused', room.paused)
     }
     const transfer = (room: Room, target: string) => {
@@ -171,19 +191,36 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
       if (room.done) return err('Oyun sona erdi')
       if (!Object.hasOwn(room.game.countries, target)) return err('Geçersiz ülke')
       if (room.game.countries[target].fallen) return err('Ülke teslim oldu')
-      if ((room.seats.has(target) && prior?.[0] !== target) || (!prior && room.seats.size >= config.players))
+      const same = prior?.[1].country === target
+      if (
+        (!same && [...room.seats.values()].some((s) => s.country === target)) ||
+        (!prior && room.seats.size >= config.players)
+      )
         return err('Ülke dolu')
       if (prior) {
         const [old, s] = prior
         if (s.socket !== socket) s.revoke()
-        if (room.training && old !== target) room.paused = false
+        if (room.training && !same) room.paused = false
         room.seats.delete(old)
-        delete room.game.players[old]
-        if (old !== target) for (const m of room.chat) m.audience.delete(user)
+        if (!same) for (const m of room.chat) m.audience.delete(user)
       }
-      if (prior?.[0] !== target) claimGarrison(room, target)
-      take(room, target)
+      if (!same) claimGarrison(room, target)
+      take(room, target, same ? prior : undefined)
     }
+    socket.on('coop', (data) => {
+      const me = r?.seats.get(seatKey)
+      if (!r || !me || me.socket !== socket || joining || r.training || r.done) return err('Geçersiz istek')
+      const old = me.country
+      const error = cooperate(r.game, [...r.seats.values()], me, data, Date.now())
+      if (error) return err(error)
+      if (old !== me.country) {
+        r.seats.delete(seatKey)
+        seatKey = me.id
+        r.seats.set(seatKey, me)
+        for (const m of r.chat) m.audience.delete(user)
+        sync(r, me)
+      }
+    })
     socket.on('switch', (target) => {
       if (!r || joining || typeof target !== 'string') return err('Geçersiz istek')
       transfer(r, target)
@@ -207,7 +244,10 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
       const who = name.safeParse(value)
       if (!who.success) return err('Geçersiz ad')
       player = filter(who.data)
-      if (r) r.game.players[country] = player
+      if (r) {
+        r.seats.get(seatKey)!.name = player
+        presence(r.game, [...r.seats.values()], Date.now())
+      }
       void db
         .user(user, player)
         .then((p) => socket.emit('profile', p))
@@ -239,7 +279,7 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
             training,
             private: training || create.private || !!lock,
             lock,
-            game: createGame(training ? 'easy' : create.difficulty),
+            game: createGame(training ? 'easy' : create.difficulty, training ? undefined : create.scenario),
             done: false,
             paused: false,
             seats: new Map(),
@@ -247,9 +287,13 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
             msg: 0,
             chat: [],
           }
+          if (room.game.countries[c].fallen) return err('Ülke teslim oldu')
+          if (training) room.game.tutorial = { step: 0 }
           rooms.set(code, room)
         } else if (!code) {
-          room = [...rooms.values()].find((x) => !x.private && summary(x).free.includes(c))
+          room = [...rooms.values()].find(
+            (x) => !x.private && !x.game.scenario && summary(x).free.includes(c),
+          )
           if (!room) {
             if (rooms.size >= 30) return err('Sunucu dolu')
             let code = fresh()
@@ -290,7 +334,7 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
       const room = rooms.get(code)
       if (room)
         for (const [c, s] of room.seats)
-          if (s.user === user && !s.socket && s.until > Date.now()) return take(room, c)
+          if (s.user === user && !s.socket && s.until > Date.now()) return take(room, s.country, [c, s])
       socket.emit('expired')
     })
     socket.on('leave', () => {
@@ -306,7 +350,7 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
     socket.on('resync', () => {
       if (r && Date.now() > syncAt) {
         syncAt = Date.now() + 1000
-        sync(r, country, r.seats.get(country)!)
+        sync(r, r.seats.get(seatKey)!)
       }
     })
     socket.on('cmd', (v) => {
@@ -314,7 +358,7 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
       const input = action.safeParse(v)
       if (!input.success) return err('Geçersiz emir')
       try {
-        const error = command(r.game, country, input.data)
+        const error = command(r.game, r.seats.get(seatKey)!.country, input.data)
         if (error) err(error)
         else socket.emit('ok', input.data.type)
       } catch (e) {
@@ -327,14 +371,15 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
       if (!input.success || !r || Date.now() - lastChat < 700) return
       lastChat = Date.now()
       const { channel, text } = input.data
+      const { country } = r.seats.get(seatKey)!
       const msg: Chat = { id: ++r.msg, from: country, name: player, text: filter(text), channel }
       const audience = new Set<string>()
-      for (const [c, s] of r.seats)
+      for (const s of r.seats.values())
         if (
           s.socket &&
           (channel === 'all' ||
-            c === country ||
-            r.game.alliances.some((pair) => pair.includes(country) && pair.includes(c)))
+            s.country === country ||
+            r.game.alliances.some((pair) => pair.includes(country) && pair.includes(s.country)))
         ) {
           s.socket.emit('chat', msg)
           audience.add(s.user)

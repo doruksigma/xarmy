@@ -1,3 +1,4 @@
+import { newProgress, restoreProgress } from './squad-progress'
 import { ballAction } from './balls'
 import { notify } from './diplomacy'
 import { restoreSquadOrders, reviewOrders } from './squad-orders'
@@ -45,6 +46,11 @@ function deployRecruits(g: Game, owner: string, troops: Unit[], retry = false) {
 // Initial deployment and old saves get one pass. After that only newly produced
 // troops are considered, so dismissing a commander survives restarts and joins.
 export function assignSquads(g: Game, start?: number) {
+  assign(g, start)
+  if (start === undefined) restoreProgress(g)
+}
+
+function assign(g: Game, start?: number) {
   if (start === undefined && g.squadsReady) return restoreSquadOrders(g)
   const rosters = new Map<string, Roster>()
   for (let i = start ?? 0; i < g.units.length; i++) {
@@ -89,7 +95,9 @@ export function assignSquads(g: Game, start?: number) {
       if (next === open.length) {
         while (names.has(number + '. Ordu')) number++
         const id = g.nextId++
-        open.push({ id, name: number + '. Ordu', count: 0 })
+        const name = number + '. Ordu'
+        open.push({ id, name, count: 0 })
+        if (country.squadProgress) country.squadProgress[id] = newProgress(name)
         if (orders && country.reinforcementOrder) orders[id] = country.reinforcementOrder
         number++
       }

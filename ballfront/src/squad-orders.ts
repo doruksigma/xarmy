@@ -55,6 +55,7 @@ export function rememberOrder(g: Game, owner: string, units: Unit[], plan?: Squa
 
 export function forgetSquad(g: Game, owner: string, id: number) {
   const country = g.countries[owner]
+  if (country.squadProgress) delete country.squadProgress[id]
   if (country.squadOrders) delete country.squadOrders[id]
   delete country.reinforcementOrder
 }

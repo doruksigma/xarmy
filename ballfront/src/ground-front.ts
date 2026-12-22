@@ -1,5 +1,6 @@
 import { regions } from './atlas'
 import { stats } from './balance'
+import { leadership } from './squad-progress'
 import { atWar } from './diplomacy'
 import type { Commander, Game, Point, Unit } from './contract'
 import {
@@ -15,15 +16,15 @@ import {
   travelTime,
 } from './ground-routes'
 
-export const groundSpeed = (c: Commander | undefined, u?: Unit) =>
+export const groundSpeed = (g: Game, c: Commander | undefined, u?: Unit) =>
   (u ? stats[u.kind].speed : 4) *
   0.33 *
-  (1 + (c?.skills.speed ?? 0) * 0.08) *
+  (1 + ((u ? leadership(g, u, c) : c)?.skills.speed ?? 0) * 0.08) *
   (u?.supplied === false ? 0.7 : 1)
 
-export function eta(c: Commander, members: Unit[]) {
-  let seconds = travelTime(c, groundSpeed(c))
-  for (const u of members) seconds = Math.max(seconds, travelTime(u, groundSpeed(c, u)))
+export function eta(g: Game, c: Commander, members: Unit[]) {
+  let seconds = travelTime(c, groundSpeed(g, c))
+  for (const u of members) seconds = Math.max(seconds, travelTime(u, groundSpeed(g, c, u)))
   c.eta = Math.ceil(seconds)
 }
 
@@ -221,7 +222,7 @@ export function formFront(g: Game, c: Commander, accessible = reachable(g, c.own
       const depth = push ? 0.56 : u.kind === 'artillery' ? 0.67 : u.kind === 'motor' ? 0.41 : 0.23
       setPath(u, route, slot(goal, mix(best.p, regions[goal], depth)))
     }
-    eta(commander, units)
+    eta(g, commander, units)
   }
   return true
 }

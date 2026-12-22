@@ -192,7 +192,7 @@ export function movementRoutes(
       if (chosen && groundSteps && !perspective && times.length < 12) {
         const top = y < 105 ? y + 23 : y - 23
         if (times.some((t) => Math.abs(t.x - x) < 52 && Math.abs(t.y - top) < 22)) continue
-        const seconds = remaining(groundSteps, u) / groundSpeed(leader, u)
+        const seconds = remaining(groundSteps, u) / groundSpeed(game, leader, u)
         if (seconds > 0) times.push({ x, y: top, seconds })
       }
     }

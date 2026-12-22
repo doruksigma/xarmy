@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Anchor,
   ArrowLeft,
@@ -33,7 +33,9 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
+import { Partners, TeamDialog, Calendar } from './Council'
 import Scene from './Scene'
+import { whenGraphicsReady } from './graphics'
 import { DisplayButton } from './Display'
 import { WalkButton, WalkControls } from './WalkControls'
 import { newWalk, zoomWalker } from './scene/walk'
@@ -44,9 +46,15 @@ import Diplomacy from './DiplomacyPanel'
 import Economy from './EconomyPanel'
 import Forces from './Forces'
 import Report from './Report'
+import { MissionHUD, missionFocus } from './Mission'
+import { tutorialNeighbors } from './tutorial'
+import { FrontPanel } from './FrontPanel'
+import { cutOff, frontsFor } from './fronts'
+import { frontChime } from './sound'
+import { Officer } from './Officer'
 import Minimap from './Minimap'
 import { armyMarkers, columnIds, landBall } from './balls-view'
-import { send, set, socket, toast, useStore } from './store'
+import { send, set, site, socket, toast, useStore } from './store'
 import type { Aim, Common } from './panels'
 import { label, tr } from './labels'
 import { nation, nations, regions, provinceLabel } from './atlas'
@@ -134,17 +142,35 @@ function ChatPanel() {
     </>
   )
 }
-export default function Battle({ game: g, country, room }: Campaign) {
-  const { lang, quality, paused, connected, chat } = useStore(),
+export default function Battle({ game: g, country, room, coop }: Campaign) {
+  const { lang, quality, paused, connected, chat, saving, saved, temporary, saveError } = useStore(),
     t = tr(lang)
-  const tutorial = room.training && room.code !== 'SOLO'
+  const mission = g.thrace
+  const local = !!site && room.training
+  const [discard, confirmDiscard] = useState(false)
+  useEffect(() => {
+    if (!local) return
+    const off = whenGraphicsReady(() => site?.sceneReady())
+    function visibility() {
+      if (document.hidden) site?.emit('pause', true)
+    }
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      off()
+      document.removeEventListener('visibilitychange', visibility)
+    }
+  }, [local])
+  const tutorial = !!g.tutorial
+  const lesson = g.tutorial?.step
+  const lessonTarget = g.tutorial?.target
   const home = nation[country],
     capital = home.capital,
     me = g.countries[country]
   const [panel, open] = useState<Panel>(),
-    [selected, select] = useState(capital),
+    [selected, select] = useState(mission?.istanbul ?? capital),
     [landingId, setLandingId] = useState<number>(),
     [multiple, setMultiple] = useState(false),
+    [officer, inspect] = useState<number>(),
     [squad, setSquad] = useState<number>(),
     [chosen, setChosen] = useState<number[]>([])
   const [target, setTarget] = useState<Aim>(),
@@ -153,16 +179,32 @@ export default function Battle({ game: g, country, room }: Campaign) {
   const [layer, setLayer] = useState<Layer>('political'),
     [layers, pop] = useState(false),
     [menu, options] = useState(false)
-  const [focus, go] = useState<SceneProps['focus']>(),
+  const [focus, go] = useState<SceneProps['focus']>(() =>
+      mission
+        ? missionFocus(mission)
+        : g.scenario
+          ? { x: 83, y: 45, key: 0, zoom: Math.min(innerHeight / 19, innerWidth / 27) }
+          : undefined,
+    ),
     [zoom, scale] = useState<SceneProps['zoom']>(),
     [center, locate] = useState<Point>()
   const [read, seen] = useState(0),
     [guide, teach] = useState(tutorial),
     [settings, setup] = useState(false)
   const walker = useMemo(() => newWalk(capital), [capital])
-  const [walking, setWalking] = useState(true)
-  const finished = !!g.winners?.length || (me.fallen && !g.settlements.some(s => s.loser === country))
-  const blocked = !!(menu || paused || finished || !connected)
+  const [walking, setWalking] = useState(!mission && !g.scenario)
+  const [council, showCouncil] = useState<'team' | 'date'>()
+  const pending = g.history?.pending?.id
+  const invitation = coop?.incoming
+  useEffect(() => {
+    if (pending !== undefined) showCouncil('date')
+  }, [pending])
+  useEffect(() => {
+    if (invitation) showCouncil('team')
+  }, [invitation])
+  const closeCouncil = () => showCouncil(undefined)
+  const finished = !!g.winners?.length || (me.fallen && !g.settlements.some((s) => s.loser === country))
+  const blocked = !!(council || officer !== undefined || menu || paused || finished || !connected)
   const groups = useMemo(() => armyMarkers(g, country), [g.units, country])
   const membership = new Set(chosen)
   // A named command may cover only part of a city's visible stack. Keep the
@@ -174,7 +216,10 @@ export default function Battle({ game: g, country, room }: Campaign) {
   const selectedGroups =
     squad === undefined ? markers : markers.map((row) => row.filter((u) => u.squad === squad))
   const allIds = selectedGroups.flatMap((row) => row.map((u) => u.id))
-  const showDeck = groups.length > 0 && !panel && !target
+  const showDeck =
+    (groups.length > 0 || g.units.some((u) => u.owner === country && u.squad && u.embarked)) &&
+    !panel &&
+    !target
   const hasTroops = troopIds.length > 0 && showDeck
   // Keep the real IDs selected during a frontier deployment, even while
   // awaiting the frame in which one city marker becomes several soldiers.
@@ -214,15 +259,45 @@ export default function Battle({ game: g, country, room }: Campaign) {
   const deals = g.settlements.filter((s) => s.winner === country)
   // Camera panning also rerenders this HUD. Scan the atlas only when the
   // server publishes new provinces or we switch countries.
-  const { count, progress } = useMemo(() => {
+  const count = useMemo(() => {
     const count: Record<string, number> = {}
     for (const r of europa) {
       const id = g.provinces[r.id].owner
       count[id] = (count[id] || 0) + 1
     }
-    const progress = g.provinces.find((x) => x.attacker === country || (x.owner === country && x.attacker))
-    return { count, progress }
-  }, [g.provinces, country])
+    return count
+  }, [g.provinces])
+  const lines = useMemo(() => frontsFor(g.provinces, country), [g.provinces, country])
+  const isolated = useMemo(() => cutOff(g.units, country), [g.units, country])
+  const danger = lines.fronts[0]
+  const [flash, highlight] = useState<{ id: number; units?: number[] }>()
+  useEffect(() => {
+    if (!flash) return
+    const timeout = window.setTimeout(() => highlight(undefined), 3000)
+    return () => window.clearTimeout(timeout)
+  }, [flash])
+  const threats = useRef(new Set<string>())
+  useEffect(() => {
+    const next = new Set<string>()
+    for (const f of lines.fronts) if (f.defense) next.add(f.enemy)
+    if (isolated.size) next.add('cut')
+    if ([...next].some((key) => !threats.current.has(key))) frontChime()
+    threats.current = next
+  }, [lines, isolated])
+  function visit(id: number, units?: number[]) {
+    open(undefined)
+    pop(false)
+    walker.recenter = false
+    setWalking(false)
+    if (units) setLayer('supply')
+    highlight({ id, units })
+    go({ ...regions[id], zoom: Math.min(86, Math.max(42, innerWidth / 17)), key: performance.now() })
+  }
+  // Camera updates must not invalidate the expensive reachable-border search.
+  const visibleIds = useMemo(
+    () => flash?.units ?? (hasTroops ? allIds : ids),
+    [flash, hasTroops, ids, groups, chosen, squad],
+  )
   const names = {
     ...Object.fromEntries(Object.keys(tabs).map((k) => [k, label(k, lang)])),
     news: t('Bildirimler', 'Notifications'),
@@ -246,7 +321,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     if (blocked) return
     // The map is only a camera toggle. Preserve the joystick, keys and active orders.
     if (walking) {
-      go({x:walker.pose.x, y:walker.pose.y, key:performance.now()})
+      go({ x: walker.pose.x, y: walker.pose.y, key: performance.now() })
       walker.recenter = true
     }
     pop(false)
@@ -259,7 +334,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
       const reset = newWalk(capital)
       // The WebGL model holds the same mutable pose across renders.
       Object.assign(walker.pose, reset.pose)
-      Object.assign(walker, reset, {pose: walker.pose, deckHeight: walker.deckHeight})
+      Object.assign(walker, reset, { pose: walker.pose, deckHeight: walker.deckHeight })
     }
   }
   function choose(selection: number[]) {
@@ -267,11 +342,21 @@ export default function Battle({ game: g, country, room }: Campaign) {
     const x = g.units.find((u) => u.id === selection[0])
     if (x) select(x.region)
     setChosen(selection)
+    if (lesson === 0 && selection.length) send({ type: 'tutorial', action: 'select', ids: selection })
   }
   function chooseSquad(id: number, region: number) {
     clear()
     select(region)
     setSquad(id)
+    if (lesson === 0)
+      send({
+        type: 'tutorial',
+        action: 'select',
+        ids: groups
+          .flat()
+          .filter((u) => u.squad === id)
+          .map((u) => u.id),
+      })
   }
   function split(percent: 25 | 50 | 75) {
     if (selectedGroups.length !== 1 || selectedGroups[0].length < 2) return
@@ -282,6 +367,11 @@ export default function Battle({ game: g, country, room }: Campaign) {
     send({ type: 'split', id: troopIds[0], percent })
   }
   function tab(k: Panel) {
+    if (k === 'wars') {
+      pop(false)
+      open(panel === 'wars' ? undefined : 'wars')
+      return
+    }
     clear()
     if (k === panel) return
     if (k === 'chat') seen(chat.at(-1)?.id || 0)
@@ -290,7 +380,11 @@ export default function Battle({ game: g, country, room }: Campaign) {
     open(k)
   }
   function dialog(v: boolean) {
-    if (room.training && paused !== v) socket.emit('pause')
+    if (room.training && paused !== v) {
+      if (local) site?.emit('pause', v)
+      else socket.emit('pause')
+    }
+    confirmDiscard(false)
     options(v)
     setup(false)
   }
@@ -304,6 +398,8 @@ export default function Battle({ game: g, country, room }: Campaign) {
         return
       }
       if (e.key === 'Escape') {
+        if (council) return closeCouncil()
+        if (officer !== undefined && !paused) return inspect(undefined)
         if (document.querySelector('.deck ~ .shade')) {
           ;(document.querySelector('.deck ~ .shade header button') as HTMLButtonElement)?.click()
           return
@@ -314,7 +410,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [menu, paused, capital, walking, blocked])
+  }, [menu, paused, capital, walking, blocked, officer, council])
   const members = squad === undefined ? undefined : allIds
   function squadOrder(id: number, action: 'guard' | 'attack', border?: string) {
     // Dispatch from the clicked card's soldiers, even if another commander
@@ -322,6 +418,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
     const units = g.units.filter((u) => u.owner === country && u.squad === id && landBall(u))
     if (!units.length) return
     chooseSquad(id, units[0].region)
+    if (action === 'attack' && lesson === 6) border = lessonTarget
     if (action === 'attack' && !war.some((pair) => !border || pair.includes(border))) {
       toast(t('Önce savaş ilan et', 'Declare war first'))
       return
@@ -365,13 +462,19 @@ export default function Battle({ game: g, country, room }: Campaign) {
       setChosen(hasTroops ? allIds : groups.flatMap((row) => row.map((unit) => unit.id)))
     }
     const border =
-      squad !== undefined && (a === 'attack' || a === 'advance') && region === undefined
-        ? me.squadOrders?.[squad]?.border
-        : undefined
+      lesson === 6 && a === 'attack' && region === undefined
+        ? lessonTarget
+        : squad !== undefined && (a === 'attack' || a === 'advance') && region === undefined
+          ? me.squadOrders?.[squad]?.border
+          : undefined
     send({
       type: 'balls',
       ids: columnIds(hasTroops ? selectedGroups : groups),
-      members, squad, order: a, region, border,
+      members,
+      squad,
+      order: a,
+      region,
+      border,
     })
   }
   function point(id: number, border?: string) {
@@ -437,7 +540,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
   }
   function magnify(by: number) {
     if (walking) zoomWalker(walker, 1 / by)
-    else scale({key: performance.now(), by})
+    else scale({ key: performance.now(), by })
   }
   const exit = () => socket.emit('leave')
   const info = () => {
@@ -455,19 +558,17 @@ export default function Battle({ game: g, country, room }: Campaign) {
     ? t('Hedef bölgeyi seç', 'Select a target region')
     : aim === 'attack'
       ? t('Saldırılacak sınırı seç', 'Choose a border to attack')
-    : aim === 'guard'
-      ? t('Sınır seç', 'Choose a border')
-      : aim === 'move'
-        ? t('Gidilecek bölgeyi seç', 'Choose destination')
-        : multiple && hasTroops
-          ? t('Toplara dokunarak seçimi değiştir', 'Tap balls to change selection')
-          : undefined
+      : aim === 'guard'
+        ? t('Sınır seç', 'Choose a border')
+        : aim === 'move'
+          ? t('Gidilecek bölgeyi seç', 'Choose destination')
+          : multiple && hasTroops
+            ? t('Toplara dokunarak seçimi değiştir', 'Tap balls to change selection')
+            : undefined
   const regionDetails = () => (
     <>
       <h3>{provinceLabel(selected) || '#' + (selected + 1)}</h3>
-      {place.city && place.province && place.city !== place.province && (
-        <small>{place.province}</small>
-      )}
+      {place.city && place.province && place.city !== place.province && <small>{place.province}</small>}
       <div>
         {p.owner && nation[p.owner][lang]} · {label(place.terrain, lang)}
       </div>
@@ -475,7 +576,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
         <div>
           {t('Tahmini düşman', 'Estimated enemy')} ≈ {p.estimated}
           {p.observed !== undefined
-            ? ' · ' + t('Son görüş', 'Last seen') + ' ' + date(p.observed, lang)
+            ? ' · ' + t('Son görüş', 'Last seen') + ' ' + date(p.observed, lang, g.scenario)
             : ''}
         </div>
       )}
@@ -493,36 +594,63 @@ export default function Battle({ game: g, country, room }: Campaign) {
       )}
     </>
   )
-  const training = [
-    [
-      hasTroops,
-      t('Komutan kutusuna veya haritada bir topa dokun.', 'Tap Commander or a ball on the map.'),
-    ],
-    [allIds.length >= 2, t('Tümü ile kara kuvvetlerini seç.', 'Use All to select ground troops.')],
-    [
-      g.commanders.some((x) => x.owner === country && x.border),
-      t('Sınıra dağıt emrini ver ve bir sınır seç.', 'Use Deploy to borders and choose a frontier.'),
-    ],
-    [
-      !!me.queue.length || !!me.stats.produced,
-      t('Üretimden piyade eğit.', 'Train infantry under Production.'),
-    ],
-    [
-      war.length || g.justifications.some((j) => j.from === country),
-      t('Diplomasiden komşuna savaş gerekçesi oluştur.', 'Justify war on a neighbor in Diplomacy.'),
-    ],
-    [war.length, t('Gerekçen hazır olunca savaş ilan et.', 'Declare war when the justification is ready.')],
-    [
-      me.stats.captured,
-      t('Askerlerini seç ve Otomatik saldır emrini ver.', 'Select troops and use Auto attack.'),
-    ],
-  ] as const
-  const [lesson, learn] = useState(0)
-  useEffect(() => {
-    if (tutorial && lesson < training.length && training[lesson][0]) learn(lesson + 1)
-  }, [lesson, g, chosen])
+  const neighbors = useMemo(() => (lesson === 4 ? tutorialNeighbors(g, country) : []), [lesson, g, country])
+  const targetName = lessonTarget && nation[lessonTarget]?.[lang]
+  const instructions = [
+    t(
+      'Alttaki 1. Ordu kartının bayrağına veya bir asker topuna dokun.',
+      'Tap the flag on the first army card or a troop ball.',
+    ),
+    t('Komutan menüsünü aç ve Tümü düğmesine bas.', 'Open Commander and press All.'),
+    t(
+      'Sınıra dağıt kalkanına bas. Tüm sınırlara seçeneğini veya bir sınırı seç.',
+      'Press Deploy to borders, then All borders or a frontier.',
+    ),
+    t(
+      'Üretim menüsünde Piyade seç ve Üretime al düğmesine bas.',
+      'Select Infantry under Production and press Queue production.',
+    ),
+    t(
+      'Diplomasi menüsünde bir komşu seç ve Gerekçe oluştur.',
+      'Choose a neighbor in Diplomacy and press Justify war.',
+    ) +
+      ' ' +
+      neighbors
+        .slice(0, 3)
+        .map((id) => nation[id][lang])
+        .join(' · '),
+    (targetName ?? '') + t(' · Gerekçe hazır olunca Savaş ilan et.', ' · When ready, press Declare war.'),
+    (targetName ?? '') +
+      t(
+        ' · Diplomasi panelini kapat. Ordunu seç ve Otomatik saldır kılıcına bas.',
+        ' · Close Diplomacy. Select your army and press Auto attack.',
+      ),
+  ]
+  const hint =
+    lesson !== undefined &&
+    (guide ? (
+      <button className="lessonTip" onClick={() => teach(false)}>
+        <GraduationCap />
+        {lesson < instructions.length
+          ? lesson + 1 + '/7 · ' + instructions[lesson]
+          : t('Eğitim tamamlandı', 'Training complete')}
+        <X />
+      </button>
+    ) : (
+      <button className="lessonTip" onClick={() => teach(true)}>
+        <GraduationCap />
+        {t('Eğitim', 'Training')}
+      </button>
+    ))
   return (
-    <main className={'battle ' + (walking ? 'following ' : '') + (panel ? (right ? 'hasPanel rightPanel ' : 'hasPanel ') : '') + (showDeck ? 'hasDeck ' : '')}>
+    <main
+      className={
+        'battle ' +
+        (walking ? 'following ' : '') +
+        (panel ? (right ? 'hasPanel rightPanel ' : 'hasPanel ') : '') +
+        (showDeck ? 'hasDeck ' : '')
+      }
+    >
       <Scene
         game={g}
         mode="play"
@@ -535,8 +663,8 @@ export default function Battle({ game: g, country, room }: Campaign) {
         country={country}
         layer={layer}
         pickingRegion={aim === 'move' || !!target}
-        unitIds={hasTroops ? allIds : ids}
-        selected={walking ? undefined : selected}
+        unitIds={visibleIds}
+        selected={walking ? undefined : (flash?.id ?? selected)}
         onRegion={point}
         onUnit={unit}
         onCommander={() => {}}
@@ -550,7 +678,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
           <Flag id={country} />
           <span>{home[lang]}</span>
         </button>
-        <div title={t('Para ve günlük gelir', 'Treasury and daily income')}>
+        <div title={t('Para ve 10 saniyelik gelir', 'Treasury and income per 10 seconds')}>
           <Coins />
           {me.money}
           <small>+{me.income}</small>
@@ -567,10 +695,22 @@ export default function Battle({ game: g, country, room }: Campaign) {
           <Globe2 />
           {(((count[country] || 0) / europa.length) * 100).toFixed(1)}%
         </div>
-        <div className="day">
-          <CalendarDays />
-          {date(g.elapsed, lang)}
-        </div>
+        {mission || tutorial ? (
+          <div className="day">
+            <CalendarDays />
+            {date(g.elapsed, lang)}
+          </div>
+        ) : (
+          <button
+            className="day"
+            title={t('Sefer takvimi', 'Campaign calendar')}
+            onClick={() => showCouncil('date')}
+          >
+            <CalendarDays />
+            {date(g.elapsed, lang, g.scenario)}
+            {pending !== undefined && <i>!</i>}
+          </button>
+        )}
         {!room.training && (
           <button className="roomCode" onClick={info} title={t('Davet kodunu kopyala', 'Copy invite code')}>
             {room.code}
@@ -585,9 +725,10 @@ export default function Battle({ game: g, country, room }: Campaign) {
           </Icon>
         </div>
       </header>
-      {!blocked && (
-        <WalkControls walk={walker} map={!walking} lang={lang} game={g} />
+      {coop && !room.training && (!panel || !(panel in tools)) && !finished && (
+        <Partners coop={coop} country={country} open={() => showCouncil('team')} />
       )}
+      {!blocked && <WalkControls walk={walker} map={!walking} lang={lang} game={g} />}
       <nav className="rail glass">
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map((k) => {
           const Glyph = tabs[k]
@@ -643,9 +784,11 @@ export default function Battle({ game: g, country, room }: Campaign) {
             <Plus />
           </Icon>
         </div>
-        {!walking && <div className="mini glass">
-          <Minimap game={g} country={country} center={center} onFocus={focusPoint} />
-        </div>}
+        {!walking && (
+          <div className="mini glass">
+            <Minimap game={g} country={country} center={center} onFocus={focusPoint} />
+          </div>
+        )}
         {layers && (
           <div className="modes glass stack">
             {views.map((v) => (
@@ -665,24 +808,14 @@ export default function Battle({ game: g, country, room }: Campaign) {
       </div>
       {!panel && !menu && (
         <div className="ticker">
-          {guide && (
-            <button onClick={() => teach(false)}>
-              <GraduationCap />
-              {lesson < training.length
-                ? lesson + 1 + '/7 · ' + training[lesson][1]
-                : t('Eğitim tamamlandı', 'Training complete')}
-              <X />
-            </button>
-          )}
-          {!guide && tutorial && (
-            <button onClick={() => teach(true)}>
-              <GraduationCap />
-              {t('Eğitim', 'Training')}
-            </button>
-          )}
+          {mission && !finished && <MissionHUD game={g} lang={lang} />}
+          {hint}
           {instruction && (
             <div className="aimOrders">
-              <button className="gold" onClick={aim === 'guard' || aim === 'attack' ? () => setAim(undefined) : clear}>
+              <button
+                className="gold"
+                onClick={aim === 'guard' || aim === 'attack' ? () => setAim(undefined) : clear}
+              >
                 {instruction}
                 <X />
               </button>
@@ -710,11 +843,28 @@ export default function Battle({ game: g, country, room }: Campaign) {
               {Math.ceil(config.victory - g.victory.held)}s
             </b>
           )}
-          {progress && (
-            <b>
-              {progress.owner === country ? t('Kuşatma', 'Under attack') : t('İşgal', 'Capturing')} ·{' '}
-              {Math.floor(progress.capture || 0)}%
+          {flash && !walking && (
+            <b className="frontFocus" data-region={flash.id}>
+              {provinceLabel(flash.id) || '#' + (flash.id + 1)}
             </b>
+          )}
+          {!instruction && !flash && (danger || isolated.size > 0) && (
+            <button className="frontAlert" onClick={() => tab('wars')}>
+              <Swords size={15} />
+              {danger
+                ? (provinceLabel(danger.ids[0]) || '#' + (danger.ids[0] + 1)) +
+                  ' · ' +
+                  (danger.defense ? t('Savunma', 'Defense') : t('İşgal', 'Occupation')) +
+                  ' ' +
+                  Math.floor(g.provinces[danger.ids[0]].capture!) +
+                  '%'
+                : null}
+              {isolated.size > 0 && (
+                <span>
+                  {t('İkmalsiz', 'Cut off')} · {isolated.size}
+                </span>
+              )}
+            </button>
           )}
           {incoming > 0 && (
             <button onClick={() => tab('diplomacy')}>
@@ -730,15 +880,30 @@ export default function Battle({ game: g, country, room }: Campaign) {
         <aside className={'panel glass ' + (right ? 'right' : '')}>
           <header>
             <h2>{names[panel]}</h2>
-            <Icon label={t('Kapat', 'Close')} click={clear}>
+            <Icon label={t('Kapat', 'Close')} click={panel === 'wars' ? () => open(undefined) : clear}>
               <X />
             </Icon>
           </header>
+          {mission && !finished && <MissionHUD game={g} lang={lang} compact />}
+          {hint}
           <div className="content stack" key={panel === 'diplomacy' ? p.owner : panel}>
             {panel === 'army' ? (
               <Army {...common} groups={groups} choose={choose} />
             ) : panel === 'diplomacy' ? (
-              <Diplomacy {...common}>{p.owner === country && regionDetails()}</Diplomacy>
+              mission ? (
+                <>
+                  <strong>{t('Trakya Hattı · Kurgusal görev', 'Thrace Line · Fictional mission')}</strong>
+                  <p className="note">
+                    {t(
+                      'Türkiye ile Bulgaristan karşı karşıya. Diğer ülkeler tarafsız. Bu görevde diplomasi kapalı.',
+                      'Türkiye faces Bulgaria. Other countries remain neutral. Diplomacy is locked for this mission.',
+                    )}
+                  </p>
+                  {regionDetails()}
+                </>
+              ) : (
+                <Diplomacy {...common}>{p.owner === country && regionDetails()}</Diplomacy>
+              )
             ) : panel === 'air' || panel === 'navy' ? (
               <Forces
                 {...common}
@@ -762,7 +927,7 @@ export default function Battle({ game: g, country, room }: Campaign) {
                 {g.events.length ? (
                   g.events.slice(0, 35).map((e) => (
                     <p key={e.id}>
-                      <small>{date(e.time, lang)}　</small>
+                      <small>{date(e.time, lang, g.scenario)}　</small>
                       {e[lang]}
                     </p>
                   ))
@@ -771,26 +936,15 @@ export default function Battle({ game: g, country, room }: Campaign) {
                 )}
               </>
             ) : panel === 'wars' ? (
-              <>
-                {!g.wars.length && <span>{t('Dünya barışta.', 'The world is at peace.')}</span>}
-                {g.wars.map(([a, b]) => (
-                  <button
-                    key={a + b}
-                    onClick={() => {
-                      const target = a === country ? b : a
-                      select(nation[target].capital)
-                      focusRegion(nation[target].capital)
-                      open('diplomacy')
-                    }}
-                  >
-                    <Flag id={a} />
-                    {nation[a][lang]}
-                    <Swords />
-                    <Flag id={b} />
-                    {nation[b][lang]}
-                  </button>
-                ))}
-              </>
+              <FrontPanel
+                game={g}
+                {...{ lang, country, lines, isolated, visit }}
+                diplomacy={(target) => {
+                  select(nation[target].capital)
+                  focusRegion(nation[target].capital)
+                  open('diplomacy')
+                }}
+              />
             ) : panel === 'rank' ? (
               <>
                 <span className="note">
@@ -821,6 +975,8 @@ export default function Battle({ game: g, country, room }: Campaign) {
         <CommandDeck
           {...common}
           framing={walker}
+          inspect={inspect}
+          visit={visit}
           groups={groups}
           selectedGroups={selectedGroups}
           pickBall={pickBall}
@@ -859,11 +1015,29 @@ export default function Battle({ game: g, country, room }: Campaign) {
             setAim(undefined)
             setMultiple(!multiple)
           }}
-          all={() => choose(groups.map((row) => row[0].id))}
+          all={() => {
+            choose(groups.map((row) => row[0].id))
+            if (lesson === 1) send({ type: 'tutorial', action: 'all', ids: groups.flat().map((u) => u.id) })
+          }}
         />
       )}
-      {(menu || paused) && !g.winners && (
-        <Dialog title={settings ? t('Ayarlar', 'Settings') : room.name} close={() => dialog(false)}>
+      {!finished && !menu && !paused && council === 'team' && coop && (
+        <TeamDialog coop={coop} country={country} game={g} close={closeCouncil} />
+      )}
+      {!finished && !menu && !paused && council === 'date' && <Calendar g={g} close={closeCouncil} />}
+      {officer !== undefined && !menu && !paused && !finished && (
+        <Officer game={g} country={country} lang={lang} id={officer} close={() => inspect(undefined)} />
+      )}
+      {local && !menu && !paused && (saveError || temporary) && (
+        <button className="storageNotice" onClick={() => dialog(true)}>
+          {t('Kayıt yapılamadı · Seçenekler', 'Could not save · Options')}
+        </button>
+      )}
+      {(menu || paused) && !finished && (
+        <Dialog
+          title={settings ? t('Ayarlar', 'Settings') : mission ? t('Trakya Hattı', 'Thrace Line') : room.name}
+          close={() => dialog(false)}
+        >
           {settings ? (
             <>
               <SettingsView />
@@ -897,19 +1071,41 @@ export default function Battle({ game: g, country, room }: Campaign) {
                 <Play />
                 {t('Devam et', 'Resume')}
               </button>
-              <CountrySwitch />
+              {local && (
+                <div className="saveStatus" role="status">
+                  {saving
+                    ? t('Kaydediliyor…', 'Saving…')
+                    : saveError || temporary
+                      ? t(
+                          'Kalıcı kayıt yapılamadı. Maç açık kaldı.',
+                          'Could not save to this device. Your game is still open.',
+                        )
+                      : saved
+                        ? t('Kaydedildi', 'Saved') + ' · ' + new Date(saved).toLocaleTimeString(lang)
+                        : null}
+                  {saveError && !saving && (
+                    <button onClick={() => site?.emit('save')}>{t('Yeniden dene', 'Retry')}</button>
+                  )}
+                </div>
+              )}
+              {!tutorial && !mission && !(local && g.scenario) && <CountrySwitch />}
               <button onClick={() => setup(true)}>{t('Ayarlar', 'Settings')}</button>
-              <button onClick={exit} className="danger">
+              <button disabled={local && saving} onClick={exit} className="danger">
                 <LogOut />
-                {t('Ana menüye dön', 'Leave for main menu')}
+                {local ? t('Kaydet ve çık', 'Save and exit') : t('Ana menüye dön', 'Leave for main menu')}
               </button>
+              {local && (saveError || temporary) && !saving && (
+                <button onClick={() => (discard ? site?.emit('discard') : confirmDiscard(true))}>
+                  {discard
+                    ? t('Son değişiklikleri kaybetmeyi onayla', 'Confirm losing unsaved progress')
+                    : t('Kaydetmeden çık', 'Exit without saving')}
+                </button>
+              )}
             </>
           )}
         </Dialog>
       )}
-      {finished && (
-        <Report game={g} country={country} lang={lang} exit={exit} />
-      )}
+      {finished && <Report game={g} country={country} lang={lang} exit={exit} />}
       {!connected && <div className="shade">{t('Yeniden bağlanılıyor…', 'Reconnecting…')}</div>}
     </main>
   )

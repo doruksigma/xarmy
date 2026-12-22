@@ -62,7 +62,15 @@ function makePaper() {
     pixels[4 * i] = 255 * (0.5 + field[i] * 0.9)
     pixels[4 * i + 1] = random() * 255
     pixels[4 * i + 2] = Math.min(255, Math.max(0, 128 + 3000 * slope))
-    pixels[4 * i + 3] = 255
+    // Pack a seamless patchwork of narrow fields in the spare alpha channel.
+    // Its mip chain also filters the hedgerows when the camera pulls back.
+    const x = i % size
+    const y = i >> 8
+    const row = y >> 5
+    const strip = (x + 11 * row) & 255
+    const patch = field[row * 4608 + (strip >> 4) * 15]
+    const ridge = (y & 31) === 0 || (strip & 15) === 0
+    pixels[4 * i + 3] = Math.max(0, Math.min(255, 130 + patch * 280 + (ridge ? -44 : 3)))
   }
   const tex = new DataTexture(pixels, size, size)
   tex.wrapS = tex.wrapT = RepeatWrapping
@@ -84,6 +92,7 @@ export function useSurface(quality: number, menu: boolean) {
       span: { value: new Vector2(width, height) },
       fogRange: { value: new Vector2(7, 35) },
       pixel: { value: 0.1 },
+      strokeFloor: { value: 0 },
       reliefMap: { value: null as Texture | null },
       coastMap: { value: null as Texture | null },
       reliefReady: { value: 0 },
@@ -120,11 +129,17 @@ export function useSurface(quality: number, menu: boolean) {
   }, [uniforms, detailed])
   useEffect(() => () => uniforms.paper.value.dispose(), [uniforms])
   const still = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), [])
-  useFrame(({ clock, camera, scene, size }) => {
+  useFrame(({ clock, camera, scene, size, gl }) => {
     const zoom = Math.max(0.1, pixelsPerUnit(camera, size.height))
     const { fog } = scene
     if (fog instanceof Fog) uniforms.fogRange.value.set(fog.near, fog.far)
     else uniforms.fogRange.value.set(7, 35)
+    // No MSAA in the two mobile tiers. A thin edge should fade in
+    // opacity before it can drop below one pixel on the actual buffer.
+    uniforms.strokeFloor.value =
+      quality < 2
+        ? 1.65 / Math.max(1, size.height * gl.getPixelRatio() * camera.projectionMatrix.elements[5] * 0.5)
+        : 0
     uniforms.pixel.value =
       camera instanceof PerspectiveCamera ? Math.min(0.65, Math.max(0.023, 0.77 / zoom)) : 0.77 / zoom + 0.023
     uniforms.drift.value = still.matches ? 0 : clock.elapsedTime
@@ -160,8 +175,8 @@ export const surfaceCommon = `
     vec2 wind = vec2(drift * .0016, drift * .0007);
     float clouds = texture2D(paper, p / 47. - wind).r;
     float sun = smoothstep(.28, .67, clouds + .09 * clip.y);
-    vec3 shade = vec3(.71,.795,.91);
-    vec3 light = vec3(1.19,1.115,1.015);
+    vec3 shade = vec3(.69,.795,.96);
+    vec3 light = vec3(1.23,1.13,1.015);
     col *= mix(shade, light, sun);
     // Small shafts of warm, raking light and a cool horizon on the title.
     float haze = page * smoothstep(.12,1.,clip.y);
@@ -180,31 +195,35 @@ export const terrainFragment =
   uniform float reliefReady;
   void main() {
     float hill = texture2D(reliefMap, atlasUV(vPoint)).r - .808;
-    float shore = 1. - smoothstep(.0, .09, coastDistance(vPoint));
-    vec3 grain = texture2D(paper, vPoint / 6.).rgb - .5;
+    float shore = 1. - smoothstep(.0, .074, coastDistance(vPoint));
+    vec2 fieldUV = mat2(.91,.41,-.41,.91)*vPoint;
+    vec4 fibre = texture2D(paper, fieldUV / 6.) - .5;
+    vec3 grain = fibre.rgb;
     // Ease the atlas relief into finer grain at eye level.
     float nearGround = (1. - smoothstep(7., 16., 1. / gl_FragCoord.w)) * float(!isOrthographic);
-    float hills = clamp(hill * 1.95, -.42, .39) * reliefReady * (1. - .61 * nearGround);
+    float hills = clamp(hill * 1.67, -.39, .35) * reliefReady * (1. - .58 * nearGround);
     if (detailLevel > 0. && nearGround > 0.) {
       grain += nearGround * (texture2D(paper, vPoint * .81).rgb - .5);
     }
-    float flecks = dot(grain,vec3(.31,.118,.08)) * (.42 + .58 * detailLevel);
+    float fields = fibre.a * smoothstep(-.19, .13, grain.r) * detailLevel;
+    float flecks = dot(grain,vec3(.24,.081,.07)) * (.42 + .58 * detailLevel) + fields*.35;
     vec3 col = vTint * (1. + hills + flecks);
     if (nearGround > 0.) {
       // At ground level there are ribbons of grass and stubble beneath
       // each country's ink. Keep the same political colours at a distance.
-      vec2 fieldUV = mat2(.91,.41,-.41,.91)*vPoint;
       float pasture = smoothstep(.27,.72, texture2D(paper, fieldUV/8.).r + grain.r*.24);
-      vec3 earth = mix(vec3(.093,.228,.071), vec3(.59,.465,.136), pasture);
+      vec3 earth = mix(vec3(.068,.202,.085), vec3(.60,.495,.14), pasture);
       float tone = dot(vTint,vec3(.3,.55,.15));
       earth *= (1.+grain.r*.68+grain.g*.32) * (.55+tone);
-      col = mix(col,earth,nearGround*.40);
+      col = mix(col,earth,nearGround*.53);
       if(detailLevel>0.) {
-        float blade = texture2D(paper, fieldUV*vec2(.67, .19)).g;
-        col += (.5 - blade) * nearGround * .084;
+        vec4 furrow = texture2D(paper, fieldUV*vec2(.67, .19));
+        float row = .5 - furrow.g + .72 * (furrow.a - .5);
+        col *= 1. + row * nearGround * .24;
       }
     }
-    col += vec3(.078,.052,.017) * shore;
+    col = mix(col, vec3(.81,.66,.36), .24 * shore);
+    col += fields * vec3(.034,.046,-.012);
     col += max(0.,hills) * vec3(.125,.109,.072);
     col = daylight(col, vPoint, vClip);
     gl_FragColor = vec4(col, 1.);

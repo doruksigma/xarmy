@@ -6,7 +6,7 @@ import { config, stats } from './balance'
 import type { Game, Unit } from './contract'
 import { birth } from './economy'
 import { localBattles } from './scene/battles'
-import { createGame } from './engine'
+import { command, createGame } from './engine'
 import { landDamage, resupply } from './ground-combat'
 import { contains, dist, landPath } from './ground-routes'
 
@@ -149,7 +149,9 @@ test('a neutral guard cannot attack until war and occupation takes time, updates
   assert.equal(g.provinces[id].owner, country)
   assert.equal(g.countries[neighbor].queue.length, 0)
   assert.ok(g.countries[country].stats.captured >= 1)
-  assert.ok(c.xp > 0)
+  const squad = member(g).squad!
+  assert.ok(g.countries[country].squadProgress![squad].xp > 0)
+  assert.equal(c.xp, 0, 'temporary route cannot keep a second copy of the capture award')
   assert.notEqual(c.target, front(game()))
 })
 
@@ -164,6 +166,8 @@ test('defenders block capture, battle earns spendable levels, skill points canno
   place(attacker, regions[region].x)
   place(victim, regions[region].x + 0.3)
   g.wars.push([country, neighbor])
+  // A legacy officer with no squad still uses the old skill command.
+  assert.equal(command(g, country, { type: 'disband', id: attacker.squad! }), null)
   c.xp = 99
   assert.equal(armyAction(g, country, { type: 'order', order: 'defend', id: c.id }), null)
   seconds(g, 1)

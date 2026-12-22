@@ -304,3 +304,10 @@ export function audioGame(game: Game, country: string) {
     if (t < nextPlane && t < nextTread) break
   }
 }
+
+export function frontChime() {
+  if (!allowed() || mode !== 'game') return
+  const t = ctx!.currentTime
+  brass(effects,t,62,0.1,0.3)
+  brass(effects,t+0.16,57,0.13,0.45)
+}

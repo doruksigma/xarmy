@@ -1,0 +1,104 @@
+.battle .coopButton {
+  position: absolute;
+  top: var(--top);
+  right: calc(var(--tools) + var(--gap) + 10px);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 35px;
+  padding: 6px 10px;
+  font: 600 14px/1.16 var(--body, sans-serif);
+  border: 1px solid #a9bdcd52;
+  background: #102436ec;
+}
+.coopButton span {
+  display: grid;
+  gap: 3px;
+  text-align: left;
+  min-width: 0;
+}
+.coopButton b {
+  max-width: 21vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.coopButton small,
+.coopButton svg,
+.calendarDate,
+.calendarEntry small,
+.hud .day svg {
+  color: var(--gold);
+}
+.coopButton .away {
+  opacity: 0.55;
+}
+.playerRow span {
+  display: grid;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.playerRow small {
+  color: var(--muted);
+}
+.playerRow button {
+  min-width: fit-content;
+}
+.calendarEntry {
+  border-left: 2px solid #b39250;
+  background: #d5eaff0a;
+  padding: 8px 12px;
+  line-height: 1.45;
+}
+.calendarEntry summary {
+  cursor: pointer;
+}
+.calendarEntry small {
+  display: block;
+}
+.crisis p {
+  margin: 0;
+  line-height: 1.5;
+}
+.battle .hud button.day {
+  min-height: 32px;
+  font-family: inherit;
+  color: #fff;
+}
+.battle .hud button.day:has(i) {
+  color: #ffd278;
+  outline: 1px solid currentColor;
+}
+@media (max-height: 500px), (max-width: 750px) {
+  .battle .coopButton {
+    padding: 4px 6px;
+    line-height: 1;
+    font-size: 12px;
+    min-height: 29px;
+    gap: 5px;
+  }
+  .battle .coopButton b {
+    max-width: 19vw;
+  }
+  .battle .hud button.day {
+    min-height: 22px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 840px) {
+  .battle:has(.coopButton) .walkBar {
+    left: calc(var(--gap) + var(--rail) + 8px);
+    max-width: calc(54% - var(--rail) - var(--gap) - 10px);
+    transform: none;
+  }
+}
+@media (max-width: 530px) {
+  .battle:has(.coopButton) .walkPlace {
+    display: none;
+  }
+  .coopButton small {
+    display: none;
+  }
+  .battle .coopButton b {
+    max-width: 31vw;
+  }
+}

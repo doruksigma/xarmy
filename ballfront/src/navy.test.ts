@@ -24,7 +24,7 @@ function run(g: Game, seconds: number, withArmy = false) {
 const berlin = nation.germany.capital
 const warsaw = nation.poland.capital
 
-test('air operations validate ownership, role, range, base, hostilities and return after a single strike', () => {
+test('air operations validate ownership, role, range, base, hostilities and no direct hits on troops', () => {
   const g = match()
   const bomber = birth(g, 'germany', berlin, 'bomber')
   const other = birth(g, 'poland', warsaw, 'fighter')
@@ -34,6 +34,7 @@ test('air operations validate ownership, role, range, base, hostilities and retu
   assert.ok(navyAction(g, 'germany', cmd))
   g.wars.push(['germany', 'poland'], ['germany', 'iceland'])
   assert.ok(navyAction(g, 'germany', { ...cmd, region: nation.iceland.capital }))
+  assert.ok(navyAction(g, 'germany', { ...cmd, region: seaSpawn(port('germany', 'Hamburg'))! }))
   assert.ok(navyAction(g, 'germany', { ...cmd, ids: [bomber.id, other.id] }))
   assert.ok(navyAction(g, 'germany', { ...cmd, mission: 'escort' }))
   assert.equal(bomber.mission, undefined)
@@ -46,8 +47,8 @@ test('air operations validate ownership, role, range, base, hostilities and retu
   assert.ok(bomber.x > regions[berlin].x && bomber.x < regions[warsaw].x)
   assert.equal(infantry.hp, 100)
   run(g, 25)
-  assert.equal(g.shots.length, 1)
-  assert.ok(infantry.hp > 0 && infantry.hp < 100)
+  assert.equal(g.shots.length, 0)
+  assert.equal(infantry.hp, 100)
   assert.equal(bomber.mission, undefined)
   assert.equal(bomber.region, berlin)
   assert.equal(bomber.x, regions[berlin].x)
@@ -205,37 +206,58 @@ test('fog strips private orders and resources and keeps a stale observation, nev
 })
 
 const poznan = port('poland', 'Poznań')
-test('player aircraft automatically strike visible hostiles and escort, then return on cooldown', () => {
-  const g = match()
-  g.players.germany = 'Hanna'
-  const bomber = birth(g, 'germany', berlin, 'bomber')
-  const fighter = birth(g, 'germany', berlin, 'fighter')
-  const victim = birth(g, 'poland', poznan, 'infantry')
-  const neutral = birth(g, 'france', berlin, 'infantry')
-  const ship = birth(g, 'germany', port('germany', 'Hamburg'), 'destroyer')
-  run(g, 2)
-  assert.equal(bomber.mission, undefined)
-  g.wars.push(['poland', 'germany'])
-  run(g, 1)
-  assert.equal(bomber.target, poznan)
-  assert.equal(bomber.mission, 'bomb')
-  assert.equal(fighter.target, poznan)
-  assert.equal(fighter.mission, 'escort')
-  assert.equal(ship.target, undefined)
-  run(g, 5)
-  assert.equal(g.shots.filter((s) => s.kind === 'bomber').length, 1)
-  assert.ok(victim.hp < 100)
-  assert.equal(neutral.hp, 100)
-  assert.equal(bomber.region, berlin)
-  assert.ok(bomber.cooldown > 0 && !bomber.mission)
-  run(g, 5)
-  assert.equal(bomber.mission, 'bomb')
-  g.wars = []
-  const hp = victim.hp
-  run(g, 15)
-  assert.equal(victim.hp, hp)
-  assert.equal(bomber.mission, undefined)
-  assert.equal(fighter.mission, undefined)
+test('player and AI bombers only support real ground fire; a visible enemy or factory is insufficient', () => {
+  for (const human of [true, false]) {
+    const g = match()
+    if (human) g.players.germany = 'Hanna'
+    const bomber = birth(g, 'germany', berlin, 'bomber')
+    g.wars.push(['poland', 'germany'])
+    if (!human) {
+      aiNavy(g, 'germany')
+      assert.equal(bomber.mission, undefined, 'no fallback factory raid')
+    }
+    const victim = birth(g, 'poland', poznan, 'infantry')
+    victim.cooldown = 99
+    if (!human) aiNavy(g, 'germany')
+    run(g, 5, true)
+    assert.equal(bomber.mission, undefined)
+    assert.equal(victim.hp, 100)
+    assert.equal(g.provinces[warsaw].build.factory, 1)
+    const gunner = birth(g, 'germany', poznan, 'infantry')
+    const fighter = birth(g, 'germany', berlin, 'fighter')
+    gunner.cooldown = 1.5
+    run(g, 1, true)
+    assert.equal(bomber.mission, undefined)
+    run(g, 1, true)
+    assert.equal(bomber.target, poznan)
+    assert.equal(bomber.mission, 'bomb')
+    if (!human) aiNavy(g, 'germany')
+    assert.equal(fighter.target, poznan)
+    assert.equal(fighter.mission, 'escort')
+    assert.ok(victim.hp < 100)
+    const hp = victim.hp
+    run(g, 4)
+    assert.equal(bomber.region, poznan)
+    assert.equal(victim.hp, hp)
+    // Compare identical saved battles with and without an aircraft on station.
+    const damage = (count: number) => {
+      const world: Game = JSON.parse(JSON.stringify(g))
+      if (!count) world.units = world.units.filter((u) => u.id !== bomber.id)
+      if (count === 2) world.units.push({ ...bomber, id: world.nextId++ })
+      world.units.find((u) => u.id === gunner.id)!.cooldown = 0
+      run(world, 0.2, true)
+      assert.ok(world.shots.every((s) => s.kind === 'infantry'))
+      return hp - world.units.find((u) => u.id === victim.id)!.hp
+    }
+    assert.ok(damage(1) > damage(0))
+    assert.equal(damage(2), damage(1))
+    g.wars = []
+    run(g, 15, true)
+    assert.equal(victim.hp, hp)
+    assert.equal(bomber.region, berlin)
+    assert.equal(bomber.mission, undefined)
+    assert.equal(fighter.mission, undefined)
+  }
 })
 
 test('automatic player sorties respect fog, range, field ownership and country opt-out across saves', () => {
@@ -247,26 +269,27 @@ test('automatic player sorties respect fog, range, field ownership and country o
   birth(g, 'germany', distant, 'infantry')
   birth(g, 'iceland', distant, 'tank')
   birth(g, 'poland', warsaw, 'artillery')
-  run(g, 2)
+  run(g, 2, true)
   assert.equal(bomber.mission, undefined)
   assert.equal(command(g, 'germany', { type: 'autoAir', enabled: false }), null)
   birth(g, 'poland', poznan, 'tank')
+  birth(g, 'germany', poznan, 'infantry')
   assert.equal(visionFor(g, 'poland').countries.germany.autoAir, undefined)
   const restored: Game = JSON.parse(JSON.stringify(g))
   const plane = restored.units.find((u) => u.id === bomber.id)!
-  run(restored, 3)
+  run(restored, 3, true)
   assert.equal(plane.mission, undefined)
   assert.equal(command(restored, 'germany', { type: 'autoAir', enabled: true }), null)
   plane.cooldown = 1.5
-  run(restored, 1)
+  run(restored, 1, true)
   assert.equal(plane.mission, undefined)
-  run(restored, 1)
+  run(restored, 3, true)
   assert.equal(plane.target, poznan)
   assert.equal(command(restored, 'germany', { type: 'autoAir', enabled: false }), null)
   assert.equal(plane.mission, 'bomb')
   run(restored, 18)
   assert.equal(plane.mission, undefined)
-  assert.equal(restored.shots.length, 1)
+  assert.ok(restored.shots.length > 0 && restored.shots.every((s) => s.kind !== 'bomber'))
   delete g.provinces[berlin].build.airfield
   command(g, 'germany', { type: 'autoAir', enabled: true })
   run(g, 1)

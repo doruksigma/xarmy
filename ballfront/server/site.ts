@@ -12,6 +12,7 @@ import type { Chat, Player, RoomInfo } from '../src/protocol'
 import { pack, type Reply } from '../src/site-protocol'
 import { action, admission, message, name, filter } from './schema'
 import { transact } from './site-storage'
+import { cooperate, member, presence, roster, type Member } from './coop'
 
 // Serverless transport for the Next site. A room advances to server time inside
 // one versioned transaction, regardless of the number or speed of clients.
@@ -21,6 +22,7 @@ const envelope = z.strictObject({
   name: z.string().max(28),
   op: z.enum([
     'join',
+    'coop',
     'switch',
     'sync',
     'resume',
@@ -45,9 +47,8 @@ const envelope = z.strictObject({
   data: z.unknown().optional(),
 })
 type Input = z.infer<typeof envelope>
-type Seat = {
+type Seat = Member & {
   user: string
-  name: string
   seen: number
   sent: number
   requests: string[]
@@ -76,20 +77,25 @@ const lifetime = 180
 const year = 365 * 86400
 const fail = (notice: string): Reply => ({ notice })
 const invalid = () => fail('Geçersiz istek')
-const info = (r: Room): RoomInfo => ({
-  code: r.code,
-  name: r.name,
-  private: r.private,
-  locked: !!r.lock,
-  training: false,
-  count: Object.keys(r.game.players).length,
-  elapsed: r.game.elapsed,
-  difficulty: r.game.difficulty,
-  free:
-    r.game.winners || Object.keys(r.seats).length >= config.players
-      ? []
-      : nations.map((n) => n.id).filter((id) => !r.seats[id] && !r.game.countries[id].fallen),
-})
+const info = (r: Room): RoomInfo => {
+  const seats = Object.values(r.seats)
+  const taken = new Set(seats.map((s) => s.country))
+  return {
+    scenario: r.game.scenario,
+    code: r.code,
+    name: r.name,
+    private: r.private,
+    locked: !!r.lock,
+    training: false,
+    count: seats.filter((s) => !s.away).length,
+    elapsed: r.game.elapsed,
+    difficulty: r.game.difficulty,
+    free:
+      r.game.winners || seats.length >= config.players
+        ? []
+        : nations.map((n) => n.id).filter((id) => !taken.has(id) && !r.game.countries[id].fallen),
+  }
+}
 function list(room?: RoomInfo) {
   return transact<Record<string, Listing>, RoomInfo[]>('lobby', lifetime, (rooms = {}) => {
     const now = Date.now()
@@ -138,9 +144,10 @@ async function profile(
 
 function advance(r: Room, now: number) {
   for (const [id, s] of Object.entries(r.seats)) {
-    if (now - s.seen > 15000) delete r.game.players[id]
+    s.away = now - s.seen > 15000 || undefined
     if (now - s.seen > 120000) delete r.seats[id]
   }
+  presence(r.game, Object.values(r.seats), now)
   if (!Object.keys(r.game.players).length || r.game.winners) {
     r.clock = now
     return
@@ -161,54 +168,65 @@ type Change = {
 function handle(r: Room, input: Input, user: string, nick: string, now: number, joining?: string): Change {
   const op = input.op
   const denied = (notice: string) => ({ reply: fail(notice) })
-  const current = Object.keys(r.seats).find((c) => r.seats[c].user === user)
-  const prior = current && r.seats[current]
+  let seat = Object.values(r.seats).find((s) => s.user === user)
   const g = r.game
   if (op === 'switch') {
     if (typeof input.data !== 'string' || !Object.hasOwn(g.countries, input.data))
       return denied('Geçersiz ülke')
     joining = input.data
   }
-  // A seat moves in one CAS transaction. Validate the target before releasing
-  // the old country. A delayed request from a replaced tab cannot control it.
-  const retry = op === 'switch' && current === joining && prior && prior.lease === input.rid
-  if (op !== 'join' && (!prior || (prior.lease !== input.lease && !retry))) {
+  // Rotate leases on a country change so an old tab or delayed command
+  // can never control the new army. A retried acceptance is idempotent.
+  const retry = seat?.lease === input.rid && (op === 'switch' || op === 'coop')
+  if (op !== 'join' && (!seat || (seat.lease !== input.lease && !retry))) {
     return { reply: { expired: true } }
   }
-  const id = joining || current
-  if (!id) return { reply: { expired: true } }
   if (joining && !retry) {
     if (g.winners) return denied('Oyun sona erdi')
-    if (g.countries[id].fallen) return denied('Ülke teslim oldu')
-    if (id !== current && (r.seats[id] || (!current && Object.keys(r.seats).length >= config.players)))
+    if (g.countries[joining].fallen) return denied('Ülke teslim oldu')
+    const seats = Object.values(r.seats)
+    const same = seat?.country === joining
+    if ((!same && seats.some((s) => s.country === joining)) || (!seat && seats.length >= config.players))
       return denied('Ülke dolu')
-    if (current && current !== id) {
-      delete r.seats[current]
-      delete g.players[current]
-    }
-    if (id !== current) claimGarrison(r, id)
-    r.seats[id] = {
+    if (!same) claimGarrison(r, joining)
+    if (seat) delete r.seats[seat.id]
+    seat = {
+      ...(same && seat ? seat : member(nick, joining)),
       user,
       name: nick,
       seen: now,
-      sent: prior ? prior.sent : 0,
+      sent: seat?.sent ?? 0,
       requests: [],
-      chatFrom: prior && current === id ? prior.chatFrom : r.msg,
+      chatFrom: same && seat ? seat.chatFrom : r.msg,
       lease: input.lease && op === 'switch' ? input.rid : input.lease,
     }
+    r.seats[seat.id] = seat
   }
-  const seat = r.seats[id]
+  if (!seat) return { reply: { expired: true } }
   const beat = now - seat.seen >= 4000
   if (beat || op !== 'sync') seat.seen = now
-  g.players[id] = seat.name
+  delete seat.away
   if (op === 'leave') {
-    delete r.seats[id]
-    delete g.players[id]
+    delete r.seats[seat.id]
+    presence(g, Object.values(r.seats), now)
     return { reply: { left: true }, write: true, listing: !r.private ? info(r) : undefined }
   }
-  const res: Change = { reply: {} }
+  const members = Object.values(r.seats)
+  presence(g, members, now)
   const replay = seat.requests.includes(input.rid)
-  if (!replay && ['cmd', 'say', 'report'].includes(op)) {
+  if (op === 'coop' && !replay) {
+    const old = seat.country
+    const error = cooperate(g, members, seat, input.data, now)
+    if (error) return denied(error)
+    if (seat.country !== old) {
+      seat.chatFrom = r.msg
+      if (seat.lease) seat.lease = input.rid
+    }
+  }
+  const id = seat.country
+  const chatFrom = seat.chatFrom
+  const res: Change = { reply: {} }
+  if (!replay && ['cmd', 'say', 'report', 'coop'].includes(op)) {
     if (op === 'cmd') {
       const parsed = action.safeParse(input.data)
       if (!parsed.success) return denied('Geçersiz emir')
@@ -221,20 +239,20 @@ function handle(r: Room, input: Input, user: string, nick: string, now: number, 
       if (!msg.success || now - seat.sent < 700) return denied('Biraz bekle')
       seat.sent = now
       const { text, channel } = msg.data
-      const audience = Object.entries(r.seats)
+      const audience = members
         .filter(
-          ([c]) =>
+          ({ country: c }) =>
             channel === 'all' ||
             c === id ||
             g.alliances.some((pair) => pair.includes(c) && pair.includes(id)),
         )
-        .map(([, p]) => p.user)
+        .map((p) => p.user)
       r.chat.push({ id: ++r.msg, from: id, name: seat.name, channel, text: filter(text), user, audience })
       r.chat = r.chat.slice(-70)
     }
     if (op === 'report') {
       const m = r.chat.find(
-        (m) => m.id === input.data && m.id > seat.chatFrom && m.user !== user && m.audience.includes(user),
+        (m) => m.id === input.data && m.id > chatFrom && m.user !== user && m.audience.includes(user),
       )
       if (!m) return invalidChange()
       res.report = m
@@ -242,7 +260,7 @@ function handle(r: Room, input: Input, user: string, nick: string, now: number, 
     }
     seat.requests = [...seat.requests.slice(-19), input.rid]
   }
-  if (!r.private && (joining || now - r.listed > 20000 || g.winners)) {
+  if (!r.private && (joining || op === 'coop' || now - r.listed > 20000 || g.winners)) {
     res.listing = info(r)
     r.listed = now
   }
@@ -250,9 +268,10 @@ function handle(r: Room, input: Input, user: string, nick: string, now: number, 
     res.result = { id: r.id, won: g.winners.includes(id), captured: g.countries[id].stats.captured }
   res.reply.room = info(r)
   res.reply.country = id
+  res.reply.coop = roster(members, seat)
   res.reply.game = pack(visionFor(g, id))
   res.reply.chat = r.chat
-    .filter((m) => m.id > Math.max(seat.chatFrom, input.after ?? 0) && m.audience.includes(user))
+    .filter((m) => m.id > Math.max(chatFrom, input.after ?? 0) && m.audience.includes(user))
     .map(({ id, from, channel, name, text }) => ({ id, from, channel, name, text }))
   res.write = op !== 'sync' || beat || !!res.listing
   return res
@@ -281,8 +300,7 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
     }
   // A page opened before deployment still sends the previous region IDs.
   // Refuse these requests before joining, advancing a room or spending money.
-  if (input.atlas !== regions.length)
-    return { expired: true, notice: 'Harita güncellendi. Sayfayı yenile.' }
+  if (input.atlas !== regions.length) return { expired: true, notice: 'Harita güncellendi. Sayfayı yenile.' }
   let code = input.code,
     joining: string | undefined,
     initial: Room | undefined,
@@ -294,7 +312,7 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
     if ((create && parsed.data.code) || create?.training) return invalid()
     joining = country
     code = parsed.data.code
-    if (!code && !create) code = (await list()).find((r) => r.free.includes(country))?.code
+    if (!code && !create) code = (await list()).find((r) => !r.scenario && r.free.includes(country))?.code
     if (!code) {
       code = fresh(3).toUpperCase()
       const secure = password ? ((await key(password, code, 32)) as Buffer) : undefined
@@ -304,7 +322,7 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
         name: filter(create?.name || 'Europa ' + code),
         private: !!create?.private || !!secure,
         lock: secure?.toString('hex'),
-        game: createGame(create?.difficulty || 'normal'),
+        game: createGame(create?.difficulty || 'normal', create?.scenario),
         clock: Date.now(),
         seats: {},
         listed: 0,
@@ -323,12 +341,25 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
       return { result: { reply: fail('Şifre hatalı') } }
     if (!joining && !Object.values(r.seats).some((s) => s.user === user))
       return { result: { reply: { expired: true } } }
+    // Existing rooms used one country key per seat. Assign opaque IDs once,
+    // before building a public roster, without changing the active lease.
+    let migrated = false
+    for (const [country, s] of Object.entries(r.seats)) {
+      if (s.id) continue
+      delete r.seats[country]
+      Object.assign(s, member(s.name, country))
+      r.seats[s.id] = s
+      migrated = true
+    }
     const now = Date.now(),
       before = r.clock
     assignSquads(r.game)
     if (now - before >= 300 || input.op !== 'sync') advance(r, now)
     const change = handle(r, input, user, nick, now, joining)
-    return { next: change.write || (change.reply.game && before !== r.clock) ? archive(r) : undefined, result: change }
+    return {
+      next: change.write || (change.reply.game && (migrated || before !== r.clock)) ? archive(r) : undefined,
+      result: change,
+    }
   })
   if (result.listing) await list(result.listing)
   if (result.result) result.reply.profile = await profile(user, nick, result.result)

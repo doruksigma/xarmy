@@ -1,3 +1,7 @@
+import { stepHistory, decide } from './history'
+import { barbarossa } from './barbarossa'
+import { attackThrace, resolveThrace } from './thrace'
+import { guidedCommand, reviewTutorial } from './tutorial'
 import { nations, regions } from './atlas'
 import { ballAction } from './balls'
 import { cleanStacks } from './stack-physics'
@@ -8,6 +12,7 @@ import { diplomacyAction, stepDiplomacy } from './diplomacy'
 import { birth, economyAction, stepEconomy, updateIncome } from './economy'
 import { freeSlot, offset } from './ground-front'
 import { navyAction, seaSpawn, stepNavy } from './navy'
+import { spend } from './squad-progress'
 import { assignSquads } from './squads'
 
 function government(): Country {
@@ -35,7 +40,7 @@ const roster: Kind[] = [
   'artillery',
 ]
 
-export function createGame(difficulty: Difficulty = 'normal'): Game {
+export function createGame(difficulty: Difficulty = 'normal', scenario?: Game['scenario']): Game {
   const g: Game = {
     elapsed: 0,
     difficulty,
@@ -83,6 +88,8 @@ export function createGame(difficulty: Difficulty = 'normal'): Game {
       birth(g, id, coast.id, 'destroyer')
     }
   }
+  if (scenario === 'barbarossa') barbarossa(g, roster)
+  else g.history = { results: [] }
   assignSquads(g)
   updateIncome(g)
   return g
@@ -94,7 +101,20 @@ export function command(g: Game, id: string, cmd: Command): string | null {
   if (g.winners) return 'Oyun sona erdi'
   if (!Object.hasOwn(g.countries, id) || g.countries[id].fallen) return 'Geçersiz ülke'
   if (!cmd || typeof cmd !== 'object') return 'Geçersiz emir'
+  if (
+    g.thrace &&
+    (id !== 'turkey' || cmd.type === 'diplomacy' || cmd.type === 'respond' || cmd.type === 'settle')
+  )
+    return 'Geçersiz emir'
+  return g.tutorial ? guidedCommand(g, id, cmd, apply) : apply(g, id, cmd)
+}
+
+function apply(g: Game, id: string, cmd: Command): string | null {
   switch (cmd.type) {
+    case 'history':
+      return decide(g, id, cmd)
+    case 'squadSkill':
+      return spend(g, id, cmd)
     case 'squad':
     case 'disband':
     case 'balls':
@@ -145,13 +165,17 @@ export function step(g: Game, dt: number) {
     const quantum = Math.min(0.2, dt)
     dt -= quantum
     g.elapsed += quantum
+    if (!g.thrace && !g.tutorial && !g.scenario) stepHistory(g)
     stepEconomy(g, quantum)
-    aiStep(g, quantum, command)
+    if (g.thrace) attackThrace(g)
+    else aiStep(g, quantum, command)
     stepNavy(g, quantum)
     stepArmy(g, quantum)
     removeCasualties(g)
     cleanStacks(g)
-    stepDiplomacy(g, quantum)
+    if (g.thrace) resolveThrace(g)
+    else stepDiplomacy(g, quantum)
+    if (g.tutorial) reviewTutorial(g)
     if (g.shots.length) g.shots = g.shots.filter((s) => s.time >= g.elapsed - 1.5).slice(-300)
   }
 }

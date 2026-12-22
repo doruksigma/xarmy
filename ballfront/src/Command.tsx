@@ -12,6 +12,7 @@ import {
   Plus,
   Ellipsis,
   Medal,
+  Unplug,
   MapPin,
   MousePointer2,
   OctagonPause,
@@ -132,6 +133,8 @@ type DeckProps = Common &
     framing: { deckHeight: number }
     selectedGroups: Unit[][]
     pickBall: (head: number) => void
+    visit: (id: number, units: number[]) => void
+    inspect: (id: number) => void
     chooseSquad: (id: number, region: number) => void
     squadOrder: (id: number, action: 'guard' | 'attack', border?: string) => void
     squad?: number
@@ -480,12 +483,26 @@ function SquadPanel({
     </section>
   )
 }
-type CardsProps = Pick<DeckProps, 'game' | 'country' | 'lang' | 'squad' | 'chooseSquad' | 'squadOrder'> & {
+type CardsProps = Pick<
+  DeckProps,
+  'game' | 'country' | 'lang' | 'squad' | 'chooseSquad' | 'squadOrder' | 'inspect' | 'visit'
+> & {
   squads: Map<number, Squad>
   done: () => void
 }
 
-function CommanderCards({ game, country, lang, squad, chooseSquad, squadOrder, squads, done }: CardsProps) {
+function CommanderCards({
+  game,
+  country,
+  lang,
+  squad,
+  chooseSquad,
+  squadOrder,
+  squads,
+  done,
+  inspect,
+  visit,
+}: CardsProps) {
   const t = tr(lang)
   const strip = useRef<HTMLDivElement>(null)
   const leaders = useMemo(() => new Map(game.commanders.map((c) => [c.id, c])), [game.commanders])
@@ -537,6 +554,11 @@ function CommanderCards({ game, country, lang, squad, chooseSquad, squadOrder, s
         const title = name + ' · ' + row.size + '/' + config.capacity + ' · ' + nation[flag][lang]
         const defend = name + ' · ' + label('defend', lang) + ' · ' + target
         const attack = name + ' · ' + label('attack', lang) + ' · ' + target
+        const cut = row.units.filter((u) => u.supplied === false)
+        const supplyLabel = name + t(' · İkmalsiz askerler', ' · Unsupplied troops') + ' · ' + cut.length
+        const points = game.countries[country].squadProgress?.[id]?.points ?? 0
+        const inspectLabel =
+          name + t(' · Komutan gelişimi', ' · Commander skills') + (points ? ' +' + points : '')
         const disabled = !row.units.length
         const dispatch = (action: 'attack' | 'guard') => {
           done()
@@ -547,6 +569,7 @@ function CommanderCards({ game, country, lang, squad, chooseSquad, squadOrder, s
             key={id}
             className="squadTile"
             data-squad={id}
+            data-cut={cut.length || undefined}
             data-selected={id === squad || undefined}
             data-border={border}
             data-order={current?.order}
@@ -564,10 +587,26 @@ function CommanderCards({ game, country, lang, squad, chooseSquad, squadOrder, s
                 chooseSquad(id, row.units[0].region)
               }}
             >
-              <b>{short}</b>
+              {!cut.length && <b>{short}</b>}
               <img className="flag" src={flagURL(flag)} alt={nation[flag][lang]} draggable={false} />
               <strong>{row.size}</strong>
             </button>
+            {!!cut.length && (
+              <button
+                className="squadCut"
+                title={supplyLabel}
+                aria-label={supplyLabel}
+                onClick={() => {
+                  done()
+                  visit(
+                    cut[0].region,
+                    cut.map((u) => u.id),
+                  )
+                }}
+              >
+                <Unplug />
+              </button>
+            )}
             <button
               className="squadGuard"
               disabled={disabled}
@@ -577,6 +616,18 @@ function CommanderCards({ game, country, lang, squad, chooseSquad, squadOrder, s
               onClick={() => dispatch('guard')}
             >
               <ShieldCheck />
+            </button>
+            <button
+              className="squadMedal"
+              title={inspectLabel}
+              aria-label={inspectLabel}
+              onClick={() => {
+                done()
+                inspect(id)
+              }}
+            >
+              <Medal />
+              {points > 0 && <b>+{points}</b>}
             </button>
             <button
               className="squadAttack"
@@ -605,6 +656,8 @@ export function CommandDeck({
   pickBall,
   chooseSquad,
   squadOrder,
+  inspect,
+  visit,
   squad,
   fullStack,
   merge,
@@ -706,7 +759,9 @@ export function CommandDeck({
         <span>{title}</span>
       </button>
       {!!squads.size && (
-        <CommanderCards {...{ game, country, lang, squad, chooseSquad, squadOrder, squads, done }} />
+        <CommanderCards
+          {...{ game, country, lang, squad, chooseSquad, squadOrder, squads, done, inspect, visit }}
+        />
       )}
       {n > 0 && (
         <>

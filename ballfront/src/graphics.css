@@ -1,0 +1,38 @@
+.graphicsIssue {
+  position: absolute;
+  z-index: 90;
+  inset: 0;
+  display: grid;
+  align-items: center;
+  justify-items: end;
+  padding: 3vw;
+  pointer-events: none;
+}
+.graphicsIssue > div {
+  pointer-events: auto;
+  padding: clamp(12px, 2.5vw, 24px);
+  border-top: 3px solid var(--gold);
+  width: min(42vw, 395px);
+  max-height: 90dvh;
+  overflow: auto;
+}
+.graphicsIssue.covering {
+  background: #061322e8;
+  pointer-events: auto;
+  justify-items: center;
+}
+.graphicsIssue.covering > div {
+  width: min(90vw, 395px);
+}
+@media (orientation: portrait) {
+  .graphicsIssue {
+    align-items: end;
+    justify-items: center;
+  }
+  .graphicsIssue > div {
+    width: min(90vw, 395px);
+  }
+  .graphicsIssue.covering {
+    align-items: center;
+  }
+}

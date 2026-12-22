@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
+
+// Exercise the shipped iframe and its Next API together, without intercepting
+// game state, replacing storage or sharing tokens between the two browsers.
+const site = new URL(process.env.BF_SITE || 'http://127.0.0.1:3000')
+assert(['127.0.0.1', 'localhost', '[::1]'].includes(site.hostname), 'Use a local Next server')
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || '/usr/bin/chromium',
+  args: ['--enable-unsafe-swiftshader', '--disable-dev-shm-usage'],
+})
+const errors = []
+const api = new URL('/api/ballfront', site).href
+const password = 'private-playtest'
+
+async function session(touch) {
+  const page = await browser.newPage({
+    viewport: touch ? { width: 844, height: 390 } : { width: 1024, height: 640 },
+    isMobile: touch,
+    hasTouch: touch,
+    reducedMotion: 'reduce',
+  })
+  page.setDefaultTimeout(60000)
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('response', (r) => {
+    if (r.url() === api && !r.ok()) errors.push('API ' + r.status())
+  })
+  await page.route('**/*', (route) =>
+    new URL(route.request().url()).origin === site.origin ? route.continue() : route.abort(),
+  )
+  await page.addInitScript(() => {
+    localStorage.setItem('ballfront:1936:quality', '0')
+    localStorage.setItem('ballfront:1936:volume', '0')
+    Element.prototype.requestFullscreen = () => Promise.reject(new DOMException('Fullscreen blocked'))
+  })
+  await page.goto(new URL('/games/ballfront', site).href, { waitUntil: 'domcontentloaded' })
+  const frame = page.frameLocator('[data-ballfront-stage] iframe')
+  const click = (locator) => (touch ? locator.tap() : locator.click())
+  const button = (name) => click(frame.getByRole('button', { name, exact: true }))
+  const target = frame.getByLabel('Hedef ülke', { exact: true })
+  const claims = frame.getByLabel('Talep edilen bölge', { exact: true })
+  async function request(op, act) {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.url() === api && r.request().method() === 'POST' && r.request().postDataJSON().op === op,
+      ),
+      act?.(),
+    ])
+    const reply = await response.json()
+    assert.equal(reply.notice, undefined, op + ' ' + reply.notice)
+    assert(!reply.expired, op + ' expired')
+    return reply
+  }
+  async function join(code) {
+    if (code) {
+      await button('Özel Oda')
+      await frame.getByPlaceholder('A4B3CF').fill(code)
+    } else {
+      await button('Sunucu Oluştur')
+      await frame.getByRole('checkbox').check()
+    }
+    await frame.locator('[type=password]').fill(password)
+    await button('Ülkeni seç')
+    if (code) await click(frame.locator('.nations button').filter({ hasText: 'Bulgaristan' }))
+    const { room, country } = await request('join', () => button('Sefere Başla'))
+    assert(room.private && room.locked)
+    assert.match(room.code, /^[A-F0-9]{6}$/)
+    if (code) assert.equal(room.code, code)
+    assert.equal(country, code ? 'bulgaria' : 'turkey')
+    assert.equal(room.count, code ? 2 : 1)
+    await frame.locator('.hud').waitFor()
+    assert.equal(await frame.locator('.roomCode').textContent(), room.code)
+    return room.code
+  }
+  async function leave() {
+    await button('Menü')
+    assert((await request('leave', () => button('Ana menüye dön'))).left)
+  }
+  return { page, frame, button, claims, target, request, join, leave }
+}
+
+// The wire format groups identical fog-filtered province records.
+function owner(game, region) {
+  const row = game.provinces.find(([id]) => id === region)?.[1]
+  return row?.owner ?? game.groups.find(([, ids]) => ids.includes(region))?.[0].owner
+}
+try {
+  const host = await session(false)
+  const guest = await session(true)
+  const code = await host.join()
+  await guest.join(code)
+  console.log('Two browser contexts joined one locked Next room via the site iframe')
+
+  await host.button('Diplomasi')
+  await host.target.selectOption('bulgaria')
+  const city = host.claims.locator('option').filter({ hasText: /^Burgaz$/ })
+  const id = Number(await city.getAttribute('value'))
+  assert(Number.isInteger(id))
+  await host.claims.selectOption(String(id))
+  const offer = await host.request('cmd', () => host.button('Toprak talep et'))
+  assert.equal(offer.ok, 'diplomacy')
+  assert(offer.game.offers.some((o) => o.from === 'turkey' && o.to === 'bulgaria' && o.region === id))
+  await guest.button('Diplomasi')
+  await guest.target.selectOption('turkey')
+  const changed = await guest.request('cmd', () => guest.button('Kabul et'))
+  assert.equal(owner(changed.game, id), 'turkey')
+  await guest.claims.locator('option[value="' + id + '"]').waitFor({ state: 'attached' })
+  const sync = await host.request('sync')
+  assert.equal(owner(sync.game, id), 'turkey')
+  // The selected city now belongs to the host, so the target switches too.
+  await host.target.selectOption('bulgaria')
+  await host.claims.waitFor()
+  assert.equal(await city.count(), 0)
+  console.log('Both API projections and both diplomacy panels reflect the transfer of Burgaz')
+
+  // Lose the actual R3F context. A reconnecting HUD alone is not sufficient:
+  // the old canvas must go away and the same online seat must still sync.
+  const canvas = host.frame.locator('.battle canvas[tabindex="0"]:not(.mini canvas)')
+  await canvas.evaluate((c) => c.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext())
+  const warning = host.frame.locator('.graphicsIssue [role=alert]')
+  await warning.filter({ hasText: '3D görüntü başlatılamadı.' }).waitFor()
+  await canvas.waitFor({ state: 'detached' })
+  await host.button('Yeniden dene')
+  await warning.waitFor({ state: 'detached' })
+  await canvas.waitFor()
+  assert(await canvas.evaluate((c) => !c.getContext('webgl2').isContextLost()))
+  const recovered = await host.request('sync')
+  assert.equal(recovered.room.code, code)
+  assert.equal(recovered.country, 'turkey')
+  assert.equal(recovered.room.count, 2)
+  assert.equal(owner(recovered.game, id), 'turkey')
+  assert.equal(await host.frame.locator('.graphicsIssue').count(), 0)
+  console.log('WebGL loss and retry restored a working canvas and the same online seat')
+
+  const resumed = await host.request('resume', () => host.page.reload({ waitUntil: 'domcontentloaded' }))
+  assert.equal(resumed.room.code, code)
+  assert.equal(resumed.country, 'turkey')
+  assert.equal(resumed.room.count, 2)
+  assert.equal(owner(resumed.game, id), 'turkey')
+  await host.frame.locator('.hud').waitFor()
+  assert.equal(await host.frame.locator('.roomCode').textContent(), code)
+  await guest.frame.locator('.panel > header button').tap()
+  const players = resumed.coop.players
+  assert.equal(players.length, 2)
+  const peer = players.find((p) => p.country === 'bulgaria')
+  await host.frame.locator('.coopButton').click()
+  const sent = await host.request('coop', () => host.frame.locator('.coopInvite').click())
+  assert.equal(sent.coop.outgoing, peer.id)
+  const accepted = await guest.request('coop', () => guest.frame.locator('.coopAccept').tap())
+  assert.equal(accepted.country, 'turkey')
+  assert.equal(accepted.coop.self, peer.id)
+  assert.ok(accepted.room.free.includes('bulgaria'))
+  assert.equal(accepted.room.count, 2)
+  assert.equal(accepted.game.countries.bulgaria.money, 0)
+  for (const { name } of players) {
+    await host.frame.locator('.coopButton').filter({ hasText: name }).waitFor()
+    await guest.frame.locator('.coopButton').filter({ hasText: name }).waitFor()
+  }
+  const back = await guest.request('resume', () => guest.page.reload({ waitUntil: 'domcontentloaded' }))
+  assert.equal(back.country, 'turkey')
+  assert.equal(back.coop.self, peer.id)
+  assert.equal(owner(back.game, id), 'turkey')
+  await guest.frame.locator('.hud').waitFor()
+  console.log('Co-op accepted on mobile, both names displayed and control restored after reload')
+  await host.leave()
+  // Wait out a poll which could have been in flight when the host left.
+  await guest.frame.locator('.coopButton b').nth(1).waitFor({ state: 'detached' })
+  const alone = await guest.request('sync')
+  assert.equal(alone.country, 'turkey')
+  assert.deepEqual(
+    alone.coop.players.map((p) => p.id),
+    [peer.id],
+  )
+  await guest.leave()
+  assert.deepEqual(errors, [])
+  console.log('Reload restored the same seat and territory, both sessions left cleanly')
+} finally {
+  await browser.close()
+}

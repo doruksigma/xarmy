@@ -40,6 +40,7 @@ export function readWorld(world: WireCampaign): Campaign {
   return { ...world, game: unpack(world.game) }
 }
 export type Reply = {
+  coop?: Campaign['coop']
   notice?: string
   expired?: boolean
   profile?: Player

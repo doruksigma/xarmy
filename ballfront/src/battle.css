@@ -744,3 +744,33 @@
 .panel .autoAir p {
   margin: 6px 0 0;
 }
+.frontSection, .frontSection article {display:grid;gap:5px}
+.panel .frontJump {display:grid; width:100%; text-align:left; justify-content:stretch; gap:5px; padding:9px; background:#12283c; border-left:3px solid #5bc1b1}
+.frontJump progress {width:100%; height:5px; accent-color:#60d6b5}
+.frontJump[data-danger] {border-color:#fa8465}
+.frontJump[data-danger] progress {accent-color:#fa8465}
+.frontJump small,.frontFocus,.frontAlert span,.frontSupply {color:#ffcf77}
+.frontSection summary {cursor:pointer; font-size:14px; padding:8px; color:#b5d9f4}
+.frontSection details button {margin-bottom:4px}
+.ticker .lessonTip, .panel .lessonTip {
+  color:#ffe0a0;
+  background:#142536f5;
+  border:1px solid #c99a52;
+  text-align:left;
+  white-space:normal;
+  flex-shrink:0;
+  line-height:1.25;
+}
+.panel .lessonTip { margin:0 10px 3px; font-size:13px; padding:6px }
+.lessonTip svg {flex:none; width:15px}
+.lessonTip svg:last-child {margin-left:auto}
+.missionHUD {
+  padding: 7px 12px; border-radius:8px; background:#0f2033ee; border:1px solid #99794b;
+  text-align:center; font-size:14px; font-variant-numeric:tabular-nums; line-height:1.25
+}
+.missionHUD div {display:flex; gap:6px; align-items:center; justify-content:center; color:#ffda8b; font-weight:700}
+.missionHUD small { display:block; font-size:0.95em }
+.missionHUD small + small {color:#a6c9e2}
+.missionHUD[data-cut]{background:#612a27ed; border-color:#ff754d}
+.ticker .missionHUD {pointer-events:none}
+.panel .missionHUD { margin:0 8px; padding:4px; font-size:13px }

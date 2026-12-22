@@ -161,9 +161,10 @@ export function visionFor(g: Game, country: string, frame = politicalView(g)): G
     const supplied = allies.has(p.owner) ? p.supplied : undefined
     // Reuse the common read-only views. Mutable facilities and ongoing
     // battles stay distinct so a reference can never hide an update.
-    provinces[i] = !estimate && p.capture === undefined && !p.attacker && !hasBuilding(p)
-      ? emptyProvince(p.owner, true, supplied)
-      : { ...p, visible: true, estimated: estimate || undefined, supplied }
+    provinces[i] =
+      !estimate && p.capture === undefined && !p.attacker && !hasBuilding(p)
+        ? emptyProvince(p.owner, true, supplied)
+        : { ...p, visible: true, estimated: estimate || undefined, supplied }
   }
   for (const i of memory.known) {
     if (seen[i]) continue
@@ -178,6 +179,11 @@ export function visionFor(g: Game, country: string, frame = politicalView(g)): G
   const commanders = g.commanders.filter((c) => allies.has(c.owner))
   return {
     ...g,
+    consentRoll: undefined,
+    history: g.history && {
+      results: g.history.results,
+      pending: g.history.pending?.country === country ? g.history.pending : undefined,
+    },
     countries,
     units,
     commanders,

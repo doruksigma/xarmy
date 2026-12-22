@@ -38,20 +38,23 @@ export type Entity = Point & {
   tx?: number
   ty?: number
 }
-export type Commander = Entity & {
-  manual?: boolean
-  regroup?: boolean
+export type SquadProgress = {
   name: string
   level: number
   xp: number
   points: number
   skills: Record<Skill, number>
-  order: Order
-  target?: number
-  border?: string
-  voyage?: { port: number; target: number; path: number[]; embarked: boolean }
-  eta?: number
 }
+export type Commander = Entity &
+  SquadProgress & {
+    manual?: boolean
+    regroup?: boolean
+    order: Order
+    target?: number
+    border?: string
+    voyage?: { port: number; target: number; path: number[]; embarked: boolean }
+    eta?: number
+  }
 export type Unit = Entity & {
   stack?: number
   separate?: boolean // A deliberate split stays selectable until the next deployment.
@@ -83,7 +86,7 @@ export type Province = {
 }
 export type Production = { kind: Kind; region: number; qty: number; remaining: number; duration: number }
 export type Stats = {
-  best?: { name: string; xp: number; level: number }
+  best?: { squad?: number; name: string; xp: number; level: number }
   produced: number
   lost: number
   captured: number
@@ -97,6 +100,7 @@ export type SquadOrder = {
   region?: number
 }
 export type Country = {
+  squadProgress?: Record<number, SquadProgress>
   squadOrders?: Record<number, SquadOrder>
   reinforcementOrder?: SquadOrder
   waitingRecruits?: Record<number, number> // unit ID → original squad while its land route is closed
@@ -119,6 +123,19 @@ export type Deal = 'annex' | 'puppet' | 'peace' | 'take' | 'release'
 export type Notice = { id: number; tr: string; en: string; to?: string; time: number }
 export type Shot = { id: number; from: Point; to: Point; damage: number; time: number; kind: Kind }
 export type Game = {
+  scenario?: import('./calendar').Scenario
+  history?: import('./calendar').HistoryState
+  consentRoll?: number
+  thrace?: {
+    edirne: number
+    istanbul: number
+    burgaz: number
+    warAt?: number
+    cutAt?: number
+    cuts: number
+    loss?: 'istanbul' | 'cut' | 'deadline'
+  }
+  tutorial?: { step: number; target?: string }
   elapsed: number
   squadsReady?: true
   aiNextExpansion?: number
@@ -142,7 +159,10 @@ export type Game = {
   winners?: string[]
 }
 export type Command =
+  | { type: 'history'; id: number; accept: boolean }
+  | { type: 'tutorial'; action: 'select' | 'all'; ids: number[] }
   | { type: 'squad'; ids: number[]; name: string; rename?: number }
+  | { type: 'squadSkill'; id: number; skill: Skill; spent: number }
   | { type: 'disband'; id: number }
   | {
       type: 'balls'

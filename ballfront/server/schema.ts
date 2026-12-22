@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { buildings, kinds, techs } from '../src/contract'
+import { buildings, kinds, skills, techs } from '../src/contract'
 import { regions, nations } from '../src/atlas'
 const id = z.int().positive()
 export const name = z
@@ -20,7 +20,10 @@ const ids = z
 const target = z.enum(nations.map((n) => n.id))
 const obj = z.strictObject
 export const action = z.discriminatedUnion('type', [
+  obj({ type: z.literal('history'), id: z.int().min(0), accept: z.boolean() }),
+  obj({ type: z.literal('tutorial'), action: z.enum(['select', 'all']), ids }),
   obj({ type: z.literal('squad'), ids, name: name.transform(filter), rename: id.optional() }),
+  obj({ type: z.literal('squadSkill'), id, skill: z.enum(skills), spent: z.int().min(0).max(8) }),
   obj({ type: z.literal('disband'), id }),
   obj({ type: z.literal('split'), id, percent: z.union([z.literal(25), z.literal(50), z.literal(75)]) }),
   obj({ type: z.literal('embark'), id, region }),
@@ -88,6 +91,7 @@ export const admission = obj({
     difficulty: z.enum(['normal', 'easy', 'hard']),
     private: z.boolean(),
     training: z.boolean().optional(),
+    scenario: z.literal('barbarossa').optional(),
   }).optional(),
 })
 export const message = obj({ channel: z.enum(['all', 'ally']), text: z.string().trim().min(1).max(180) })
