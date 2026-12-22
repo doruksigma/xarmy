@@ -55,6 +55,7 @@ test('Greek occupation zones and Tobruk holdout coexist with Italian Libya and E
   const sollum = regions.filter((r) => r.home === 'egypt' && balkanOwner(r) === 'italy')
   assert.equal(sollum.length, 1)
   assert.ok(sollum[0].neighbors.some((i) => regions[i].home === 'italy'))
+  assert.ok(sollum[0].neighbors.some((i) => !regions[i].home))
   const tobruk = regions.find((r) => r.city === 'Tobruk')!
   resupply(g)
   assert.ok(g.provinces[tobruk.id].build.port && g.provinces[tobruk.id].supplied)

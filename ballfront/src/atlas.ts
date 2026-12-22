@@ -51,11 +51,15 @@ for (let i = 0; i < data.rings.length; i++) {
     polygon: geometry(data.rings[i]),
   })
 }
-// Split a district's base yield across its sectors. Do not multiply army
-// budgets or the economic value of a province when refining the map.
+// Fraction of the original polygon for terrain detail and capture depth.
 const sectors = new Uint16Array(regions.length)
 for (const r of regions) sectors[r.parent ?? r.id]++
 export const regionWeight = Float64Array.from(regions, (r) => 1 / sectors[r.parent ?? r.id])
+
+// A tactical sector contributes the same base income and army budget in
+// every country. Preserve the world total of the original land districts.
+const baseLand = data.regions.reduce((sum, r) => sum + Number(!!r.home), 0)
+export const sectorValue = baseLand / (baseLand + data.rings.length)
 
 export const nations = data.nations as Nation[]
 function nearest(home: string, lon: number, lat: number) {

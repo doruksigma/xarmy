@@ -1,6 +1,6 @@
 import { balkanOwner } from './balkan-map'
 import { easternOwner } from './eastern1941'
-import { height, width, regions, states1941, capitalName } from './atlas'
+import { height, width, regions, states1941, capitalName, nation } from './atlas'
 import type { Game, Region } from './contract'
 
 // The unoccupied zone followed a winding line from the Basque frontier via
@@ -51,6 +51,9 @@ export function westernOwner(r: Region) {
   }
   if (r.home === 'czechoslovakia') {
     if (r.province === 'Podkarpatská Rus') return 'hungary'
+    // The First Vienna Award did not cede Bratislava. Its own sector can
+    // sit south of the coarse latitude used for the rest of the frontier.
+    if (r.id === nation.slovakia.capital) return 'slovakia'
     if (r.province === 'Slovensko') return lat < 48.32 ? 'hungary' : 'slovakia'
     return 'germany'
   }

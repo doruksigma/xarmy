@@ -1,5 +1,5 @@
 import { timeline } from './calendar'
-import { nation, countriesFor, regions, regionWeight } from './atlas'
+import { nation, countriesFor, regions, sectorValue } from './atlas'
 import { aiProfiles as profiles, config, stats } from './balance'
 import { land, skills, techs } from './contract'
 import type { Building, Command, Game, Kind, Region, Unit } from './contract'
@@ -215,9 +215,7 @@ function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
   }
   // This strategic target limits peacetime overproduction. It is not a
   // server-imposed army cap, and the AI pays all costs in full.
-  // Splitting an existing province into smaller sectors must not give the
-  // AI an incentive to recruit five times the previous force.
-  const territory = home.reduce((area, r) => area + regionWeight[r.id], 0)
+  const territory = home.length * sectorValue
   const target = Math.min(
     profile.armyMax,
     profile.armyBase +

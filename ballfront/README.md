@@ -49,7 +49,9 @@ Karttaki madalya, orduya bağlı askerlerin seviyesini, moralini, ikmalini ve al
 - **Harita** veya **M** ile taktik haritayı aç. Sağ tuşla sürükleyerek ya da oklarla kaydır. **M** veya **Karakter** ile takip kamerasına dön. **V** eski kısayol olarak çalışır. Asker seçimi ve basılı hareket tuşları korunur. **F** karakteri başkente getirir, taktik haritada kamerayı başkente götürür. **Esc** menüyü açar.
 - Sitede **Tam ekran** düğmesi ana menüde, oyun çubuğunda ve ayarlarda bulunur. Mobilde maça girerken tarayıcıdan tam ekran ve yatay yön istenir. Tarayıcı izin vermese bile oyun alanı sayfayı kaplar ve telefonu dik tutarken yatay gösterilir. Tarayıcı çubuğu görünür kalabilir. **Tam ekrandan çık** ile site gezinme çubuğuna dönebilirsin.
 
-Kara bölgelerinin sayısı 1.879’dan 9.395’e çıktı. Yeni bölgeler bağımsız olarak ele geçirilir. Eski 2.807 bölgeli haritadaki kayıtlar açıldığında her alt bölge önceki sahibine geçer ve yollar yeniden hesaplanır. Güncelleme öncesinden açık kalan çevrim içi sekmeyi yenile.
+1936 haritasında 35 ülkeye dağılmış **9.365 kara bölgesi** var. Başlangıçta Yugoslavya 290, Romanya 292, Almanya 390, Türkiye 364 bölge yönetir. Her kara bölgesinin taban getirisi eşittir. Şehir ve bina katkıları ayrıca hesaplanır. 1941'de aynı bölgeler dönemin işgal durumuna göre el değiştirir.
+
+Eski bir sefer açıldığında oyun kayıtlı haritayı otomatik olarak dönüştürür. Aynı idari alan içinde birleşen bölgelerde cephe çizgileri yaklaşık aktarılır. Aynı türden iki tesis birleşirse yüksek seviye korunur. Güncellemeden önce açık kalan çevrim içi sekmeyi yenile.
 
 Oyun, ekranın yenileme hızını izler. Hedef 120 Hz destekli cihazlarda 120 FPS. Yoğun sahnelerde üç boyutlu görüntünün çözünürlüğü otomatik ayarlanır. Menü, yazılar ve dokunma alanları aynı ölçekte kalır. Uzaklaştığında küçük iç sınırlar sadeleşir. Eyalet ayrıntılarını görmek için haritaya yaklaş.
 

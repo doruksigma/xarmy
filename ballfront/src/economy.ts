@@ -1,6 +1,6 @@
 import { air, buildings, kinds, sea, techs } from './contract'
 import type { Building, Command, Country, Game, Kind, Production, Unit } from './contract'
-import { regions, regionWeight } from './atlas'
+import { regions, sectorValue } from './atlas'
 import { config, stats } from './balance'
 import { seaSpawn } from './navy'
 import { notify } from './diplomacy'
@@ -41,8 +41,8 @@ function yields(g: Game) {
     const r = regions[id],
       y = result[p.owner]
     const factory = p.build.factory ?? 0
-    y.money += regionWeight[id] + (r.city ? 9 : 0) + 17 * factory
-    y.people += 0.12 * regionWeight[id] + (r.city ? 2.88 : 0) + (p.build.barracks ?? 0)
+    y.money += sectorValue + (r.city ? 9 : 0) + 17 * factory
+    y.people += 0.12 * sectorValue + (r.city ? 2.88 : 0) + (p.build.barracks ?? 0)
     y.oil += (r.oil ? 6 : 0) + factory * 0.5
   }
   for (const id of Object.keys(result)) {

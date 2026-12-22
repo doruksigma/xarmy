@@ -416,13 +416,13 @@ def center(cell):
         return {"x":c.x,"y":c.y}
     return point((c.x,c.y))
 
-def terrain(x,y):
+def terrain(x,y,rng=RNG):
     lon = x*84/W -25
     lat = 72-y*44/H
     if lat<33.5 and lon<52: return 'desert'
     if 41.7<lat<47.3 and 5<lon<14.3 or 42<lat<43.45 and -1<lon<3.25 or 64<lat<68 and 13<lon<19: return 'mountain'
     if 38<lat<41.1 and 39<lon<46 or 42<lat<43.9 and 41<lon<48: return 'mountain'
-    if 55<lat<65 and 14<lon<31 and RNG.random()<.68: return 'forest'
+    if 55<lat<65 and 14<lon<31 and rng.random()<.68: return 'forest'
     index=math.floor((85-lat)*4.4)*1080+math.floor((lon+180)*3)
     return ['plain','plain','forest','mountain','desert','plain'][TERRAIN[index]]
 
@@ -490,6 +490,33 @@ def connect(parts,regions):
     for r in regions: r['neighbors'].sort()
     return borders
 
+LAND_COUNT = 9365
+# These operation objectives need a direct border even after subdivision.
+OBJECTIVES = {'Edirne':'bulgaria', 'Kars':'ussr', 'Saarbrücken':'france',
+              'Poznań':'germany', 'Trieste':'yugoslavia', 'Narvik':'sweden',
+              'Odessa':'romania', 'Arnhem':'germany', 'Badajoz':'portugal'}
+
+def surface(ring):
+    # Integrate on a sphere instead of treating northern and southern
+    # degrees as the same area. Common constants cancel in the ratios.
+    return abs(math.fsum((u-x)*(math.sin(math.radians(72-y*44/H)) +
+                                math.sin(math.radians(72-v*44/H)))
+                         for (x,y),(u,v) in zip(ring, ring[1:]+ring[:1])))
+
+def country_targets(groups, weight):
+    # Webster apportionment: preserve the original administrative cells,
+    # then assign each additional sector to the most underrepresented
+    # country. Square root leaves room for manoeuvre in smaller countries.
+    # No starting country gets more than a tenth of the tactical map.
+    result = {k:len(ids) for k,ids in groups.items()}
+    scores = {k:math.sqrt(math.fsum(weight(i) for i in ids)) for k,ids in groups.items()}
+    limit = LAND_COUNT // 10
+    for _ in range(LAND_COUNT - sum(result.values())):
+        key = max((k for k,n in result.items() if n < limit),
+                  key=lambda k:(scores[k]/(result[k]+.5),k))
+        result[key] += 1
+    return result
+
 def refine(data):
     """Subdivide the largest land parcels, retaining original IDs, cities and
     shipping lanes. These are gameplay sectors inside administrative borders.
@@ -511,6 +538,15 @@ def refine(data):
         return any(((a,b) in navigable or (b,a) in navigable) and math.dist(a,b) >= .006
                    for a,b in zip(ring,ring[1:]+ring[:1]))
 
+    # Record shared segments, not just adjacent vertices: corner contact
+    # is not a legal land route. Track their descendants as cuts are added.
+    frontier = {}
+    for r in regions:
+        enemy = OBJECTIVES.get(r.get('city'))
+        if enemy:
+            frontier[r['id']] = {(a,b) for j in r['neighbors'] if regions[j]['home']==enemy
+                                   for a,b in zip(rings[j], rings[j][1:]+rings[j][:1])}
+
     cuts = {}
     def expand(a,b):
         m = cuts.get((a,b))
@@ -526,6 +562,13 @@ def refine(data):
         r = regions[i]
         fixed = Point(r['x'], r['y']) if i < original else None
         poly = Polygon(ring)
+        edge = None
+        if i in frontier:
+            edge = set()
+            for u,v in frontier[i]:
+                points = expand(u,v)+[v]
+                for pair in zip(points,points[1:]):
+                    edge.update((pair,pair[::-1]))
         scale = math.sqrt(poly.area)
         added = {}
         pts = []
@@ -574,6 +617,10 @@ def refine(data):
                 if parts[1].contains(fixed): left,right = right,left
                 elif not parts[0].contains(fixed): continue
                 if r.get('port') and not seafront(left): continue
+                # Leave room to muster the initial ten land units in a capital.
+                if r.get("capital") and Polygon(left).area < 1.6: continue
+                if edge and not any((u,v) in edge and math.dist(u,v)>=.006
+                                    for u,v in zip(left,left[1:]+left[:1])): continue
             for v in (a,b):
                 if v in added:
                     x,y = added[v]
@@ -582,11 +629,16 @@ def refine(data):
 
     groups = defaultdict(list)
     for i,r in enumerate(regions):
-        if r['home']: groups[r['home'],bool(r.get('europe'))].append(i)
+        if r['home']: groups[r['home']].append(i)
+    # The European victory theatre gets twice the sampling density of
+    # peripheral holdings. Only split large parcels inside national borders.
+    def weight(i):
+        return surface(rings[i]) * (2 if regions[i].get('europe') else 1)
+    targets = country_targets(groups, weight)
     for group,ids in groups.items():
-        queue = [(-Polygon(rings[i]).area,i) for i in ids]
+        queue = [(-weight(i),i) for i in ids]
         heapq.heapify(queue)
-        for _ in range(4*len(ids)):
+        for _ in range(targets[group]-len(ids)):
             while queue:
                 _,i = heapq.heappop(queue)
                 split = divide(i)
@@ -600,8 +652,11 @@ def refine(data):
             if r.get('europe'): child['europe']=True
             regions.append(child)
             for idx in (i,j):
-                heapq.heappush(queue,(-Polygon(rings[idx]).area,idx))
+                heapq.heappush(queue,(-weight(idx),idx))
 
+    # Make sector forest cover reproducible independently of how many
+    # random samples the base map needed for its sea navigation mesh.
+    sector_rng = random.Random(19360101)
     river_index = sh.STRtree([LineString([(p['x'],p['y']) for p in line]) for line in data['rivers']])
     parts = []
     for i,r in enumerate(regions):
@@ -613,17 +668,19 @@ def refine(data):
         r['neighbors'] = []
         if 'parent' in r:
             r.update(center(p))
-            r['terrain'] = terrain(r['x'],r['y'])
+            r['terrain'] = terrain(r['x'],r['y'],sector_rng)
         if r['home']:
             r.pop('river',None)
             if len(river_index.query(p,predicate='crosses')): r['river']=True
     data['borders'] = connect(parts,regions)
-    assert sum(1 for r in regions if r.get('europe')) == 7575
+    assert Counter(r['home'] for r in regions if r['home']) == targets
+    for i in frontier:
+        assert OBJECTIVES[regions[i]['city']] in {regions[j]['home'] for j in regions[i]['neighbors']}, i
 
 
 def validate(data):
     regions, nations = data['regions'], data['nations']
-    assert sum(bool(r['home']) for r in regions) == 9395
+    assert sum(bool(r['home']) for r in regions) == LAND_COUNT
     assert len(nations) >= 30
     assert all(bool(r.get('province')) == bool(r['home']) for r in regions)
     assert len({n['color'] for n in nations}) == len(nations)

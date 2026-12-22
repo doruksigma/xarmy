@@ -1,9 +1,10 @@
-import { regions } from './atlas'
-import { land, sea, type Commander, type Entity, type Game, type Province } from './contract'
+import { nation, regions } from './atlas'
+import previous from './legacy-atlas.json'
+import { buildings, land, sea, type Commander, type Entity, type Game, type Province } from './contract'
 import { updateIncome } from './economy'
 import { resupply } from './ground-combat'
 import { formFront, hasFront } from './ground-front'
-import { contains, interior, landPath, pauseEntity, setPath } from './ground-routes'
+import { contains, dist2, interior, landPath, pauseEntity, setPath } from './ground-routes'
 import { seaSpawn, waterPath } from './navy'
 import { hasBuilding } from './province-state'
 
@@ -34,59 +35,124 @@ export function restore<T extends { game: Game }>(room: Stored<T>): T {
     return room as T
   }
   const { atlas, supply, edits } = provinces
-  if (atlas !== regions.length || supply.length !== atlas || !Array.isArray(edits))
+  if (
+    (atlas !== regions.length && atlas !== previousSize && atlas !== originalSize) ||
+    typeof supply !== 'string' ||
+    supply.length !== atlas ||
+    !Array.isArray(edits)
+  )
     throw new Error('Kayıt haritası uyumsuz.')
   // Authoritative building dictionaries must be independent and mutable.
-  const cells: Province[] = regions.map((r, i) => {
-    const p: Province = { owner: r.home, build: {} }
+  // Decode the OLD home country before remapping. Reused IDs can be on
+  // opposite ends of the board, and unchanged owners are absent from edits.
+  const cells: Province[] = new Array(atlas)
+  for (let i = 0; i < atlas; i++) {
+    const source = atlas === previousSize && i >= originalSize ? toNew[i - originalSize] : i
+    const p: Province = { owner: regions[source].home, build: {} }
     if (supply[i] !== '-') p.supplied = supply[i] === '1'
-    return p
-  })
+    cells[i] = p
+  }
   for (const [id, p] of edits) {
-    if (!regions[id] || !p?.build) throw new Error('Kayıt bölgesi geçersiz.')
+    if (!Number.isSafeInteger(id) || !cells[id] || !p?.build) throw new Error('Kayıt bölgesi geçersiz.')
     cells[id] = p
   }
-  return { ...room, game: { ...room.game, provinces: cells } } as T
+  const game = { ...room.game, provinces: cells }
+  if (atlas !== regions.length) upgrade(game)
+  return { ...room, game } as T
 }
 
-// The 1936 district atlas appended child sectors after the 2,807 original
-// land and water IDs. Only this known predecessor can be upgraded by index.
-const legacySize = 2807
+// Both prior atlases have the same original cities, provinces and sea nodes.
+// Only the 10,323-node atlas added land sectors, with different IDs and shapes.
+const originalSize = 2807
+const { toNew, toOld } = previous
+const previousSize = originalSize + toNew.length
+
 function upgrade(g: Game) {
-  if (g.provinces.length !== legacySize || regions[legacySize]?.parent === undefined)
+  const old = g.provinces
+  const refined = old.length === previousSize
+  if ((!refined && old.length !== originalSize) || toOld.length + originalSize !== regions.length)
     throw new Error('Kayıt haritası uyumsuz.')
-  const children = new Map<number, number[]>()
-  for (let i = legacySize; i < regions.length; i++) {
-    const root = regions[i].parent
-    if (root === undefined || root >= legacySize) throw new Error('Geçersiz alt bölge.')
-    const list = children.get(root)
-    if (list) list.push(i)
-    else children.set(root, [i])
-    // A new sector inherits control, never a copy of a city or its assets.
-    g.provinces.push({ owner: g.provinces[root].owner, build: {} })
+  const family: number[][] = Array.from({ length: originalSize }, (_, i) => [i])
+  for (const r of regions) if (r.parent !== undefined) family[r.parent].push(r.id)
+  const siblings = (id: number) => family[regions[id].parent ?? id]
+
+  // The two scenario capitals that are not original city IDs follow their
+  // named seats in 1941. In an ordinary campaign these are normal parcels.
+  const capitals = new Map<number, number>()
+  if (refined && g.scenario === 'barbarossa') {
+    capitals.set(3649, nation.vichy.capital)
+    capitals.set(3075, nation.slovakia.capital)
   }
-  // A custom-built harbour may now belong to the coastal child of an inland
-  // district. Preserve its level and queue rather than duplicating the port.
+  const locations = old.map((p, i) => {
+    if (!p?.build || typeof p.owner !== 'string') throw new Error('Kayıt bölgesi geçersiz.')
+    return capitals.get(i) ?? (i < originalSize ? i : toNew[i - originalSize])
+  })
+  function remap(i: number) {
+    if (!Number.isSafeInteger(i) || locations[i] === undefined) throw new Error('Kayıt bölgesi geçersiz.')
+    return locations[i]
+  }
+  // Sample control in the opposite direction, but move each facility and
+  // occupation only once. Do not multiply them over all newly created sectors.
+  g.provinces = regions.map((r) => {
+    const source = r.parent === undefined ? r.id : refined ? toOld[r.id - originalSize] : r.parent
+    return { owner: old[source].owner, build: {} }
+  })
+  for (const [from, to] of capitals) g.provinces[to].owner = old[from].owner
   const ports = new Map<number, number>()
-  for (const [root, parts] of children) {
-    const p = g.provinces[root]
-    if (!p.build.port || seaSpawn(root) !== undefined) continue
-    const coast = parts.find((id) => seaSpawn(id) !== undefined)
-    if (coast === undefined) continue
-    ports.set(root, coast)
-    g.provinces[coast].build.port = p.build.port
-    delete p.build.port
+  for (let i = 0; i < old.length; i++) {
+    const p = old[i]
+    const id = locations[i]
+    const nearest = (coastal: boolean) => {
+      let best: number | undefined
+      for (const n of siblings(id)) {
+        if (g.provinces[n].owner !== p.owner || (coastal && seaSpawn(n) === undefined)) continue
+        if (best === undefined || dist2(regions[id], regions[n]) < dist2(regions[id], regions[best])) best = n
+      }
+      return best
+    }
+    if (g.provinces[id].owner !== p.owner) {
+      const match = nearest(false)
+      if (match === undefined) continue // No remaining territory of this owner in the province.
+      locations[i] = match
+    }
+    const cell = g.provinces[locations[i]]
+    if (p.attacker && (!cell.attacker || (p.capture ?? 0) > (cell.capture ?? 0))) {
+      cell.attacker = p.attacker
+      cell.capture = p.capture
+    }
+    if (!hasBuilding(p)) continue
+    for (const key of buildings) {
+      const level = p.build[key]
+      if (!level) continue
+      let target = cell
+      if (key === 'port' && seaSpawn(locations[i]) === undefined) {
+        const coast = nearest(true)
+        if (coast === undefined) continue
+        ports.set(i, coast)
+        target = g.provinces[coast]
+      }
+      // When two sites coalesce keep the higher level without adding levels.
+      target.build[key] = Math.max(level, target.build[key] ?? 0)
+    }
   }
-  for (const c of Object.values(g.countries))
-    for (const job of c.queue)
-      if ((sea as readonly string[]).includes(job.kind)) job.region = ports.get(job.region) ?? job.region
+  const harbour = (id: number) => ports.get(id) ?? remap(id)
+  for (const [owner, c] of Object.entries(g.countries)) {
+    c.queue = c.queue.filter((job) => {
+      const naval = (sea as readonly string[]).includes(job.kind)
+      job.region = naval ? harbour(job.region) : remap(job.region)
+      return g.provinces[job.region].owner === owner && (!naval || seaSpawn(job.region) !== undefined)
+    })
+    const plans = new Set([...Object.values(c.squadOrders ?? {}), c.reinforcementOrder])
+    for (const o of plans) if (o?.region !== undefined) o.region = remap(o.region)
+  }
+  for (const offer of g.offers) if (offer.region !== undefined) offer.region = remap(offer.region)
   const leaders = new Map(g.commanders.map((c) => [c.id, c]))
   const fronts = new Map<string, Commander>()
   function reroute(e: Entity, leader?: Commander) {
-    const old = e.region
-    const target = e.path.at(-1) ?? old
-    if (!contains(regions[old], e)) {
-      e.region = children.get(old)?.find((i) => contains(regions[i], e)) ?? old
+    const target = remap(e.path.at(-1) ?? e.region)
+    e.region = remap(e.region)
+    if (!contains(regions[e.region], e)) {
+      e.region = siblings(e.region).find((i) => contains(regions[i], e)) ?? e.region
       Object.assign(e, interior(e.region, e))
     }
     if (leader && hasFront(leader)) {
@@ -105,18 +171,20 @@ function upgrade(g: Game) {
     setPath(e, path, dest)
   }
   for (const c of g.commanders) {
+    if (c.target !== undefined) c.target = remap(c.target)
     if (c.voyage) {
       const v = c.voyage
-      v.port = ports.get(v.port) ?? v.port
-      const end = v.path.at(-2) ?? c.region
-      const beach = [v.target, ...(children.get(v.target) ?? [])].find(
-        (i) => regions[i].neighbors.includes(end),
-      )
-      if (beach !== undefined && v.path.length) {
-        v.target = beach
-        v.path[v.path.length - 1] = beach
+      v.port = harbour(v.port)
+      v.target = remap(v.target)
+      const end = v.path.at(-2) ?? remap(c.region)
+      if (v.path.length) {
+        if (!regions[v.target].neighbors.includes(end))
+          v.target = siblings(v.target).find((i) => regions[i].neighbors.includes(end)) ?? v.target
+        v.path[v.path.length - 1] = v.target
       }
       if (v.embarked) {
+        c.region = remap(c.region)
+        if (regions[c.region].home) c.region = v.path.length > 1 ? v.port : v.target
         c.path = v.path
         c.target = v.target
         continue
@@ -136,10 +204,16 @@ function upgrade(g: Game) {
     reroute(c, c)
   }
   for (const u of g.units) {
-    if (u.base !== undefined && (sea as readonly string[]).includes(u.kind))
-      u.base = ports.get(u.base) ?? u.base
-    if ((land as readonly string[]).includes(u.kind) && !u.embarked)
-      reroute(u, u.commander ? leaders.get(u.commander) : undefined)
+    const naval = (sea as readonly string[]).includes(u.kind)
+    if (u.base !== undefined) u.base = naval ? harbour(u.base) : remap(u.base)
+    if (u.target !== undefined) u.target = remap(u.target)
+    const leader = u.commander ? leaders.get(u.commander) : undefined
+    if ((land as readonly string[]).includes(u.kind) && !u.embarked) reroute(u, leader)
+    else {
+      u.region = u.embarked && leader ? leader.region : remap(u.region)
+      u.path = u.path.map(remap)
+      if (!naval && !u.embarked && !u.mission) Object.assign(u, interior(u.region, u))
+    }
   }
   resupply(g)
   updateIncome(g)

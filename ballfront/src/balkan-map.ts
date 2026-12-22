@@ -1,4 +1,4 @@
-import { height, width } from './atlas'
+import { height, width, regions } from './atlas'
 import type { Region } from './contract'
 
 // Administrative areas in the atlas preserve many of the boundaries used in
@@ -131,7 +131,13 @@ export function balkanOwner(r: Region): string {
       if (r.city === 'Tobruk') return 'uk'
       break
     case 'egypt':
-      if (r.province === 'Matruh' && lon < 25.4 && lat > 31.1) return 'italy'
+      // Only the coastal crossing at Sollum, not the inland desert beyond it.
+      if (
+        r.province === 'Matruh' &&
+        r.neighbors.some((i) => regions[i].home === 'italy') &&
+        r.neighbors.some((i) => !regions[i].home)
+      )
+        return 'italy'
   }
   return r.home
 }

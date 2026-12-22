@@ -4,7 +4,11 @@ import { changes } from '../server/delta'
 import { nation, regions } from './atlas'
 import { archive, restore } from './campaign-storage'
 import { createGame, step } from './engine'
-import { contains } from './ground-routes'
+import type { Game, Province } from './contract'
+import { contains, landPath } from './ground-routes'
+import previous from './legacy-atlas.json'
+import { readSnapshot } from './local-snapshot'
+import { seaSpawn } from './navy'
 import { pack, unpack } from './site-protocol'
 import { politicalView, visionFor } from './vision'
 
@@ -72,6 +76,74 @@ test('old maps preserve progress without duplicating buildings and recalculate o
   }
   game.provinces.pop()
   assert.throws(() => restore({ game }), /uyumsuz/)
+})
+
+test('the 10,323-node campaign remaps both save formats, standing orders, bases and merged sites', () => {
+  const game = createGame()
+  game.players.turkey = 'Player'
+  const root = nation.turkey.capital
+  const offset = 2807
+  assert.equal(previous.toNew.length + offset, 10323)
+  assert.equal(previous.toOld.length + offset, regions.length)
+  const old = previous.toNew.findIndex((id, i) =>
+    regions[id].home === 'turkey' &&
+    id !== i + offset &&
+    previous.toOld[id - offset] === i + offset &&
+    seaSpawn(id) !== undefined &&
+    !!landPath(game, 'turkey', root, id),
+  ) + offset
+  assert.ok(old >= offset)
+  const now = previous.toNew[old - offset]
+  const queue = game.countries.turkey.queue
+  queue.push({ kind: 'destroyer', region: old, qty: 2, remaining: 3, duration: 8 })
+  game.countries.turkey.squadOrders = { 1: { order: 'move', region: old } }
+  game.countries.turkey.reinforcementOrder = { order: 'move', region: old }
+  game.offers.push({ id: 90, from: 'greece', to: 'turkey', region: old, treaty: 'demand', expires: 40 })
+  const officer = game.commanders.find((c) => c.owner === 'turkey')!
+  Object.assign(officer, { target: old, path: [old], order: 'move' })
+  const fighter = game.units.find((u) => u.owner === 'turkey' && u.kind === 'fighter')!
+  Object.assign(fighter, { target: old, path: [old], mission: 'patrol' })
+  const ship = game.units.find((u) => u.owner === 'turkey' && u.kind === 'destroyer')!
+  ship.base = old
+
+  // The tail of the former atlas was Yugoslavia. Merging multiple pieces
+  // into one may not duplicate an active occupation or stack factory levels.
+  const last = 10322
+  const merged = previous.toNew.at(-1)!
+  const sibling = previous.toNew.indexOf(merged) + offset
+  assert.notEqual(sibling, last)
+  assert.equal(regions[merged].home, 'yugoslavia')
+  game.provinces.length = offset
+  for (const id of previous.toNew) game.provinces.push({ owner: regions[id].home, build: {} })
+  game.provinces[old].build.port = 4
+  game.provinces[last].build.factory = 3
+  game.provinces[sibling].build.factory = 4
+  Object.assign(game.provinces[last], { attacker: 'italy', capture: 0.42 })
+  const edits: [number, Province][] = []
+  game.provinces.forEach((p, i) => {
+    if (p.attacker || Object.keys(p.build).length) edits.push([i, p])
+  })
+  const packed = { atlas: 10323, supply: '-'.repeat(10323), edits }
+  const room = { code: 'SOLO', training: true }
+  const raw = { game, room, country: 'turkey', paused: true }
+  const slot = readSnapshot(JSON.stringify(raw), 'SOLO')!
+  const resumed = restore<{ game: Game }>(copy({ game: { ...game, provinces: packed } })).game
+  assert.deepEqual(slot.game, resumed)
+  assert.deepEqual(resumed.provinces.map((p) => p.owner), regions.map((r) => r.home))
+  assert.equal(resumed.provinces[merged].build.factory, 4)
+  assert.equal(resumed.provinces[merged].capture, 0.42)
+  assert.equal(resumed.provinces.filter((p) => p.attacker).length, 1)
+  assert.equal(resumed.provinces[now].build.port, 4)
+  assert.deepEqual(resumed.countries.turkey.queue, [{ ...queue[0], region: now }])
+  assert.equal(resumed.countries.turkey.squadOrders?.[1].region, now)
+  assert.equal(resumed.countries.turkey.reinforcementOrder?.region, now)
+  assert.equal(resumed.offers[0].region, now)
+  assert.equal(resumed.units.find((u) => u.id === ship.id)?.base, now)
+  assert.deepEqual(resumed.units.find((u) => u.id === fighter.id)?.path, [now])
+  const leader = resumed.commanders.find((c) => c.id === officer.id)!
+  assert.equal(leader.target, now)
+  assert.equal(leader.path.at(-1), now)
+  assert.deepEqual(restore(copy(archive({ game: resumed }))).game, copy(resumed))
 })
 
 test('shared broadcasts preserve fog, never omit construction or capture deltas and reject wrong atlases', () => {
