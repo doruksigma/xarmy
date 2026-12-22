@@ -206,6 +206,9 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
     if (!ready || s.paused || finished(s)) return emit('notice', 'Oyun duraklatıldı')
     const error = command(s.game, s.country, req.data)
     if (error) emit('notice', error)
-    else emit('ok', req.data.type)
+    else {
+      if (req.data.type === 'produce') emit('delta', delta(visionFor(s.game, s.country)))
+      emit('ok', req.data.type)
+    }
   }
 }

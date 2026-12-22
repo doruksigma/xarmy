@@ -4,7 +4,7 @@ import { regions, regionWeight } from './atlas'
 import { config, stats } from './balance'
 import { seaSpawn } from './navy'
 import { notify } from './diplomacy'
-import { arrive } from './stack-physics'
+import { arrive, mergeArrivals } from './stack-physics'
 import { offset } from './ground-front'
 import { assignSquads, retryRecruits } from './squads'
 
@@ -101,6 +101,14 @@ export function birth(g: Game, country: string, region: number, kind: Kind): Uni
   return u
 }
 
+function deliver(g: Game, id: string, region: number, kind: Kind, qty: number) {
+  for (let i = 0; i < qty; i++) {
+    const recruit = birth(g, id, region, kind)
+    if (g.players[id]) arrive(g, recruit)
+  }
+  g.countries[id].stats.produced += qty
+}
+
 function owned(g: Game, id: string, region: number) {
   return Number.isSafeInteger(region) && g.provinces[region]?.owner === id && !g.provinces[region].attacker
 }
@@ -130,13 +138,22 @@ export function economyAction(g: Game, id: string, cmd: Command): string | null 
       const { cost, people, oil, building } = stats[kind]
       if (!g.provinces[region].build[building]) return 'Gerekli bina yok'
       if (building === 'port' && seaSpawn(region) === undefined) return 'Denize kıyısı olan bir bölge seç'
-      if (c.queue.length >= maxQueue) return 'Üretim kuyruğu dolu'
+      const duration = productionDuration(g, id, region, kind)
+      if (duration && c.queue.length >= maxQueue) return 'Üretim kuyruğu dolu'
       if (c.money < cost * qty || c.people < people * qty || c.oil < oil * qty) return 'Kaynaklar yetersiz'
       c.money -= cost * qty
       c.people -= people * qty
       c.oil -= oil * qty
-      const duration = productionDuration(g, id, region, kind)
-      c.queue.push({ kind, qty, region, duration, remaining: duration })
+      if (duration) {
+        c.queue.push({ kind, qty, region, duration, remaining: duration })
+      } else {
+        // Attach the full batch to its squads and standing orders before the
+        // command response, even if a save follows without a simulation step.
+        const first = g.units.length
+        deliver(g, id, region, kind, qty)
+        assignSquads(g, first)
+        if (g.players[id]) mergeArrivals(g)
+      }
       return null
     }
     case 'research': {
@@ -181,14 +198,19 @@ function production(g: Game, id: string, c: Country, dt: number) {
       keep.push(job)
       continue
     }
+    // Older saves may contain paid ground orders. Finish the outstanding
+    // quantity once, on the first active tick the original site is secure.
+    if (stats[job.kind].duration === 0) {
+      if (Number.isSafeInteger(job.qty) && job.qty > 0 && job.qty <= maxBatch)
+        deliver(g, id, job.region, job.kind, job.qty)
+      continue
+    }
     const line = job.region + ':' + building
     let available = budgets.get(line) ?? dt
     while (job.qty && available + 1e-7 >= job.remaining) {
       available = Math.max(0, available - job.remaining)
-      const recruit = birth(g, id, job.region, job.kind)
-      if (g.players[id]) arrive(g, recruit)
+      deliver(g, id, job.region, job.kind, 1)
       job.qty--
-      c.stats.produced++
       job.remaining = job.duration
     }
     if (job.qty) {

@@ -43,12 +43,13 @@ function spec(
 ) {
   return { hp, attack, defense, speed, cost, armor, range, duration, people, oil, building, tech }
 }
+// A zero duration deploys the entire paid batch in the production command.
 export const stats = {
-  infantry: spec(100, 15, 20, 3, 100, 0, 1.6, 8, 100, 0, 'barracks', 'infantry'),
-  motor: spec(110, 18, 18, 7, 180, 4, 1.7, 12, 100, 8, 'barracks', 'infantry'),
-  tank: spec(200, 40, 30, 5, 400, 22, 2.2, 22, 50, 25, 'armor', 'armor'),
-  heavy: spec(300, 55, 50, 2, 650, 45, 2.5, 34, 60, 40, 'armor', 'armor'),
-  artillery: spec(80, 45, 8, 2, 300, 0, 6, 18, 65, 4, 'barracks', 'artillery'),
+  infantry: spec(100, 15, 20, 3, 100, 0, 1.6, 0, 100, 0, 'barracks', 'infantry'),
+  motor: spec(110, 18, 18, 7, 180, 4, 1.7, 0, 100, 8, 'barracks', 'infantry'),
+  tank: spec(200, 40, 30, 5, 400, 22, 2.2, 0, 50, 25, 'armor', 'armor'),
+  heavy: spec(300, 55, 50, 2, 650, 45, 2.5, 0, 60, 40, 'armor', 'armor'),
+  artillery: spec(80, 45, 8, 2, 300, 0, 6, 0, 65, 4, 'barracks', 'artillery'),
   fighter: spec(120, 35, 20, 15, 450, 4, 3, 24, 15, 35, 'airfield', 'air'),
   bomber: spec(160, 60, 15, 10, 600, 7, 2.5, 32, 25, 45, 'airfield', 'air'),
   destroyer: spec(250, 40, 30, 8, 500, 18, 4, 30, 120, 35, 'port', 'navy'),

@@ -4,7 +4,7 @@ Avrupa, Türkiye, Kuzey Afrika ve Sovyetler Birliği'nin batısını kapsayan, W
 
 ## Tarih ve senaryolar
 
-**1936** seferinde üstteki tarihe dokunarak tarihî kararları ve sıradaki olayın kalan süresini gör. Bir oyun saniyesi iki takvim günüdür. Üretim ve 10 saniyelik gelir döngüsü simülasyon süresini kullanır. İlk karar 12 Mart 1938’de, yaklaşık 6 dakika 41 saniye sonra gelir. Karar vermek için 45 oyun saniyesi vardır. Pencereyi kapatırsan tarihe tekrar dokun. Süre dolunca karar reddedilir.
+**1936** seferinde üstteki tarihe dokunarak tarihî kararları ve sıradaki olayın kalan süresini gör. Bir oyun saniyesi iki takvim günüdür. Hava ve deniz üretimi ile 10 saniyelik gelir döngüsü simülasyon süresini kullanır. İlk karar 12 Mart 1938’de, yaklaşık 6 dakika 41 saniye sonra gelir. Karar vermek için 45 oyun saniyesi vardır. Pencereyi kapatırsan tarihe tekrar dokun. Süre dolunca karar reddedilir.
 
 Avusturya ilhakı, Münih Anlaşması, I. Viyana Kararı, Prag’ın işgali, Polonya Seferi, üç Benelüks ülkesi, II. Viyana Kararı ve Barbarossa sırayla değerlendirilir. Ülkeler varlığını korumalı ve kara sınırını paylaşmalıdır. Tarihî toprak devirlerinde iki taraf da onay verir. Yapay zekâ teklifleri %90 olasılıkla kabul eder. Oyuncu kararı kayıttan yükleyerek kabul olasılığını yeniden çekemez. Savaş kararları doğrudan ilan sayılır ve anlaşmaları aşamaz. Yapay zekâ savaş sayısı sınırını ve bekleme süresini korur. Olayların sonucu oyuncuya ve haritaya göre değişir.
 
@@ -21,6 +21,8 @@ Haritada başlangıçtaki fiilî denetim gösterilir. Paris ve Fransa’nın Atl
 Karakter kamerasında **Güç** görünen kara birliklerinin can ve moral ağırlıklı güç payını gösterir. **İşgal** gerçek ele geçirme ilerlemesidir. Çatışma kadrajın dışında kalırsa görüş verisindeki en yakın etkin cephe özetlenir. Savaş sisindeki eski tahminler canlı göstergeye girmez.
 
 ## Birlikleri yönetme
+
+- **Üretim** panelinde piyade, motorize piyade, tank, ağır tank veya topçu seç. **Üretime al** düğmesi seçtiğin 1–10 birliği hemen sahaya çıkarır. Kaynak bedeli ve güvenli tesis şartı geçerlidir. Uçak ve gemi kuyrukları doluyken de kara birlikleri üretebilirsin. Eski kayıtlardaki bedeli ödenmiş kara birlikleri, tesis güvenliyse oyun devam eder etmez çıkar.
 
 - Her komutanın alt çubukta ayrı kartı var. Üst sırada ordu numarası, hedef ülkenin bayrağı ve mevcut asker sayısı görünür. Belirli bir ülke seçilmemişse kendi bayrağın görünür. Sol alttaki kalkanla sınır seç veya atanmış sınırı savun. Sağ alttaki kılıçlarla aynı cephede saldır. Kartın üstüne dokunarak o orduyu seç.
 - Yeni kara birlikleri önce etkin emirli ordulardaki boşlukları doldurur. Takviyeler aynı emri izler. Mevcut orduların ortak emri varsa yeni kurulan orduya da geçer. Farklı cepheler varsa yeni ordunun hedefini karttan seç. **Dur** otomatik hareketi keser. Geçiş yolu kapalıysa yeni askerler yol açılana kadar bekler. Tek bir askere verilen ayrı emir diğer askerlerin görevini değiştirmez.

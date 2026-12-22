@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import test from 'node:test'
 import { nation, regions } from '../src/atlas'
 import { stacks } from '../src/balls-view'
+import { stats } from '../src/balance'
 import { unpack, type Reply } from '../src/site-protocol'
 import { siteRequest } from './site'
 import { archive, restore, type Stored } from '../src/campaign-storage'
@@ -286,15 +287,35 @@ test(
     assert.ok(!joined.room?.free.includes('turkey'))
     assert.equal((await send(guest, 'coop', accept, rid)).country, 'turkey')
     leases[guest] = rid
-    const train = { type: 'produce', kind: 'infantry', qty: 1, region: nation.turkey.capital }
+    const train = { type: 'produce', kind: 'tank', qty: 2, region: nation.turkey.capital }
     assert.ok((await send(guest, 'cmd', train, nonce(), old)).expired)
-    assert.equal((await send(guest, 'cmd', train)).ok, 'produce')
+    const order = nonce()
+    const delivered = await send(guest, 'cmd', train, order)
+    assert.equal(delivered.ok, 'produce')
+    assert.equal(delivered.game!.elapsed, joined.game!.elapsed)
+    const original = new Set(joined.game!.units.map((u) => u.id))
+    const recruits = (reply: Reply) =>
+      reply.game!.units.filter((u) => u.owner === 'turkey' && !original.has(u.id))
+    const tanks = recruits(delivered)
+    assert.equal(tanks.length, train.qty)
+    assert.ok(tanks.every((u) => u.kind === 'tank' && u.region === train.region && u.squad))
+    assert.deepEqual(recruits(await send(guest, 'cmd', train, order)), tanks)
     const together = await send(host, 'sync')
     assert.deepEqual(
       together.coop!.players.filter((p) => p.country === 'turkey').map((p) => p.name),
       ['Ada', 'Ali'],
     )
-    assert.equal(together.game!.countries.turkey.queue.length, 1)
+    assert.deepEqual(recruits(together), tanks)
+    const before = joined.game!.countries.turkey
+    const paid = together.game!.countries.turkey
+    assert.equal(paid.queue.length, 0)
+    assert.equal(paid.stats.produced, before.stats.produced + train.qty)
+    assert.equal(paid.money, before.money - stats.tank.cost * train.qty)
+    assert.equal(paid.people, before.people - stats.tank.people * train.qty)
+    assert.equal(paid.oil, before.oil - stats.tank.oil * train.qty)
+    // Aircraft orders still take time and are shared only by the two co-commanders.
+    assert.equal((await send(guest, 'cmd', { ...train, kind: 'fighter', qty: 1 })).ok, 'produce')
+    assert.equal((await send(host, 'sync')).game!.countries.turkey.queue[0].kind, 'fighter')
     assert.equal((await send(other, 'sync')).game!.countries.turkey.queue.length, 0)
     assert.ok((await send(host, 'coop', { action: 'invite', id: c })).notice)
     now += 16000

@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import test, { type TestContext } from 'node:test'
 import { io, type Socket } from 'socket.io-client'
 import { nation, nations, regions } from '../src/atlas'
-import { config } from '../src/balance'
+import { config, stats } from '../src/balance'
 import { stacks } from '../src/balls-view'
 import { timeline } from '../src/calendar'
 import { stepHistory } from '../src/history'
@@ -258,12 +258,12 @@ test('30 clients may share one campaign, the next cannot take an unused country'
   assert.equal(switched.game.players[nations[0].id], 'P1', 'the partner retains the original country')
 })
 
-test('private training pauses the simulation and its recruitment timer together', async (t) => {
+test('private training pauses the simulation and its aircraft production timer together', async (t) => {
   const { server, connect } = await harness(t)
   const a = await connect('Officer')
   const { room } = await join(a, { create: { ...create, training: true }, country: 'turkey' })
   const g = server.rooms.get(room.code)!.game
-  await accepted(a, { type: 'produce', kind: 'infantry', qty: 1, region: nation.turkey.capital })
+  await accepted(a, { type: 'produce', kind: 'fighter', qty: 1, region: nation.turkey.capital })
   assert.equal(await request(a, 'pause', undefined, 'paused'), true)
   const now = g.elapsed,
     remaining = g.countries.turkey.queue[0].remaining
@@ -415,12 +415,20 @@ test('Socket co-op sends private invites and shares an army without resetting it
     ['Ada', 'Ali'],
   )
   assert.equal(await refuse(host, { action: 'invite', id: c }, 'coop'), 'Ülke dolu')
+  const before = shared.game.countries.turkey
+  const existing = new Set(shared.game.units.map((u) => u.id))
+  const qty = 3
   assert.equal(
-    await accepted(guest, { type: 'produce', kind: 'infantry', qty: 1, region: nation.turkey.capital }),
+    await accepted(guest, { type: 'produce', kind: 'infantry', qty, region: nation.turkey.capital }),
     'produce',
   )
   const view = await request<Campaign>(host, 'resync', undefined, 'world')
-  assert.equal(view.game.countries.turkey.queue.length, 1)
+  const troops = view.game.units.filter((u) => u.owner === 'turkey' && !existing.has(u.id))
+  assert.equal(troops.length, qty)
+  assert.ok(troops.every((u) => u.kind === 'infantry' && u.region === nation.turkey.capital && u.squad))
+  assert.equal(view.game.countries.turkey.queue.length, 0)
+  assert.equal(view.game.countries.turkey.stats.produced, before.stats.produced + qty)
+  assert.equal(view.game.countries.turkey.money, before.money - qty * stats.infantry.cost)
   assert.equal(view.coop!.outgoing, undefined)
   const chat = next<Chat>(host, 'chat')
   guest.emit('say', { channel: 'ally', text: 'Selam' })

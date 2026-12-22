@@ -28,7 +28,6 @@ const leader = (g: Game, u: Unit) => g.commanders.find((c) => c.id === u.command
 function recruit(g: Game, qty = 1) {
   const before = new Set(troops(g).map((u) => u.id))
   act(g, { type: 'produce', region: home, kind: 'infantry', qty })
-  step(g, qty * 8)
   const fresh = troops(g).filter((u) => !before.has(u.id))
   assert.equal(fresh.length, qty)
   return fresh

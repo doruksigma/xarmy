@@ -48,6 +48,7 @@ try {
       client.on(key, (value) => {
         events.push(key)
         state[key] = value
+        if (key === 'ok' && value === 'produce') state.deployment = state.delta
       })
     }
     const run = async (event, fn, timeout = 10000) => {
@@ -99,6 +100,21 @@ try {
     )
     await run('ok', () =>
       client.emit('cmd', { type: 'produce', kind: 'infantry', region: unit.region, qty: 1 }),
+    )
+    check(
+      state.deployment.state.countries?.turkey?.stats.produced === 1,
+      'instant deployment delta before acknowledgement',
+    )
+    check(state.deployment.state.countries.turkey.queue.length === 0, 'infantry bypasses the queue')
+    check(
+      state.deployment.units.some(
+        (u) =>
+          u.owner === 'turkey' &&
+          u.kind === 'infantry' &&
+          u.squad &&
+          !state.world.game.units.some((old) => old.id === u.id),
+      ),
+      'recruit and squad in the same delta',
     )
     await run('saved', () => {}, 45000)
     check(JSON.parse((await row('SOLO')).current.raw).game.elapsed >= 15, '15s autosave')

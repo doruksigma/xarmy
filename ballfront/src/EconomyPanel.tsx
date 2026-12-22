@@ -60,7 +60,10 @@ export default function Economy({ game: g, country, selected, focus, select, lan
     tech === 'supply'
       ? t('Kuşatmada daha az moral kaybı', 'Slower morale loss when isolated')
       : tech === 'industry'
-        ? t('Daha fazla gelir ve üretim hızı', 'Increased income and faster production')
+        ? t(
+            'Daha fazla gelir, daha hızlı uçak ve gemi üretimi',
+            'More income and faster aircraft and ship production',
+          )
         : t('Daha güçlü saldırı ve savunma', 'Stronger attack and defense')
   const disabled = c.fallen || !!g.winners
   const time = (n: number) => Math.ceil(n) + t(' sn', 's')
@@ -120,7 +123,9 @@ export default function Economy({ game: g, country, selected, focus, select, lan
     possible.find((r) => r.id === nation[country].capital) ??
     possible[0]
   const site = here && g.provinces[here.id]
-  const duration = here ? productionDuration(g, country, here.id, kind) : 0
+  const duration = here ? productionDuration(g, country, here.id, kind) : unit.duration
+  const instant = duration === 0
+  const queueFull = !instant && c.queue.length >= maxQueue
   const low = c.money < unit.cost * qty || c.people < unit.people * qty || c.oil < unit.oil * qty
   const blocked = !site || !!site.attacker || disabled
   function pick(id: number) {
@@ -258,7 +263,7 @@ export default function Economy({ game: g, country, selected, focus, select, lan
                   −
                 </button>
                 <b style={{ flex: 1, textAlign: 'center' }}>
-                  {qty} × {time(duration)}
+                  {instant ? qty + ' · ' + t('Anında', 'Instant') : qty + ' × ' + time(duration)}
                 </b>
                 <button
                   aria-label={t('Artır', 'More')}
@@ -278,52 +283,63 @@ export default function Economy({ game: g, country, selected, focus, select, lan
                 <span title={oil}>
                   <Fuel size={14} /> {qty * unit.oil}
                 </span>
-                <span>
-                  <Timer size={14} /> {time(qty * duration)}
-                </span>
+                {!instant && (
+                  <span>
+                    <Timer size={14} /> {time(qty * duration)}
+                  </span>
+                )}
               </div>
               <button
                 className="success"
-                disabled={blocked || low || c.queue.length >= maxQueue}
+                disabled={blocked || low || queueFull}
                 onClick={() => send({ type: 'produce', kind, qty, region: here.id })}
               >
                 {low
                   ? t('Kaynaklar yetersiz', 'Insufficient resources')
-                  : c.queue.length >= maxQueue
+                  : queueFull
                     ? t('Kuyruk dolu', 'Queue full')
-                    : t('Üretime al', 'Queue production')}
+                    : t('Üretime al', instant ? 'Deploy now' : 'Queue production')}
               </button>
+              {instant && (
+                <div className="note deployedCount" aria-live="polite">
+                  {t('Orduda', 'In service')} · {label(kind, lang)} ×
+                  {g.units.filter((u) => u.owner === country && u.kind === kind).length}
+                </div>
+              )}
             </>
           ) : (
             <div className="note">
               {t('Önce bu binayı inşa et', 'Build this facility first')} · {label(unit.building, lang)}
             </div>
           )}
-          <b className="gold">
-            {t('Üretim kuyruğu', 'Production queue')} · {c.queue.length}/{maxQueue}
-          </b>
-          {c.queue.map((job, index) => {
-            const state = jobState(g, country, job)
-            const line = job.region + ':' + stats[job.kind].building
-            const seconds = (finish.get(line) ?? 0) + job.remaining + (job.qty - 1) * job.duration
-            finish.set(line, seconds)
-            return (
-              <div key={job.region + '-' + index}>
-                <div className="line">
-                  {label(job.kind, lang)} ×{job.qty} · {time(seconds)}
+          {!instant && (
+            <b className="gold">
+              {t('Üretim kuyruğu', 'Production queue')} · {c.queue.length}/{maxQueue}
+            </b>
+          )}
+          {!instant &&
+            c.queue.map((job, index) => {
+              const state = jobState(g, country, job)
+              const line = job.region + ':' + stats[job.kind].building
+              const seconds = (finish.get(line) ?? 0) + job.remaining + (job.qty - 1) * job.duration
+              finish.set(line, seconds)
+              return (
+                <div key={job.region + '-' + index}>
+                  <div className="line">
+                    {label(job.kind, lang)} ×{job.qty} · {time(seconds)}
+                  </div>
+                  <div className="note">
+                    {title(job.region)} ·{' '}
+                    {state === 'active'
+                      ? t('Üretiliyor', 'In progress')
+                      : state === 'blocked'
+                        ? t('Bölgeyi savun veya tesisi yeniden kur', 'Defend the site or rebuild')
+                        : t('Sırada', 'Waiting')}
+                  </div>
+                  {progress(job.duration, job.remaining)}
                 </div>
-                <div className="note">
-                  {title(job.region)} ·{' '}
-                  {state === 'active'
-                    ? t('Üretiliyor', 'In progress')
-                    : state === 'blocked'
-                      ? t('Bölgeyi savun veya tesisi yeniden kur', 'Defend the site or rebuild')
-                      : t('Sırada', 'Waiting')}
-                </div>
-                {progress(job.duration, job.remaining)}
-              </div>
-            )
-          })}
+              )
+            })}
         </>
       )}
     </div>

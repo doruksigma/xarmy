@@ -3,9 +3,18 @@ import assert from 'node:assert/strict'
 import { nation, nations, regions } from './atlas'
 import { aiProfiles, config, stats } from './balance'
 import type { Command, Deal, Game, Treaty } from './contract'
+import { land } from './contract'
 import { command, createGame, step } from './engine'
 import { allied, atWar, canPass, checkVictory, conquer, stepDiplomacy } from './diplomacy'
-import { buildingCost, income, jobState, productionDuration, researchCost, stepEconomy } from './economy'
+import {
+  buildingCost,
+  income,
+  jobState,
+  maxQueue,
+  productionDuration,
+  researchCost,
+  stepEconomy,
+} from './economy'
 import { aiStep } from './ai'
 
 const tr = 'turkey',
@@ -81,34 +90,92 @@ test('only authoritative production costs are debited, rejecting forged sites, a
   assert.ok(command(g, '__proto__', { type: 'research', tech: 'air' }))
 })
 
-test('independent production lines run simultaneously, preserve queue order, and deliver reserves only when due', () => {
+test('all five land batches deploy in the accepted command, with costs, statistics and squads', () => {
+  const g = quiet(),
+    c = g.countries[tr]
+  c.money = c.people = c.oil = 10000
+  const first = g.units.length
+  for (const kind of land) {
+    const { money, people, oil } = c
+    assert.equal(productionDuration(g, tr, city, kind), 0)
+    act(g, tr, { type: 'produce', region: city, kind, qty: 2 })
+    assert.equal(c.money, money - 2 * stats[kind].cost)
+    assert.equal(c.people, people - 2 * stats[kind].people)
+    assert.equal(c.oil, oil - 2 * stats[kind].oil)
+    assert.equal(c.queue.length, 0)
+    assert.equal(c.stats.produced, g.units.length - first)
+    assert.equal(g.elapsed, 0)
+    assert.ok(
+      g.units.slice(-2).every((u) => u.kind === kind && u.region === city && u.owner === tr && u.squad),
+    )
+  }
+  const troops = g.units.slice(first)
+  assert.equal(troops.length, 10)
+  assert.ok(troops.every((u) => u.squad === troops[0].squad && u.squadName === '2. Ordu'))
+  stepEconomy(g, 60)
+  assert.equal(c.stats.produced, 10)
+  assert.equal(g.units.length, first + 10)
+})
+
+test('full timed lines do not block instant infantry, nor does recruitment advance a timer', () => {
+  const g = quiet(),
+    c = g.countries[tr]
+  c.money = c.oil = c.people = 100000
+  for (let i = 0; i < maxQueue; i++) act(g, tr, { type: 'produce', region: city, kind: 'fighter', qty: 1 })
+  const old = structuredClone(c.queue)
+  assert.ok(command(g, tr, { type: 'produce', region: city, kind: 'fighter', qty: 1 }))
+  act(g, tr, { type: 'produce', region: city, kind: 'infantry', qty: 10 })
+  assert.equal(c.stats.produced, 10)
+  assert.deepEqual(c.queue, old)
+})
+
+test('paid land orders from older saves resolve once when secure, without charging again', () => {
   const g = quiet(),
     c = g.countries[tr],
-    prev = g.nextId
-  act(g, tr, { type: 'produce', region: city, kind: 'infantry', qty: 2 })
-  act(g, tr, { type: 'produce', region: city, kind: 'motor', qty: 1 })
-  act(g, tr, { type: 'produce', region: city, kind: 'tank', qty: 1 })
+    funds = c.money
+  c.queue.push({ kind: 'infantry', region: city, remaining: 2, duration: 8, qty: 3 })
+  g.provinces[city].attacker = bg
+  step(g, 0)
+  g.elapsed += 0.1
+  stepEconomy(g, 0.1)
+  assert.equal(c.stats.produced, 0)
+  assert.ok(command(g, tr, { type: 'produce', region: city, kind: 'tank', qty: 1 }))
+  delete g.provinces[city].attacker
+  step(g, 0.1)
+  assert.equal(c.queue.length, 0)
+  assert.equal(c.stats.produced, 3)
+  assert.ok(g.units.slice(-3).every((u) => u.squad && u.kind === 'infantry'))
+  step(g, 1)
+  assert.equal(c.stats.produced, 3)
+  assert.equal(c.money, funds)
+})
+
+test('air and naval lines advance independently and preserve order within each facility', () => {
+  const g = quiet(),
+    c = g.countries[tr]
+  const port = regions.find((r) => r.home === tr && g.provinces[r.id].build.port)!.id
+  act(g, tr, { type: 'produce', region: city, kind: 'fighter', qty: 2 })
+  act(g, tr, { type: 'produce', region: city, kind: 'bomber', qty: 1 })
+  act(g, tr, { type: 'produce', region: port, kind: 'destroyer', qty: 1 })
   assert.deepEqual(
     c.queue.map((j) => jobState(g, tr, j)),
     ['active', 'waiting', 'active'],
   )
-  step(g, 0)
-  assert.equal(c.queue[0].remaining, 8)
-  step(g, 7.9)
+  const first = g.units.length
+  stepEconomy(g, 23.9)
   assert.equal(c.stats.produced, 0)
-  step(g, 0.1)
+  stepEconomy(g, 0.1)
   assert.equal(c.stats.produced, 1)
   assert.equal(c.queue[0].qty, 1)
-  assert.equal(c.queue[1].remaining, 12)
-  assert.ok(Math.abs(c.queue[2].remaining - 14) < 0.001)
-  step(g, 20)
-  const produced = g.units.filter((u) => u.id >= prev && u.owner === tr)
+  assert.equal(c.queue[1].remaining, stats.bomber.duration)
+  assert.ok(Math.abs(c.queue[2].remaining - 6) < 0.001)
+  stepEconomy(g, 6)
+  stepEconomy(g, 50)
   assert.deepEqual(
-    produced.map((u) => u.kind),
-    ['infantry', 'infantry', 'tank', 'motor'],
+    g.units.slice(first).map((u) => u.kind),
+    ['fighter', 'destroyer', 'fighter', 'bomber'],
   )
-  assert.ok(produced.every((u) => !u.commander && u.region === city))
-  assert.ok(produced.every((u) => u.squad === produced[0].squad && u.squadName === '2. Ordu'))
+  assert.ok(g.units.slice(first).every((u) => !u.commander && !u.squad))
   assert.equal(c.stats.produced, 4)
   assert.equal(c.queue.length, 0)
 })
@@ -122,12 +189,12 @@ test('ownership controls payments and clears the losing production queue, includ
   const funds = c.money
   step(g, config.day)
   assert.equal(c.money, funds + baseline)
-  act(g, tr, { type: 'produce', kind: 'infantry', qty: 1, region: city })
+  act(g, tr, { type: 'produce', kind: 'fighter', qty: 1, region: city })
   g.wars.push([bg, tr])
   g.provinces[city].attacker = bg
   assert.equal(jobState(g, tr, c.queue[0]), 'blocked')
   stepEconomy(g, 1)
-  assert.equal(c.queue[0].remaining, stats.infantry.duration)
+  assert.equal(c.queue[0].remaining, stats.fighter.duration)
   conquer(g, city, bg)
   assert.equal(g.provinces[city].owner, bg)
   assert.ok(c.income < baseline)
@@ -135,26 +202,28 @@ test('ownership controls payments and clears the losing production queue, includ
   assert.equal(g.countries[bg].income, income(g, bg).money)
   assert.equal(c.queue.length, 0)
   act(g, bg, { type: 'produce', kind: 'infantry', qty: 1, region: city })
-  assert.equal(g.countries[bg].queue.length, 1)
+  assert.equal(g.countries[bg].queue.length, 0)
+  assert.equal(g.units.at(-1)?.owner, bg)
+  assert.equal(g.units.at(-1)?.region, city)
 })
 
 test('facility and research improvements stop at level 5 and affect new recruitment times', () => {
   const g = quiet(),
     c = g.countries[tr]
   c.money = 25_000
-  const initial = productionDuration(g, tr, city, 'infantry')
+  const initial = productionDuration(g, tr, city, 'fighter')
   for (let level = 1; level <= 4; level++) {
     const before = c.money
-    act(g, tr, { type: 'build', region: city, building: 'barracks' })
+    act(g, tr, { type: 'build', region: city, building: 'airfield' })
     act(g, tr, { type: 'research', tech: 'industry' })
-    assert.equal(c.money, before - buildingCost('barracks', level) - researchCost(level))
+    assert.equal(c.money, before - buildingCost('airfield', level) - researchCost(level))
     assert.ok(command(g, tr, { type: 'research', tech: 'air' }))
     stepEconomy(g, c.research!.duration)
     assert.equal(c.tech.industry, level + 1)
   }
   assert.ok(command(g, tr, { type: 'research', tech: 'industry' }))
-  assert.ok(command(g, tr, { type: 'build', region: city, building: 'barracks' }))
-  assert.ok(productionDuration(g, tr, city, 'infantry') < initial)
+  assert.ok(command(g, tr, { type: 'build', region: city, building: 'airfield' }))
+  assert.ok(productionDuration(g, tr, city, 'fighter') < initial)
 })
 
 test('war requires a ready justification, ally co-belligerence works, and armistice ends the correct war only', () => {

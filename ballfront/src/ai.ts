@@ -225,8 +225,9 @@ function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
       opponents(g, id).length * profile.warReserve,
   )
   const queued = c.queue.reduce((sum, job) => sum + job.qty, 0)
-  if (c.queue.length >= profile.queue || own.length + queued >= target) return
+  if (own.length + queued >= target) return
   const produce = (kind: Kind) => {
+    if (stats[kind].duration && c.queue.length >= profile.queue) return false
     const building = stats[kind].building
     const place = site(building)
     if (!place) {

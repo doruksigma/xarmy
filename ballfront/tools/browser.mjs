@@ -219,6 +219,7 @@ try {
   if (solo) {
     // Verify the eleventh troop using real production, without mutating game state.
     await button(p, 'Üretim').tap()
+    await p.getByText('1 · Anında', { exact: true }).waitFor()
     await button(p, 'Üretime al').tap()
     await button(p, 'Üretim').tap()
     await advisor.tap()

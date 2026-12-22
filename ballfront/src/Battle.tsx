@@ -617,7 +617,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     ),
     t(
       'Üretim menüsünde Piyade seç ve Üretime al düğmesine bas.',
-      'Select Infantry under Production and press Queue production.',
+      'Select Infantry under Production and press Deploy now.',
     ),
     t(
       'Diplomasi menüsünde bir komşu seç ve Gerekçe oluştur.',
