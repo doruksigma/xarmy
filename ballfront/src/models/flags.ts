@@ -3,6 +3,7 @@ import { CanvasTexture, SRGBColorSpace } from 'three'
 // Original, simplified 1936 field insignia. The same artwork is used for
 // political markers and 3D skins, independent of OS emoji / flag support.
 const urls = new Map<string, string>()
+const standards = new Map<string, CanvasTexture>()
 const skins = new Map<string, CanvasTexture>()
 const red = '#ed2532',
   white = '#fffcf2',
@@ -16,9 +17,9 @@ const green = '#12835c',
 const stripes: Record<string, string[]> = {
   germany: [black, white, '#dc2533'],
   france: [navy, white, red],
-  vichy: [navy,white,red],
-  croatia: [red,white,navy],
-  slovakia: [white,navy,red],
+  vichy: [navy, white, red],
+  croatia: [red, white, navy],
+  slovakia: [white, navy, red],
   italy: [green, white, red],
   poland: [white, '#e5234c'],
   czechoslovakia: [white, red],
@@ -40,7 +41,7 @@ const stripes: Record<string, string[]> = {
   syria: [green, white, black],
   lebanon: [navy, white, red],
 }
-const vertical = new Set(['vichy','france', 'belgium', 'romania', 'italy', 'ireland', 'lebanon'])
+const vertical = new Set(['vichy', 'france', 'belgium', 'romania', 'italy', 'ireland', 'lebanon'])
 const nordic: Record<string, [string, string, string?]> = {
   iceland: ['#12579f', red, white],
   finland: [white, navy],
@@ -50,8 +51,8 @@ const nordic: Record<string, [string, string, string?]> = {
 }
 function canvas(country: string, ball: boolean) {
   const image = document.createElement('canvas')
-  image.width = ball ? 256 : 300
-  image.height = ball ? 256 : 200
+  image.width = ball ? 384 : 300
+  image.height = ball ? 384 : 200
   const ctx = image.getContext('2d')!
   ctx.scale(image.width / 300, image.height / 200)
   const rect = (color: string, x = 0, y = 0, w = 300, h = 200) => {
@@ -98,6 +99,28 @@ function canvas(country: string, ball: boolean) {
     }
   }
   switch (country) {
+    case 'croatia':
+    case 'slovakia': {
+      const y = emblem - 18
+      polygon(white, 117, y - 3, 183, y - 3, 183, y + 30, 150, y + 45, 117, y + 30)
+      polygon(red, 120, y, 180, y, 180, y + 28, 150, y + 41, 120, y + 28)
+      if (country === 'croatia') {
+        for (let i = 0; i < 4; i++)
+          for (let j = i % 2; j < 5; j += 2) rect(white, 120 + j * 12, y + i * 7, 12, 7)
+      } else {
+        rect(white, 146, y + 2, 8, 31)
+        rect(white, 136, y + 8, 28, 4)
+        rect(white, 131, y + 17, 38, 4)
+        polygon(navy, 120, y + 28, 135, y + 25, 150, y + 20, 165, y + 25, 180, y + 28, 150, y + 41)
+      }
+      break
+    }
+    case 'vichy':
+      if (ball) {
+        disc(navy, 150, emblem, 16)
+        star(gold, 150, emblem, 11)
+      }
+      break
     case 'turkey': {
       const x = ball ? 132 : 114,
         r = ball ? 31 : 53
@@ -298,4 +321,13 @@ export function flagSkin(country: string) {
     skins.set(country, skin)
   }
   return skins.get(country)!
+}
+
+export function standard(country: string) {
+  if (!standards.has(country)) {
+    const texture = new CanvasTexture(canvas(country, false))
+    texture.colorSpace = SRGBColorSpace
+    standards.set(country, texture)
+  }
+  return standards.get(country)!
 }

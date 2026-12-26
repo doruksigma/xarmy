@@ -8,6 +8,10 @@ import { landBall as isLand } from '../balls-view'
 
 export { visualStacks } from '../balls-view'
 
+// Counts belong on the strength badge. Use one ball scale for every land
+// marker, including when a model swaps to its flat flag at the roster limit.
+const LAND_SCALE = 0.85
+
 export type Pose = Point & {
   height: number
   yaw: number
@@ -46,7 +50,7 @@ export function poseFor(members: Unit[]): Pose {
     stride: 0,
     gait: 0,
     height: displayHeight(entity),
-    size: 0.5,
+    size: isLand(entity) ? LAND_SCALE : 0.5,
     radius: 8,
     screen: { x: 0, y: 0 },
     render: { x: entity.x, y: entity.y },
@@ -88,7 +92,7 @@ export function closeFormation(
     const u = p.entity
     const city = regions[u.region]
     const land = isLand(u)
-    p.size = land ? (p.members.length > 1 ? 0.8 : 0.5) : 0.68
+    p.size = land ? LAND_SCALE : 0.68
     let dx = 0,
       dy = 0
     if (!u.path.length && u.tx === undefined && !u.mission) {
@@ -131,7 +135,9 @@ export function separate(poses: Map<number, Pose>, v: View, models: Set<number>)
   const disks: Disc[] = [],
     cities = new Set<number>()
   const z = v.zoom,
-    small = z < 14
+    small = z < 14,
+    // Maintain a readable footprint between overview and full 3D zoom.
+    landDiameter = Math.max(9, Math.min(22, z * 1.45), z * LAND_SCALE)
   let maxR = 0
   for (const [key, p] of poses) {
     const u = p.entity,
@@ -144,8 +150,7 @@ export function separate(poses: Map<number, Pose>, v: View, models: Set<number>)
     if (pt.x < -120 || pt.y < -120 || pt.x > v.sw + 120 || pt.y > v.sh + 120) continue
     const n = p.members.length
     const diameter = ground
-      ? (small ? Math.max(5, z * 0.81) : actual ? Math.max(14, z * 0.49) : 14) *
-        (n > 1 ? 1.36 + Math.min(0.38, Math.log2(n) * 0.11) : 1)
+      ? landDiameter
       : actual
         ? Math.max(12, (u.base !== undefined && !u.mission ? 0.38 : 0.78) * z)
         : 14

@@ -1,0 +1,10 @@
+{
+  "recipe": "sentry",
+  "label": "Ballfront | Turkish infantry | map",
+  "body": "#ed2336",
+  "helmet": "#63785a",
+  "band": "#704739",
+  "metal": "#efb34f",
+  "segments": 20,
+  "single_draw": true
+}

@@ -4,6 +4,7 @@ import type { ThreeElements } from '@react-three/fiber'
 import {
   AdditiveBlending,
   CanvasTexture,
+  DoubleSide,
   Color,
   Group,
   Mesh,
@@ -15,10 +16,11 @@ import {
 import type { Kind } from './contract'
 import { asset, ballGeometry, eyes, hat, paint, pi, weapon } from './models/geometry'
 import { extra, vehicle, levelMarks, treads, treadPhases } from './models/vehicles'
+import { useFieldKit } from './models/field-kit'
 import { enamel } from './models/enamel'
 import { GraphicsBoundary } from './GraphicsBoundary'
 import { useGraphicsReady } from './graphics'
-import { flagURL, flagSkin } from './models/flags'
+import { flagURL, flagSkin, standard } from './models/flags'
 export { flagURL } from './models/flags'
 
 export type ModelProps = ThreeElements['group'] & {
@@ -111,6 +113,12 @@ function face(country: string) {
   }
   return inks.get(country)!
 }
+const decals = new Map<string, MeshBasicMaterial>()
+function decal(country: string) {
+  if (!decals.has(country))
+    decals.set(country, new MeshBasicMaterial({ map: standard(country), side: DoubleSide }))
+  return decals.get(country)!
+}
 const plane = asset('ground', () => new PlaneGeometry())
 const hitting = new MeshBasicMaterial({
   color: '#ff572a',
@@ -142,6 +150,7 @@ export const Model = memo(function Model({
     heavy = kind === 'heavy'
   const flying = kind === 'fighter' || kind === 'bomber'
   const ship = kind === 'destroyer' || kind === 'battleship' || kind === 'submarine'
+  const kit = useFieldKit(full && (troop || tank || kind === 'motor'))
   const body = useRef<Group>(null),
     sentry = useRef<Group>(null),
     gaze = useRef<Group>(null)
@@ -208,10 +217,14 @@ export const Model = memo(function Model({
       position={troop ? [0, 0.43, 0] : tank ? [-0.041, 0.706, -0.051] : [0, 0.613, 0.105]}
       scale={troop ? 1 : tank ? 0.365 : 0.301}
     >
-      <mesh geometry={ballGeometry(full)} material={face(country)} castShadow={hero} />
-      <mesh geometry={hat(commander, full)} material={paint} castShadow={hero} />
-      <group ref={gaze} position={[0, 0.017, 0]}>
-        <mesh geometry={eyes(full)} material={whiteEyes} />
+      <mesh geometry={kit?.body ?? ballGeometry(full)} material={face(country)} castShadow={hero} />
+      <mesh
+        geometry={kit && !commander ? kit.helmet(country) : hat(commander, full)}
+        material={paint}
+        castShadow={hero}
+      />
+      <group ref={gaze} position={[0, kit ? 0 : 0.017, 0]}>
+        <mesh geometry={kit?.gaze ?? eyes(full)} material={kit ? paint : whiteEyes} />
       </group>
       {troop && level > 1 && <mesh geometry={levelMarks(kind, Math.min(5, level - 1))} material={paint} />}
       {kind === 'infantry' && (
@@ -248,6 +261,39 @@ export const Model = memo(function Model({
         {!troop && (
           <mesh geometry={vehicle(kind, full)} material={paint} castShadow={hero} receiveShadow={hero} />
         )}
+        {full && ship && (
+          <mesh
+            geometry={plane}
+            material={decal(country)}
+            position={
+              kind === 'submarine'
+                ? [0.057, 0.367, -0.032]
+                : [0.051, kind === 'battleship' ? 0.597 : 0.533, 0.029]
+            }
+            scale={[0.104, 0.058, 1]}
+          />
+        )}
+        {full && kind === 'artillery' && (
+          <mesh
+            geometry={plane}
+            material={decal(country)}
+            position={[0.169, 0.37, 0.144]}
+            rotation={[-0.14, 0, 0]}
+            scale={[0.122, 0.072, 1]}
+          />
+        )}
+        {full &&
+          flying &&
+          [-1, 1].map((s) => (
+            <mesh
+              key={s}
+              geometry={plane}
+              material={decal(country)}
+              position={[s * (kind === 'bomber' ? 0.843 : 0.696) * 0.704, 0.288, 0.066]}
+              rotation={[-pi / 2, 0, 0]}
+              scale={[0.111, 0.075, 1]}
+            />
+          ))}
         {!tank && character}
         {tank && (
           <>

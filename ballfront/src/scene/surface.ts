@@ -26,6 +26,8 @@ export function pixelsPerUnit(camera: Camera, viewportHeight: number) {
       : 1
 }
 
+// Linear mask atlas. Channels are field age, furrows and shaded rock relief.
+const pastureUrl = new URL('./countryside.webp', import.meta.url).href
 const landUrl = new URL('./relief.jpg', import.meta.url).href
 const coastUrl = new URL('./shelf.png', import.meta.url).href
 
@@ -58,19 +60,14 @@ function makePaper() {
     }
   }
   for (let i = 0; i < field.length; i++) {
-    const slope = field[i] - field[(i + size) % field.length]
-    pixels[4 * i] = 255 * (0.5 + field[i] * 0.9)
+    // Seamless gradients across both axes for the short wind waves.
+    const east = (i & ~255) + ((i + 1) & 255)
+    const south = (i + size) % field.length
+    const byte = (n: number) => Math.min(255, Math.max(0, Math.round(n)))
+    pixels[4 * i] = byte(255 * (0.5 + field[i] * 0.9))
     pixels[4 * i + 1] = random() * 255
-    pixels[4 * i + 2] = Math.min(255, Math.max(0, 128 + 3000 * slope))
-    // Pack a seamless patchwork of narrow fields in the spare alpha channel.
-    // Its mip chain also filters the hedgerows when the camera pulls back.
-    const x = i % size
-    const y = i >> 8
-    const row = y >> 5
-    const strip = (x + 11 * row) & 255
-    const patch = field[row * 4608 + (strip >> 4) * 15]
-    const ridge = (y & 31) === 0 || (strip & 15) === 0
-    pixels[4 * i + 3] = Math.max(0, Math.min(255, 130 + patch * 280 + (ridge ? -44 : 3)))
+    pixels[4 * i + 2] = byte(128 + 3000 * (field[i] - field[south]))
+    pixels[4 * i + 3] = byte(128 + 3000 * (field[i] - field[east]))
   }
   const tex = new DataTexture(pixels, size, size)
   tex.wrapS = tex.wrapT = RepeatWrapping
@@ -83,7 +80,7 @@ function makePaper() {
 
 export type Surface = ReturnType<typeof useSurface>
 export function useSurface(quality: number, menu: boolean) {
-  // Wait for neither texture to start the game. Neutral multipliers let
+  // Never wait for textures to start the game. Neutral multipliers let
   // the board keep working if a request is interrupted or a map is absent.
   const detailed = quality > 0
   const uniforms = useMemo(
@@ -93,6 +90,8 @@ export function useSurface(quality: number, menu: boolean) {
       fogRange: { value: new Vector2(7, 35) },
       pixel: { value: 0.1 },
       strokeFloor: { value: 0 },
+      pastureMap: { value: null as Texture | null },
+      pastureReady: { value: 0 },
       reliefMap: { value: null as Texture | null },
       coastMap: { value: null as Texture | null },
       reliefReady: { value: 0 },
@@ -111,7 +110,17 @@ export function useSurface(quality: number, menu: boolean) {
       uniforms.coastMap.value = t
       uniforms.coastReady.value = 1
     })
-    // At the lowest setting save the extra 15 MB of GPU memory.
+    // Oblique views need better filtering for the thin field boundaries.
+    // The lowest tier skips both detail maps and keeps the procedural base.
+    const pasture = detailed
+      ? loader.load(pastureUrl, (t) => {
+          if (!active) return
+          t.wrapS = t.wrapT = RepeatWrapping
+          t.anisotropy = quality > 1 ? 4 : 1
+          uniforms.pastureMap.value = t
+          uniforms.pastureReady.value = 1
+        })
+      : undefined
     const relief = detailed
       ? loader.load(landUrl, (t) => {
           if (!active) return
@@ -123,10 +132,13 @@ export function useSurface(quality: number, menu: boolean) {
       active = false
       uniforms.coastMap.value = uniforms.reliefMap.value = null
       uniforms.coastReady.value = uniforms.reliefReady.value = 0
+      uniforms.pastureMap.value = null
+      uniforms.pastureReady.value = 0
+      pasture?.dispose()
       coast.dispose()
       relief?.dispose()
     }
-  }, [uniforms, detailed])
+  }, [uniforms, detailed, quality])
   useEffect(() => () => uniforms.paper.value.dispose(), [uniforms])
   const still = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), [])
   useFrame(({ clock, camera, scene, size, gl }) => {
@@ -150,10 +162,13 @@ export function useSurface(quality: number, menu: boolean) {
 }
 
 export const terrainVertex = `
+  attribute float biome;
+  varying float vBiome;
   varying vec2 vPoint;
   varying vec3 vTint;
   varying vec2 vClip;
   void main() {
+    vBiome = biome;
     vPoint = position.xz;
     vTint = color;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
@@ -161,7 +176,19 @@ export const terrainVertex = `
   }
 `
 
-export const surfaceCommon = `
+// Same world-space key as Scene's directional light. Ocean reflections,
+// ground cloud shadows and the sky use one linear-light colour convention.
+export const atmosphere = `
+  const vec3 sunDirection = normalize(vec3(-6.,8.,4.));
+  const vec3 horizon = vec3(.584,.761,.847);
+  vec3 clearSky(float altitude, float sun) {
+    float blue = 1. - exp(-4.7 * altitude);
+    vec3 scattering = mix(vec3(.655,.807,.921),vec3(.016,.151,.402),blue);
+    float glow = .31 * pow(sun,7.) + .66 * pow(sun,43.);
+    return scattering + vec3(1.,.82,.56) * glow;
+  }
+`
+export const surfaceCommon = atmosphere + `
   uniform float drift, detailLevel, coastReady, page;
   uniform sampler2D paper, coastMap;
   uniform vec2 span, fogRange;
@@ -174,7 +201,7 @@ export const surfaceCommon = `
   vec3 daylight(vec3 col, vec2 p, vec2 clip) {
     vec2 wind = vec2(drift * .0016, drift * .0007);
     float clouds = texture2D(paper, p / 47. - wind).r;
-    float sun = smoothstep(.28, .67, clouds + .09 * clip.y);
+    float sun = 1. - smoothstep(.32,.72, clouds - .09 * clip.y);
     vec3 shade = vec3(.69,.795,.96);
     vec3 light = vec3(1.23,1.13,1.015);
     col *= mix(shade, light, sun);
@@ -182,7 +209,7 @@ export const surfaceCommon = `
     float haze = page * smoothstep(.12,1.,clip.y);
     col = mix(col,vec3(.78,.846,.9),haze * .24);
     // Orthographic clip w is 1. In perspective, soften the map into the horizon.
-    return mix(col, vec3(.584,.761,.847), smoothstep(fogRange.x,fogRange.y,1. / gl_FragCoord.w));
+    return mix(col, horizon, smoothstep(fogRange.x,fogRange.y,1. / gl_FragCoord.w));
   }
 `
 
@@ -191,42 +218,53 @@ export const terrainFragment =
   `
   varying vec2 vPoint, vClip;
   varying vec3 vTint;
-  uniform sampler2D reliefMap;
-  uniform float reliefReady;
+  varying float vBiome;
+  uniform sampler2D reliefMap, pastureMap;
+  uniform float reliefReady, pastureReady;
   void main() {
+    float depth = 1. / gl_FragCoord.w;
+    float nearGround = (1. - smoothstep(9., 26., depth)) * float(!isOrthographic);
     float hill = texture2D(reliefMap, atlasUV(vPoint)).r - .808;
-    float shore = 1. - smoothstep(.0, .074, coastDistance(vPoint));
-    vec2 fieldUV = mat2(.91,.41,-.41,.91)*vPoint;
-    vec4 fibre = texture2D(paper, fieldUV / 6.) - .5;
-    vec3 grain = fibre.rgb;
-    // Ease the atlas relief into finer grain at eye level.
-    float nearGround = (1. - smoothstep(7., 16., 1. / gl_FragCoord.w)) * float(!isOrthographic);
-    float hills = clamp(hill * 1.67, -.39, .35) * reliefReady * (1. - .58 * nearGround);
-    if (detailLevel > 0. && nearGround > 0.) {
-      grain += nearGround * (texture2D(paper, vPoint * .81).rgb - .5);
-    }
-    float fields = fibre.a * smoothstep(-.19, .13, grain.r) * detailLevel;
-    float flecks = dot(grain,vec3(.24,.081,.07)) * (.42 + .58 * detailLevel) + fields*.35;
+    float shore = 1. - smoothstep(.0, .065, coastDistance(vPoint));
+    float hills = clamp(hill * 1.94,-.49,.41) * reliefReady;
+    vec2 uv = mat2(.91,.41,-.41,.91) * vPoint;
+    vec3 grain = texture2D(paper, uv / 6.).rgb - .5;
+    float flecks = dot(grain,vec3(.33,.085,.083)) * (.4 + .6 * detailLevel);
     vec3 col = vTint * (1. + hills + flecks);
-    if (nearGround > 0.) {
-      // At ground level there are ribbons of grass and stubble beneath
-      // each country's ink. Keep the same political colours at a distance.
-      float pasture = smoothstep(.27,.72, texture2D(paper, fieldUV/8.).r + grain.r*.24);
-      vec3 earth = mix(vec3(.068,.202,.085), vec3(.60,.495,.14), pasture);
-      float tone = dot(vTint,vec3(.3,.55,.15));
-      earth *= (1.+grain.r*.68+grain.g*.32) * (.55+tone);
-      col = mix(col,earth,nearGround*.53);
-      if(detailLevel>0.) {
-        vec4 furrow = texture2D(paper, fieldUV*vec2(.67, .19));
-        float row = .5 - furrow.g + .72 * (furrow.a - .5);
-        col *= 1. + row * nearGround * .24;
+    if (vBiome > .5 && (nearGround > 0. || detailLevel > 0.)) {
+      float hidden = step(4.5, vBiome);
+      float biome = vBiome - hidden * 4.;
+      float forest = 1. - step(.5, abs(biome - 2.));
+      float rock = 1. - step(.5, abs(biome - 3.));
+      float desert = step(3.5, biome);
+      // One local mask, sampled twice. Stretch the field systems with
+      // broad noise and rotate the close detail to break repetition.
+      vec3 farmland = vec3(.5 + grain.r, .5 + grain.b, .5);
+      float stone = grain.b;
+      if (pastureReady > .5) {
+        farmland = texture2D(pastureMap, uv/9. + grain.r*.012).rgb;
+        stone = texture2D(pastureMap, vPoint * .52).b - .5;
       }
+      float meadow = texture2D(paper, vPoint / 11.).r;
+      float planted = smoothstep(.18,.64, meadow + grain.r*.39) * (1.-.81*forest);
+      float age = mix(meadow, farmland.r, planted);
+      float dry = smoothstep(.47,.96,age + .19 * grain.r);
+      vec3 grass = mix(vec3(.038,.099,.026),vec3(.25,.336,.067),smoothstep(.0,.6,age));
+      vec3 earth = mix(grass, vec3(.62,.418,.121), dry);
+      earth = mix(earth,vec3(.029,.119,.051),forest * .57);
+      earth = mix(earth,vec3(.215,.192,.148),rock * smoothstep(.25,.71,meadow - grain.r));
+      earth = mix(earth,vec3(.631,.418,.187),desert * .92);
+      float furrows = (farmland.g - .5) * planted * (1.-.78*rock-.92*desert);
+      float bumps = (farmland.b - .5) * (.61 + .54*rock) + stone * .58;
+      earth *= max(.16,1. + furrows*.79 + bumps + hills*.54 + flecks);
+      // Pull back into the existing political map. Geographic relief is
+      // visible on the ink without ever displacing units or click targets.
+      col *= 1. + detailLevel * (.17 * bumps + .34 * furrows);
+      col = mix(col, earth * (1. - .47*hidden), nearGround*.929);
     }
-    col = mix(col, vec3(.81,.66,.36), .24 * shore);
-    col += fields * vec3(.034,.046,-.012);
+    col = mix(col, vec3(.71,.554,.278), .24 * shore);
     col += max(0.,hills) * vec3(.125,.109,.072);
-    col = daylight(col, vPoint, vClip);
-    gl_FragColor = vec4(col, 1.);
+    gl_FragColor = vec4(daylight(col, vPoint, vClip), 1.);
     #include <colorspace_fragment>
   }
 `

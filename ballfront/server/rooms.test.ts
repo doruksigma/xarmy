@@ -337,12 +337,14 @@ test('Socket.IO shares earned squad points only with their seat and resumes the 
   assert.ok(await refuse(host, { ...spend, skill: 'invalid' }))
   assert.ok(await refuse(host, { ...spend, points: 9 }))
 
+  // Socket.IO can deliver world and the next delta in the same batch.
+  // Listen synchronously at the snapshot boundary, before the await resumes.
+  const patches: Patch[] = []
+  host.once('world', () => host.on('delta', (p) => patches.push(p)))
   const full = await request<Campaign>(host, 'resync', undefined, 'world')
   const before = full.game.countries.turkey.squadProgress![id]
   assert.equal(before.level, 2)
   assert.equal(before.points, 1)
-  const patches: Patch[] = []
-  host.on('delta', (p) => patches.push(p))
   // Both commands travel before the first acknowledgement.
   const [ok, error] = await Promise.all([accepted(host, spend), refuse(host, { ...spend, skill: 'speed' })])
   assert.equal(ok, 'squadSkill')

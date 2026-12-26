@@ -1,0 +1,20 @@
+ORBIT / EARTH SURVEY
+Source imagery courtesy NASA Earth Observatory.
+
+terra — Blue Marble: Next Generation, August 2004, topography and bathymetry
+Reto Stöckli, NASA Earth Observatory, Goddard Space Flight Center
+https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/
+
+vapour — The Blue Marble, combined global cloud cover
+Reto Stöckli, with enhancements by Robert Simmon, NASA Earth Observatory
+https://science.nasa.gov/earth/earth-observatory/the-blue-marble-true-color-global-imagery-at-1km-resolution/
+
+lights — Black Marble, Earth at Night 2016
+NASA Earth Observatory, NASA GSFC / Suomi NPP VIIRS
+https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144898/BlackMarble_2016_3km.jpg
+
+NASA public imagery adapted for this game by channel extraction, resampling
+and color grading. No endorsement by NASA is implied.
+https://www.nasa.gov/nasa-brand-center/images-and-media/
+
+rift, drift and the other worlds are original procedural artwork.

@@ -10,7 +10,8 @@ import {
   CircleGeometry,
   Color,
   ConeGeometry,
-  DodecahedronGeometry,
+  DataTexture,
+  LinearFilter,
   Group,
   InstancedMesh,
   MeshBasicMaterial,
@@ -21,6 +22,8 @@ import {
   BufferGeometry,
   Float32BufferAttribute,
 } from 'three'
+import { facade, belfry, airstrip, foundry, harbour, encampment, pillbox, crossing } from './hamlets'
+import { summit, spruce, broadleaf, project, weathering } from './woodland'
 import { regions, rivers, regionWeight } from '../atlas'
 import { instanceVisibility } from './culling'
 import type { Game, Point, Region } from '../contract'
@@ -35,85 +38,13 @@ import type { WalkerPose } from './WalkerModel'
 // One object per tile would make even a zoomed-out view prohibitively
 // expensive. Shared meshes batch every seed, with an extra detail pass
 // reserved for close views. Instances don't participate in pointer picking.
-// Snow lines follow the breaks in the rock, rather than overlapping a
-// second, slightly larger cone. One indexed batch shares each silhouette.
-function summit(snow: boolean) {
-  const points: number[] = [],
-    tints: number[] = []
-  const side = [0.56, 0.45, 0.53, 0.33, 0.57, 0.44, 0.61, 0.37, 0.5]
-  const seam = [0.73, 0.62, 0.69, 0.81, 0.61, 0.55, 0.73, 0.6, 0.72]
-  function vertex(i: number, height: number, tone: string) {
-    const theta = (2 * Math.PI * i) / side.length + 0.11 * Math.sin(i * 17.4)
-    const size = side[i] * (1 - height)
-    points.push(
-      Math.cos(theta) * size + 0.085 * height,
-      height - 0.5,
-      Math.sin(theta) * size - 0.064 * height,
-    )
-    const color = new Color(tone)
-    tints.push(color.r, color.g, color.b)
-  }
-  for (let i = 0; i < side.length; i++) {
-    const j = (i + 1) % side.length
-    const rock = i % 3 === 0 ? '#a69884' : i % 2 ? '#90847b' : '#8a8e98'
-    const base = '#665d5b'
-    vertex(i, 0, base)
-    vertex(i, seam[i], rock)
-    vertex(j, 0, base)
-    vertex(j, 0, base)
-    vertex(i, seam[i], rock)
-    vertex(j, seam[j], rock)
-    vertex(i, seam[i], snow ? '#ced9e3' : rock)
-    vertex(i, 1, snow ? '#fffcea' : '#c9bda9')
-    vertex(j, seam[j], snow ? '#e4e8ee' : rock)
-  }
-  const geometry = new BufferGeometry()
-  geometry.setAttribute('position', new Float32BufferAttribute(points, 3))
-  geometry.setAttribute('color', new Float32BufferAttribute(tints, 3))
-  geometry.computeVertexNormals()
-  return geometry
-}
-
-// A sunlit crown with blue-green occlusion under each tree. The colours
-// multiply each instance's own tint and do not add a second foliage pass.
-function canopy(shape: BufferGeometry) {
-  const position = shape.getAttribute('position')
-  const colors = []
-  for (let i = 0; i < position.count; i++) {
-    const t = position.getY(i) + 0.5
-    colors.push(0.46 + 0.96 * t, 0.59 + 0.72 * t, 0.77 + 0.22 * t)
-  }
-  shape.setAttribute('color', new Float32BufferAttribute(colors, 3))
-  return shape
-}
-
 function penumbra() {
-  const disc = new CircleGeometry(0.5, 12).rotateX(-Math.PI / 2)
+  // Fast contact falloff near the base, broad blurred cast at the far edge.
+  const disc = new CircleGeometry(0.5, 16).rotateX(-Math.PI / 2)
   const opacity = new Float32Array(disc.getAttribute('position').count * 4).fill(1)
   for (let i = 7; i < opacity.length; i += 4) opacity[i] = 0
   disc.setAttribute('color', new Float32BufferAttribute(opacity, 4))
   return disc
-}
-
-// One instanced trim mesh per neighbourhood. Windows use flat quads on
-// the local walls so they stay attached even when the house is rotated.
-function facade() {
-  const trim = new Kit(false)
-  trim.box('#79655a', [0, 0.05, 0], [1.07, 0.1, 1.07])
-  trim.box('#764437', [0, 0.964, 0], [1.14, 0.073, 1.14])
-  trim.box('#6c4837', [0, 0.21, 0.51], [0.25, 0.42, 0.052])
-  trim.box('#a85e39', [0, 0.445, 0.59], [0.39, 0.052, 0.22])
-  trim.box('#9e684f', [0.31, 1.24, -0.16], [0.145, 0.53, 0.14])
-  trim.box('#543c39', [0.31, 1.518, -0.16], [0.19, 0.04, 0.18])
-  for (let i = 0; i < 4; i++) {
-    const yaw = (i * Math.PI) / 2
-    for (const u of [-0.237, 0.237]) {
-      const x = Math.sin(yaw) * 0.51 + Math.cos(yaw) * u
-      const z = Math.cos(yaw) * 0.51 - Math.sin(yaw) * u
-      trim.add(new PlaneGeometry(0.2, 0.235), '#344453', [x, 0.707, z], [0, yaw, 0])
-    }
-  }
-  return trim.finish()
 }
 
 // One strip includes both verges and a pair of worn tracks. The road
@@ -131,19 +62,26 @@ function lane() {
   return road.finish()
 }
 
-type Form = 'lane' | 'cube' | 'facade' | 'snow' | 'peak' | 'pine' | 'shade' | 'roof' | 'foliage'
-type Item = { x: number; y: number; z: number; w: number; h: number; d: number; c: string; yaw: number }
-const shape: Record<Form, () => BufferGeometry> = {
+const shape = {
   cube: () => new BoxGeometry(),
   facade,
   lane,
-  pine: () => canopy(new ConeGeometry(0.5, 1, 6)),
+  belfry,
+  crossing,
+  foundry,
+  harbour,
+  airstrip,
+  encampment,
+  pillbox,
+  pine: spruce,
   peak: () => summit(false),
   snow: () => summit(true),
   shade: penumbra,
   roof: () => new ConeGeometry(0.707, 1, 4).rotateY(Math.PI / 4),
-  foliage: () => canopy(new DodecahedronGeometry(0.5, 0)),
+  foliage: broadleaf,
 }
+type Form = keyof typeof shape
+type Item = { x: number; y: number; z: number; w: number; h: number; d: number; c: string; yaw: number }
 function kit() {
   // Keep batches local so a close view does not submit every tree in Europe.
   const data = new Map<Form, Map<number, Item[]>>()
@@ -166,7 +104,7 @@ function kit() {
     bucket.push({ x, y: y + GROUND, z, w, h, d, c, yaw })
   }
   function shade(x: number, z: number, size: number) {
-    part('shade', x + size * 0.23, 0.008, z - 0.135 * size, size * 1.95, 1, size * 1.39, '#131a29', -0.97)
+    part('shade', x + size * 0.275, 0.008, z - 0.18 * size, size * 2.09, 1, size * 1.36, '#0a1322', 0.584)
   }
   function done() {
     const group = new Group()
@@ -176,10 +114,15 @@ function kit() {
     const batches: ReturnType<typeof instanceVisibility>[] = []
     for (const [name, buckets] of data) {
       const geometry = shape[name]()
+      if (name !== 'shade') project(geometry, name === 'lane' ? 14 : 1)
       const material =
         name === 'shade'
-          ? new MeshBasicMaterial({ transparent: true, opacity: 0.61, depthWrite: false, vertexColors: true })
-          : new MeshLambertMaterial({ flatShading: true, vertexColors: !!geometry.getAttribute('color') })
+          ? new MeshBasicMaterial({ transparent: true, opacity: 0.68, depthWrite: false, vertexColors: true })
+          : new MeshLambertMaterial({
+              map: weathering,
+              color: new Color(1.207, 1.207, 1.207),
+              vertexColors: geometry.hasAttribute('color'),
+            })
       let count = 0
       for (const items of buckets.values()) count += items.length
       const mesh = new InstancedMesh(geometry, material, count)
@@ -355,12 +298,11 @@ function decorate(quality: number, play: boolean) {
       } else {
         const h = 0.27 + rand() * 0.27,
           w = h * (0.56 + 0.14 * rand())
-        const tone = rand() > 0.6 ? '#33835b' : rand() > 0.5 ? '#245f56' : '#699146'
+        const tone = rand() > 0.6 ? '#42633e' : rand() > 0.5 ? '#284938' : '#698039'
         k.shade(x, z, w * 1.47)
-        k.part('cube', x, h * 0.17, z, w * 0.19, h * 0.34, w * 0.19, '#654332')
+        k.part('cube', x, h * 0.17, z, w * 0.144, h * 0.34, w * 0.144, '#57422f')
         if (forest || rand() > 0.45) {
-          k.part('pine', x, h * 0.53, z, w, h * 0.74, w, tone, yaw)
-          if (hi) fine.part('pine', x, h * 0.8, z, w * 0.82, h * 0.65, w * 0.82, '#508944', yaw)
+          k.part('pine', x, h * 0.631, z, w, h * 0.947, w, tone, yaw)
         } else k.part('foliage', x, h * 0.62, z, w * 1.25, h * 0.77, w * 1.25, tone, yaw)
       }
     }
@@ -371,16 +313,16 @@ function decorate(quality: number, play: boolean) {
     main.shade(x, z, r.capital ? 1.01 : 0.62)
     for (let i = 0; i < count; i++) {
       const t = i * 2.38,
-        rad = Math.sqrt(i) * 0.215
+        rad = Math.sqrt(i) * 0.24
       const px = x + Math.cos(t) * rad,
         pz = z + Math.sin(t) * rad
       const h = (0.19 + rand() * 0.19) * (r.capital ? 1.25 : 0.86),
         w = 0.15 + 0.09 * rand(),
-        c = rand() < 0.5 ? '#f1d997' : '#fff5d7'
-      const yaw = (rand() - 0.5) * 0.86
+        c = rand() < 0.5 ? '#d8af81' : '#fff0d7'
+      const yaw = (rand() - 0.5) * 0.42
       const k = i > 3 ? fine : main
       k.part('cube', px, h * 0.5, pz, w, h, w, c, yaw)
-      k.part('roof', px, h + 0.061, pz, w * 1.14, 0.128, w * 1.14, rand() > 0.55 ? '#b44b35' : '#754f44', yaw)
+      k.part('roof', px, h + 0.061, pz, w * 1.14, 0.128, w * 1.14, rand() > 0.46 ? '#ad5136' : '#635951', yaw)
       if (hi) {
         fine.part('facade', px, 0, pz, w, h, w, '#ffffff', yaw)
         fine.shade(px, pz, w * 1.58)
@@ -401,10 +343,8 @@ function decorate(quality: number, play: boolean) {
       }
     }
     if (r.capital) {
-      main.part('cube', x - 0.27, 0.34, z - 0.21, 0.2, 0.68, 0.2, '#f1d397')
-      main.part('roof', x - 0.27, 0.845, z - 0.21, 0.23, 0.34, 0.23, '#497679')
-      if (hi) fine.part('facade', x - 0.27, 0, z - 0.21, 0.2, 0.68, 0.2, '#ffffff')
-      main.part('cube', x - 0.27, 1.08, z - 0.21, 0.035, 0.22, 0.035, '#ffbf44')
+      main.shade(x - 0.27, z - 0.21, 0.41)
+      main.part('belfry', x - 0.27, 0, z - 0.21, 0.196, 0.68, 0.196, '#ffffff')
     }
   }
   for (const line of rivers) {
@@ -412,8 +352,7 @@ function decorate(quality: number, play: boolean) {
       const p = line[i],
         q = line[i - 1],
         a = Math.atan2(q.x - p.x, q.y - p.y)
-      main.part('cube', p.x, 0.047, p.y, 0.38, 0.09, 0.125, '#986341', a)
-      fine.part('cube', p.x, 0.099, p.y, 0.38, 0.023, 0.12, '#fee9bd', a)
+      main.part('crossing', p.x, 0, p.y, 1, 1, 1, '#ffffff', a)
     }
   }
   return { main: main.done(), fine: fine.done(), streets: play ? avenues() : undefined, elevation }
@@ -457,41 +396,28 @@ function facilities(key: string) {
       if (water) {
         const pier = shoreline(r, water),
           a = Math.atan2(water.x - x, water.y - z)
-        part('cube', pier.x, 0.018, pier.y, 0.19, 0.081, 0.73, '#77503c', a)
-        part('cube', pier.x, 0.13, pier.y, 0.07, 0.25, 0.075, '#f9f4dd')
-        part('cube', pier.x, 0.266, pier.y, 0.075, 0.07, 0.075, '#ae3730')
+        shade(pier.x, pier.y, 0.26)
+        part('harbour', pier.x, 0, pier.y, 1, 1, 1, '#ffffff', a)
       }
     }
     if (field) {
-      const fx = x + 0.57
-      part('cube', fx, 0.019, z, 0.23, 0.031, 0.94, '#52616f')
-      for (let i = -2; i <= 2; i++) part('cube', fx, 0.04, z + i * 0.16, 0.018, 0.015, 0.074, '#f5e5c9')
+      shade(x + 0.78, z, 0.37)
+      part('airstrip', x + 0.57, 0, z, 1, 1, 1, '#ffffff')
     }
     if (factory || armor) {
       const w = 0.33 + 0.027 * (factory + armor)
-      shade(x - 0.57, z + 0.15, w * 1.3)
-      part('cube', x - 0.57, 0.129, z + 0.15, w, 0.24, 0.28, '#964835')
-      for (let i = 0; i < 3; i++)
-        part('roof', x - 0.57 + ((i - 1) * w) / 3, 0.28, z + 0.15, w * 0.33, 0.11, 0.29, '#636775')
-      part('cube', x - 0.66, 0.24, z + 0.12, 0.086, 0.48, 0.086, '#a95235')
-      part('cube', x - 0.66, 0.42, z + 0.12, 0.095, 0.071, 0.094, '#ffefe4')
-      chimneys.push({ x: x - 0.66, y: z + 0.12 })
+      shade(x - 0.57, z + 0.15, w * 1.33)
+      part('foundry', x - 0.57, 0, z + 0.15, w, 1, 1, '#ffffff')
+      chimneys.push({ x: x - 0.57 - 0.26 * w, y: z + 0.12 })
     }
     if (barracks) {
-      // Ridge tents use existing box and roof batches. A plank plinth and
-      // bright ridge poles keep the canvas legible from both cameras.
-      const cx = x + 0.24,
-        cz = z - 0.46
-      shade(cx, cz, 0.34)
-      part('cube', cx, 0.02, cz, 0.31, 0.04, 0.33, '#745841')
-      part('cube', cx, 0.08, cz, 0.265, 0.092, 0.28, '#657856')
-      part('cube', cx, 0.081, cz + 0.142, 0.092, 0.102, 0.012, '#293c38')
-      part('roof', cx, 0.165, cz, 0.3, 0.123, 0.31, '#98a653')
-      part('cube', cx, 0.216, cz, 0.028, 0.025, 0.145, '#f1d997')
+      shade(x + 0.24, z - 0.46, 0.36)
+      part('encampment', x + 0.24, 0, z - 0.46, 1, 1, 1, '#ffffff')
     }
     if (fort) {
       const h = 0.14 + 0.039 * fort
-      for (let i = -1; i <= 1; i++) part('cube', x + i * 0.16, h / 2, z + 0.52, 0.145, h, 0.129, '#818280')
+      shade(x, z + 0.52, 0.41)
+      part('pillbox', x, 0, z + 0.52, 1, h, 1, '#ffffff')
     }
   }
   return { batch: done(), chimneys }
@@ -506,6 +432,25 @@ function shoreline(a: Region, b: Region) {
   }
   return { x: a.x + (b.x - a.x) * low, y: a.y + (b.y - a.y) * low }
 }
+// The plume is a handful of camera-facing soft sprites batched across
+// every factory. An irregular alpha channel breaks up their silhouette.
+function vapour() {
+  const n = 64,
+    pixels = new Uint8Array(n * n * 4)
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const dx = (2 * (x + 0.5)) / n - 1,
+        dy = (2 * (y + 0.5)) / n - 1
+      const radius = Math.hypot(dx, dy)
+      const wisps = 0.86 + 0.14 * Math.sin(dy * 11 + Math.sin(dx * 13)) + 0.078 * Math.sin(dx * 24 + dy * 24)
+      pixels.set([238, 228, 213, Math.min(255, Math.max(0, (1 - radius) * wisps * 355))], (x + y * n) * 4)
+    }
+  const texture = new DataTexture(pixels, n, n)
+  texture.magFilter = texture.minFilter = LinearFilter
+  texture.needsUpdate = true
+  return texture
+}
+
 export function Landmarks({ quality, game, avatar }: { quality: number; game?: Game; avatar?: WalkerPose }) {
   const play = !!avatar
   const scenery = useMemo(() => decorate(quality, play), [quality, play])
@@ -516,9 +461,9 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
   const buildings = useMemo(() => facilities(key), [key])
   const smoke = useMemo(() => {
     const mesh = new InstancedMesh(
-      new DodecahedronGeometry(0.5),
-      new MeshBasicMaterial({ color: '#ebe4d9', transparent: true, opacity: 0.56, depthWrite: false }),
-      Math.max(buildings.chimneys.length * 3, 1),
+      new PlaneGeometry(1, 1),
+      new MeshBasicMaterial({ map: vapour(), transparent: true, opacity: 0.46, depthWrite: false }),
+      Math.max(buildings.chimneys.length * 5, 1),
     )
     mesh.frustumCulled = false
     return mesh
@@ -535,6 +480,7 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
     () => () => {
       free(buildings.batch)
       smoke.geometry.dispose()
+      smoke.material.map?.dispose()
       smoke.material.dispose()
       smoke.dispose()
     },
@@ -582,12 +528,13 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
     smoke.visible = quality > 0 && zoom > 20
     if (!smoke.visible) return
     let n = 0
+    basis.quaternion.copy(camera.quaternion)
     for (const p of buildings.chimneys) {
       if (!view.clip.containsPoint(basis.position.set(p.x, GROUND + 0.9, p.y))) continue
-      for (let j = 0; j < 3; j++) {
-        const t = (clock.elapsedTime * 0.245 + j / 3 + p.x) % 1
+      for (let j = 0; j < 5; j++) {
+        const t = (clock.elapsedTime * 0.245 + j / 5 + p.x) % 1
         basis.position.set(p.x + t * t * 0.42, GROUND + 0.51 + 0.71 * t, p.y)
-        basis.scale.setScalar(0.105 * Math.sin(Math.PI * t))
+        basis.scale.setScalar((0.165 + 0.131 * t) * Math.sin(Math.PI * t) ** 0.54)
         basis.updateMatrix()
         smoke.setMatrixAt(n++, basis.matrix)
       }

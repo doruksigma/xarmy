@@ -54,6 +54,26 @@ test('one marker per stationary army and province, including AI, except explicit
   assert.equal([...visualStacks([...soldiers, { ...soldiers[0], id: 12, owner: 'france' }])].length, 3)
 })
 
+test('one, ten and twenty land troops share one size in both cameras, including LOD changes', () => {
+  const view = { ...viewState(), sw: 844, sh: 390, x: site.x, y: site.y }
+  for (const count of [1, 10, 20]) {
+    const members = Array.from({ length: count }, (_, i) => ({ ...troops[i % 10], id: i + 1 }))
+    const p = poseFor(members)
+    const poses = new Map([[p.entity.id, p]])
+    for (const [zoom, diameter] of [[5, 9], [20, 22], [80, 68]]) {
+      view.zoom = zoom
+      for (const models of [new Set<number>(), new Set(poses.keys())]) {
+        separate(poses, view, models)
+        assert.equal(p.radius * 2, diameter)
+        assert.equal(p.size, diameter / zoom)
+      }
+    }
+    closeFormation(poses, [p.entity.id], new Map(), 1)
+    assert.equal(p.size, 0.85)
+    assert.equal(p.members.length, count)
+  }
+})
+
 test('phone, desktop, overview and closeup keep ten distinct targets and match mesh positions under rotation', () => {
   const army = new Map(troops.map((u) => [u.id, poseFor([u])]))
   for (const zoom of [6, 24, 72, 140])

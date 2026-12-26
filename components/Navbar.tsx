@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 const nav = [
   { href: "/", label: "Ana sayfa" },
+  { href: "/games/orbit", label: "Yörünge" },
   { href: "/play", label: "Battle Royale" },
   { href: "/games/europa-war", label: "Europa War" },
   { href: "/games/ballfront", label: "Ballfront 1936" },
@@ -17,7 +18,7 @@ const nav = [
 export default function Navbar() {
   const pathname = usePathname() ?? "";
   // Keep unrelated game bundles out of active campaigns.
-  const prefetch = pathname.startsWith("/games/europa-war") || pathname === "/games/ballfront"
+  const prefetch = pathname.startsWith("/games/europa-war") || pathname === "/games/ballfront" || pathname === "/games/orbit"
     ? false
     : undefined;
   const [open, setOpen] = useState(false);
@@ -44,7 +45,7 @@ export default function Navbar() {
         <Link
           key={item.href}
           href={item.href}
-          prefetch={item.href === "/games/ballfront" ? false : prefetch}
+          prefetch={item.href === "/games/orbit" || item.href === "/games/ballfront" ? false : prefetch}
           aria-current={active ? "page" : undefined}
           onClick={() => setOpen(false)}
           className={`${mobile ? "px-4 py-3 text-sm" : "px-3 py-2 text-xs"} rounded-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-lime-200 ${active ? "bg-emerald-300/10 text-emerald-100" : "text-slate-300 hover:bg-slate-800 hover:text-white"}`}

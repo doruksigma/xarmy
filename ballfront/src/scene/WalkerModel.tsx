@@ -11,7 +11,8 @@ import {
   type MeshBasicMaterial,
 } from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { asset, Kit } from '../models/geometry'
+import { asset, Kit, pi, type Vec } from '../models/geometry'
+import { weathering } from './woodland'
 import { firstPerson, mapWalkerSize, WALKER_SIZE } from './walk'
 import { GROUND, type View } from './camera'
 
@@ -25,11 +26,58 @@ export type WalkerPose = {
   elevation: number
 }
 
-const porcelain = new MeshStandardMaterial({ vertexColors: true, roughness: 0.49 })
+// One material for the surveyor's porcelain, painted canvas, leather and
+// brass. Use each part's gloss attribute without the vehicle ground shadow
+// (positions here are relative to the joint, not the map).
+const uniform = new MeshStandardMaterial({ vertexColors: true })
+uniform.onBeforeCompile = (shader) => {
+  shader.uniforms.weave = { value: weathering }
+  const vars = 'varying float sheen; varying vec2 fibre;\n'
+  shader.vertexShader =
+    vars +
+    'attribute vec2 polish;\n' +
+    shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      sheen=polish.x;
+      fibre=position.xy*3.7+position.z*vec2(1.83,-3.27);
+    `,
+    )
+  shader.fragmentShader =
+    vars +
+    'uniform sampler2D weave;\n' +
+    shader.fragmentShader
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `
+      #include <metalnessmap_fragment>
+      float scuff=texture2D(weave,fibre).r-.8;
+      diffuseColor.rgb*=1.+scuff*(.31-.22*sheen);
+      roughnessFactor=clamp(.76-.57*sheen+.14*scuff,.18,.85);
+      metalnessFactor=.39*smoothstep(.58,.9,sheen);
+    `,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `
+      vec3 eyeRay=isOrthographic?vec3(0.,0.,1.):normalize(vViewPosition);
+      float catchlight=smoothstep(.68,1.,dot(reflect(-eyeRay,normal),vec3(-.6,.72,.34)));
+      outgoingLight+=vec3(.89,.93,1.)*sheen*sheen*catchlight*.39;
+      #include <opaque_fragment>
+    `,
+      )
+}
 const white = '#ffffff'
-const seam = '#b2c3d7'
+const seam = '#8292a3'
 const trim = '#f0f6fc'
 const ink = '#192337'
+const webbing = '#b2a794',
+  canvas = '#e2dfd2',
+  brass = '#e4a534'
+const edge = '#876941'
+const across: Vec = [0, 0, pi / 2]
+const normal: Vec = [pi / 2, 0, 0]
 
 // Use one mesh per pivot. The white blocks have a little baked contact
 // shading at the neck and hips so the joints stay legible in full sun.
@@ -45,8 +93,40 @@ function block(w: number, h: number, d: number, radius: number, upperShade = 0) 
   return kit
 }
 
+// A white flying cap with padded ear flaps, period goggles pushed up
+// above the eyes, and a stitched chin strap that follows the face.
+function flightCap(k: Kit) {
+  k.orb(trim, [0, 0.099, 0], [0.215, 0.129, 0.188], undefined, true)
+  k.cylinder('#626c78', [0, 0.098, 0], 0.214, 0.217, 0.022, undefined, 32, [1, 1, 0.876])
+  k.cylinder(white, [0, 0.093, 0], 0.221, 0.224, 0.012, undefined, 32, [1, 1, 0.882])
+  k.cylinder(webbing, [0, 0.129, 0], 0.207, 0.217, 0.034, undefined, 32, [1, 1, 0.88])
+  for (const sign of [-1, 1]) {
+    const tilt: Vec = [pi / 2, sign * -0.227, 0]
+    const x = sign * 0.066
+    k.box('#afb4b1', [sign * 0.17, 0.039, 0.013], [0.033, 0.12, 0.081], undefined, 0.016)
+    k.cylinder('#64717b', [sign * 0.188, 0.014, 0.009], 0.048, 0.048, 0.024, across, 18)
+    k.cylinder(trim, [sign * 0.201, 0.014, 0.009], 0.039, 0.039, 0.023, across, 18)
+    k.cylinder(brass, [sign * 0.213, 0.014, 0.009], 0.014, 0.014, 0.006, across, 14)
+    k.cylinder(ink, [x, 0.133, -0.177], 0.061, 0.061, 0.041, tilt, 24, [1, 0.97, 0.845])
+    k.cylinder(brass, [x, 0.133, -0.199], 0.053, 0.053, 0.01, tilt, 24, [1, 1, 0.845])
+    k.cylinder('#234657', [x, 0.133, -0.206], 0.044, 0.044, 0.008, tilt, 24, [1, 1, 0.845])
+    k.box('#b7ecfb', [x - 0.009, 0.149, -0.213], [0.042, 0.007, 0.004], [0, 0, 0.21])
+    const hem: Vec[] = []
+    for (let i = -5; i <= 5; i++) {
+      const a = i * 0.31
+      hem.push([sign * 0.068, 0.099 + 0.124 * Math.cos(a), 0.181 * Math.sin(a)])
+    }
+    k.cord('#b6c1c3', hem, 0.0021)
+  }
+  k.box(edge, [0, 0.132, -0.196], [0.05, 0.017, 0.014])
+  k.box(creamBand, [0, 0.128, 0.186], [0.057, 0.039, 0.01], undefined, 0.004)
+  k.box(edge, [0, 0.129, 0.192], [0.034, 0.02, 0.005])
+  k.cylinder(canvas, [0, 0.23, 0], 0.029, 0.031, 0.009, undefined, 16)
+}
+const creamBand = '#efe5cd'
 function head() {
-  const kit = block(0.346, 0.298, 0.293, 0.064)
+  const kit = block(0.346, 0.298, 0.293, 0.064, 0.36)
+  flightCap(kit)
   kit.cord(
     ink,
     [
@@ -68,28 +148,77 @@ function eyes() {
   return kit.finish()
 }
 
+// Most play time is spent looking at the traveller's back. The bedroll,
+// compass, brass fittings and shoulder straps are part of the same torso
+// batch, so turning or walking cannot separate equipment from the body.
+function expeditionPack(k: Kit) {
+  k.box('#727575', [0, -0.009, 0.102], [0.226, 0.204, 0.036], undefined, 0.015)
+  k.box(canvas, [0, -0.007, 0.139], [0.234, 0.193, 0.087], undefined, 0.019)
+  k.box('#b6aea0', [0, 0.02, 0.174], [0.236, 0.058, 0.022], undefined, 0.009)
+  k.box('#faf4e8', [0, 0.038, 0.18], [0.228, 0.062, 0.02], undefined, 0.01)
+  k.box('#e4decd', [0, -0.049, 0.184], [0.198, 0.075, 0.027], undefined, 0.011)
+  k.cylinder('#b0aca1', [0, 0.103, 0.142], 0.049, 0.049, 0.279, across, 20)
+  k.cylinder(creamBand, [0, 0.104, 0.145], 0.045, 0.045, 0.289, across, 20)
+  for (const s of [-1, 1]) {
+    k.cylinder('#bbb39f', [s * 0.145, 0.104, 0.145], 0.033, 0.033, 0.005, across, 16)
+    k.cylinder(creamBand, [s * 0.148, 0.104, 0.145], 0.023, 0.023, 0.005, across, 16)
+    k.cylinder(webbing, [s * 0.073, 0.104, 0.145], 0.048, 0.048, 0.026, across, 20)
+    k.box('#9b7e55', [s * 0.073, -0.007, 0.198], [0.023, 0.19, 0.009], undefined, 0.003)
+    k.box(brass, [s * 0.073, -0.026, 0.206], [0.032, 0.031, 0.008], undefined, 0.003)
+    k.box(edge, [s * 0.073, -0.026, 0.211], [0.019, 0.018, 0.004])
+    k.box(canvas, [s * 0.131, -0.039, 0.127], [0.045, 0.11, 0.061], undefined, 0.008)
+    k.box(webbing, [s * 0.131, -0.003, 0.156], [0.045, 0.023, 0.014])
+    k.cylinder(brass, [s * 0.131, -0.008, 0.167], 0.006, 0.006, 0.008, normal, 10)
+    const x = s * 0.114
+    k.cord(
+      webbing,
+      [
+        [x, 0.079, -0.103],
+        [x, 0.151, -0.083],
+        [x, 0.172, 0],
+        [x, 0.15, 0.072],
+        [x, 0.052, 0.107],
+      ],
+      0.014,
+    )
+  }
+  // A tiny survey compass with a raised bezel and needle.
+  k.cylinder('#64717b', [0, 0.011, 0.197], 0.043, 0.043, 0.017, normal, 24)
+  k.cylinder(brass, [0, 0.011, 0.207], 0.04, 0.04, 0.008, normal, 24)
+  k.cylinder('#23334a', [0, 0.011, 0.212], 0.033, 0.033, 0.004, normal, 24)
+  for (let i = 0; i < 8; i++) {
+    const a = (i * pi) / 4
+    k.box(
+      creamBand,
+      [Math.sin(a) * 0.027, 0.011 + Math.cos(a) * 0.027, 0.215],
+      [0.002, 0.007, 0.002],
+      [0, 0, -a],
+    )
+  }
+  k.box(white, [-0.006, 0.001, 0.217], [0.007, 0.025, 0.004], [0, 0, -0.54])
+  k.box('#b53122', [0.006, 0.021, 0.217], [0.007, 0.025, 0.004], [0, 0, -0.54])
+  k.cylinder(brass, [0, 0.011, 0.221], 0.005, 0.005, 0.004, normal, 8)
+}
+
 function torso() {
   const kit = block(0.324, 0.347, 0.193, 0.026, 0.26)
   kit.cylinder(white, [0, 0.179, 0], 0.087, 0.087, 0.063)
+  expeditionPack(kit)
   // The belt, epaulettes and silver rank badge are cast into the same
   // porcelain mesh as the torso. No extra draw calls per moving joint.
   kit.box(seam, [0, -0.134, 0], [0.337, 0.039, 0.209], undefined, 0.007)
   kit.box(trim, [0, -0.133, 0], [0.34, 0.024, 0.211], undefined, 0.007)
   kit.box(white, [0, -0.134, -0.107], [0.066, 0.042, 0.018], undefined, 0.006)
-  kit.box(trim, [0, -0.134, 0.109], [0.066, 0.042, 0.018], undefined, 0.006)
-  kit.box(seam, [0, -0.134, 0.117], [0.038, 0.022, 0.006])
-  kit.star('#cad7e5', [0, 0.109, 0.099], 0.03, 0.01)
+  kit.box(brass, [0, -0.134, -0.12], [0.054, 0.03, 0.01], undefined, 0.004)
+  kit.box(webbing, [0, -0.134, -0.126], [0.035, 0.018, 0.004])
   for (const y of [-0.083, -0.029, 0.025, 0.079])
-    kit.cylinder(seam, [0, y, -0.099], 0.008, 0.008, 0.006, [Math.PI / 2, 0, 0], 8)
+    kit.cylinder(brass, [0, y, -0.099], 0.008, 0.008, 0.006, [Math.PI / 2, 0, 0], 8)
   for (const side of [-1, 1]) {
     kit.box(trim, [side * 0.082, -0.01, -0.099], [0.091, 0.089, 0.018], undefined, 0.009)
     kit.box(seam, [side * 0.082, 0.023, -0.107], [0.094, 0.013, 0.008])
     kit.box(white, [side * 0.082, 0.033, -0.11], [0.094, 0.019, 0.012], undefined, 0.004)
-    for (const y of [0.012, 0.05]) {
-      const tilt = side * 0.42
-      kit.box(seam, [side * 0.034, y, 0.099], [0.08, 0.021, 0.009], [0, 0, tilt])
-      kit.box(white, [side * 0.034, y + 0.006, 0.104], [0.079, 0.013, 0.009], [0, 0, tilt], 0.003)
-    }
+    kit.cylinder(brass, [side * 0.082, 0.029, -0.118], 0.006, 0.006, 0.006, normal, 8)
+    kit.box(canvas, [side * 0.053, 0.118, -0.098], [0.067, 0.052, 0.009], [0, 0, side * 0.54], 0.004)
   }
   return kit.finish()
 }
@@ -100,12 +229,25 @@ function glove() {
   kit.box(seam, [0, 0.144, 0], [0.151, 0.035, 0.176], undefined, 0.014)
   kit.box(white, [0, 0.157, 0], [0.153, 0.036, 0.18], undefined, 0.016)
   kit.box(trim, [0, 0.177, 0], [0.044, 0.008, 0.144], undefined, 0.003)
+  for (const side of [-1, 1]) {
+    kit.box('#667c8b', [side * 0.072, 0.065, 0], [0.008, 0.063, 0.065], undefined, 0.003)
+    for (const y of [0.048, 0.066])
+      for (const z of [-1, 1])
+        kit.box(creamBand, [side * 0.078, y, z * 0.012], [0.006, 0.008, 0.027], [z * 0.52, 0, 0])
+    kit.cylinder(brass, [side * 0.079, 0.149, -0.021], 0.009, 0.009, 0.008, across, 8)
+  }
+  for (let i = -1; i <= 1; i++) kit.box('#c0c7cc', [i * 0.032, -0.147, -0.085], [0.004, 0.041, 0.006])
   return kit.finish()
 }
 function boot() {
   const kit = block(0.15, 0.339, 0.184, 0.024, 0.23)
   kit.box('#f7faff', [0, -0.12, -0.02], [0.157, 0.084, 0.225], undefined, 0.02)
-  kit.box('#d5ddea', [0, -0.156, -0.02], [0.157, 0.027, 0.224], undefined, 0.009)
+  kit.box('#83909c', [0, -0.156, -0.02], [0.157, 0.027, 0.224], undefined, 0.009)
+  kit.box(webbing, [0, -0.046, 0], [0.154, 0.021, 0.191], undefined, 0.005)
+  kit.box('#e4e7e5', [0, -0.059, 0], [0.156, 0.012, 0.197], undefined, 0.004)
+  for (let i = -2; i <= 2; i++) kit.box('#65717a', [0, -0.168, i * 0.041 - 0.021], [0.146, 0.006, 0.023])
+  for (const y of [-0.054, -0.031])
+    for (const dir of [-1, 1]) kit.box('#a3a39f', [0, y, -0.095], [0.074, 0.007, 0.009], [0, 0, dir * 0.31])
   return kit.finish()
 }
 
@@ -159,7 +301,7 @@ function shadow() {
   return disc
 }
 
-// Feet at y=0, crown at y=1. North (-Z) is forward at zero yaw.
+// Feet at y=0, head height 1 plus the cap. North (-Z) is forward at zero yaw.
 export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: WalkerPose; map?: View }) {
   const root = useRef<Group>(null!)
   const body = useRef<Group>(null!)
@@ -270,28 +412,23 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
         )}
         <group ref={body} dispose={null}>
           <group ref={chest} position-y={0.348}>
-            <mesh geometry={asset('walker.torso', torso)} material={porcelain} position-y={0.1735} />
+            <mesh geometry={asset('walker.torso', torso)} material={uniform} position-y={0.1735} />
             <group ref={face} position-y={0.51}>
-              <mesh geometry={asset('walker.head', head)} material={porcelain} />
-              <mesh
-                ref={gaze}
-                geometry={asset('walker.eyes', eyes)}
-                material={porcelain}
-                position-y={0.021}
-              />
+              <mesh geometry={asset('walker.head', head)} material={uniform} />
+              <mesh ref={gaze} geometry={asset('walker.eyes', eyes)} material={uniform} position-y={0.021} />
             </group>
             <group ref={leftArm} position={[-0.245, 0.277, 0]}>
-              <mesh geometry={arm} material={porcelain} position-y={-0.111} />
+              <mesh geometry={arm} material={uniform} position-y={-0.111} />
             </group>
             <group ref={rightArm} position={[0.245, 0.277, 0]}>
-              <mesh geometry={arm} material={porcelain} position-y={-0.111} />
+              <mesh geometry={arm} material={uniform} position-y={-0.111} />
             </group>
           </group>
           <group ref={leftLeg} position={[-0.081, 0.289, 0]}>
-            <mesh geometry={leg} material={porcelain} position-y={-0.1195} />
+            <mesh geometry={leg} material={uniform} position-y={-0.1195} />
           </group>
           <group ref={rightLeg} position={[0.081, 0.289, 0]}>
-            <mesh geometry={leg} material={porcelain} position-y={-0.1195} />
+            <mesh geometry={leg} material={uniform} position-y={-0.1195} />
           </group>
         </group>
       </group>

@@ -110,7 +110,11 @@ function Miniature({
   const e = pose.entity,
     flight = 'mission' in e && !!e.mission
   const ground = isLand(e)
-  const kind = e.embarked ? 'destroyer' : ground ? 'infantry' : e.kind
+  // Mixed columns share the infantry marker. Pure armored formations
+  // display their actual machine up close without changing the selected IDs.
+  const machine = ground && high && e.kind !== 'infantry' && pose.members.every((u) => u.kind === e.kind)
+  const face = ground && !machine
+  const kind = e.embarked ? 'destroyer' : face ? 'infantry' : e.kind
   const active = moving(e) || flight
   const firing = g.elapsed - pose.attack < 0.36,
     damaged = g.elapsed - pose.hit < 0.26
@@ -120,7 +124,7 @@ function Miniature({
     obj.position.set(pose.render.x, pose.height, pose.render.y)
     obj.scale.setScalar(pose.size)
     // Faces stay readable as units march in any direction.
-    const yaw = ground ? (walk?.azimuth ?? view.angle) + 0.18 : active ? heading(pose.entity) : pose.yaw
+    const yaw = face ? (walk?.azimuth ?? view.angle) + 0.18 : active ? heading(pose.entity) : pose.yaw
     const change = Math.atan2(Math.sin(yaw - pose.yaw), Math.cos(yaw - pose.yaw))
     pose.yaw += change * Math.min(1, dt * 8)
     obj.rotation.set(0, pose.yaw, flight ? Math.max(-0.42, Math.min(0.42, -change)) : 0, 'YXZ')
@@ -128,8 +132,8 @@ function Miniature({
   return (
     <group ref={ref}>
       <Model
-        rotation={[ground && !walk ? -0.5 : 0, 0, 0]}
-        position={ground && !walk ? [0, 0.053, 0.206] : [0, 0, 0]}
+        rotation={[face && !walk ? -0.5 : 0, 0, 0]}
+        position={face && !walk ? [0, 0.053, 0.206] : [0, 0, 0]}
         country={e.owner}
         kind={kind}
         detail={high ? 'high' : 'low'}

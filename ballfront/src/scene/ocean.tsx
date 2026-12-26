@@ -14,39 +14,45 @@ const water =
     float edge = min(min(p.x, span.x-p.x), min(p.y, span.y-p.y));
     // Avoid stretching shoreline samples beyond the atlas edge.
     d = mix(d, 1., smoothstep(.0, .24, -edge));
-    float shelf = 1. - smoothstep(.0,.55,d * (.79 + .52*swell.r));
-    float sand = 1. - smoothstep(.003,.13,d);
-    vec3 sea = mix(vec3(.006,.033,.105),vec3(.012,.153,.272),swell.r);
-    vec3 col = mix(sea,vec3(.012,.31,.44),shelf*shelf);
-    col = mix(col,vec3(.059,.52,.551),sand*sand);
+    float shelf = 1. - smoothstep(.01,.53,d * (.73 + .62*swell.r));
+    float sand = 1. - smoothstep(.003,.138,d);
+    vec3 sea = mix(vec3(.004,.024,.073),vec3(.01,.142,.235),swell.r);
+    vec3 col = mix(sea,vec3(.012,.259,.361),shelf*shelf);
+    col = mix(col,vec3(.092,.566,.512),sand*sand);
+
+    // Blend long swells with shorter wind ripples. BA encodes the two
+    // gradients, so two samples give the surface normal without derivatives.
+    vec2 tilt = vec2(0.);
+    float foam = 0.;
     if (detailLevel > 0.) {
-      vec2 uv = vec2(p.x+.23*p.y, p.y*3.25) / 13.;
-      vec3 wave = texture2D(paper, uv+flow).rgb;
-      vec3 back = texture2D(paper, uv*1.54-flow*.68).rgb;
-      float slope = wave.b + back.b;
-      float sun = smoothstep(1.3,1.64,slope) * (.4 + swell.r);
-      col *= 1. + (slope - 1.) * .43 * detailLevel;
-      col += sun * detailLevel * vec3(.89,.91,.85);
-      // Break the shore waves into windblown crests, using the same two
-      // moving textures. Filter sub-pixel crests as they reach the horizon.
-      float rim = d * 31. - drift * .21 + wave.r * .34 + back.r * .15;
-      float pulse = abs(fract(rim) - .5);
-      float filterWidth = max(.04, fwidth(rim));
-      float surf = 1. - smoothstep(.013, .061 + filterWidth, pulse);
-      surf *= .088 / (.055 + filterWidth) * smoothstep(.67,1.34,wave.r + back.r);
-      col += vec3(.49,.8,.77) * surf * sand * detailLevel;
-      // Shade below the cut edge, but leave a bright strip of foam.
-      col *= .76 + .24 * smoothstep(.003,.025,d);
+      vec2 uv = vec2(p.x + .19*p.y, p.y*2.65) / 7.;
+      vec4 wave = texture2D(paper, uv + flow);
+      vec4 back = texture2D(paper, uv*vec2(1.91,1.38) - flow*.79);
+      tilt = ((wave.ab - .5) + (back.ab - .5)*.72) * vec2(.78,1.13);
+      col *= 1. + detailLevel * (.51*tilt.y - .27*tilt.x + .28*(wave.r-back.r));
+      float sun = smoothstep(.27,.57,tilt.y - tilt.x*.62);
+      col += sun * detailLevel * vec3(.68,.79,.83) * (.28 + .51*swell.r);
+      // Filter thin surf bands and let the crests break into small patches.
+      float rim = d * 29. + drift*.23 + .49*wave.r + .34*back.r;
+      float filterWidth = max(.036, fwidth(rim));
+      float surf = 1. - smoothstep(.017,.073+filterWidth, abs(fract(rim)-.5));
+      surf *= .096 / (.06 + filterWidth) * smoothstep(.68,1.28,wave.r+back.r);
+      foam = max(.51*(1.-smoothstep(.0,.014,d)), surf) * sand * detailLevel;
+      col *= .64 + .36 * smoothstep(.003,.044,d);
     }
 
-    if(!isOrthographic) {
-      vec3 view = normalize(cameraPosition-vec3(vSea.x,0.,vSea.y));
-      float glancing = pow(1. - clamp(view.y,0.,1.), 3.);
-      col = mix(col,vec3(.25,.66,.97),.54 * glancing);
-      float light = max(0., dot(view.xz, normalize(vec2(.48,1.))));
-      float sparkle = smoothstep(.57,.76,swell.b);
-      col += vec3(.88,.68,.38) * pow(light,46.) * (.22+sparkle) * glancing;
+    if (!isOrthographic) {
+      vec3 view = normalize(cameraPosition - vec3(p.x,0.,p.y));
+      vec3 N = normalize(vec3(tilt.x,1.,tilt.y));
+      vec3 R = reflect(-view,N);
+      float spec = clamp(dot(R,sunDirection),0.,1.);
+      float fresnel = .026 + .91 * pow(1. - clamp(dot(view,N),0.,1.),5.);
+      // Reflect the atmosphere analytically. No mirror camera or second pass.
+      vec3 air = clearSky(abs(R.y),spec);
+      col = mix(col,air,fresnel*.85);
+      col += vec3(1.,.865,.634) * (.26 * pow(spec,18.) + 1.77 * pow(spec,246.));
     }
+    col = mix(col,vec3(.692,.937,.98),.81*foam);
     vec2 g = abs(fract(vSea/7.5)-.5);
     vec2 scale = max(fwidth(vSea/7.5),vec2(.00001));
     vec2 line = smoothstep(vec2(0.),scale*.73,g);

@@ -3,6 +3,16 @@ import styles from "./home.module.css";
 
 const games = [
   {
+    id: "orbit" as const,
+    href: "/games/orbit",
+    eyebrow: "UZAY MACERASI · TEK OYUNCULU",
+    name: "Yörünge · Son Sinyal",
+    description:
+      "Kayıp Atlas mürettebatını bul. Beş gezegende kurtarma uçuşlarına çık, avcıları atlat ve gemini geliştir.",
+    tags: ["3D uçuş", "20 görev", "Sonsuz savunma"],
+    action: "Yörüngeye çık",
+  },
+  {
     id: "battle" as const,
     href: "/play",
     eyebrow: "AKSİYON · TEK OYUNCULU",
@@ -91,7 +101,7 @@ export default function HomePage() {
             X
           </span>
           <span>
-            Altı farklı deneyim.
+            Yedi farklı deneyim.
             <br />
             <strong>Tek bir arena.</strong>
           </span>
@@ -109,7 +119,7 @@ export default function HomePage() {
         <div className={styles.grid}>
           {games.map((game) => (
             <Link
-              prefetch={game.id === "front" || game.id === "ballfront" ? false : undefined}
+              prefetch={game.id === "orbit" || game.id === "front" || game.id === "ballfront" ? false : undefined}
               key={game.id}
               href={game.href}
               className={`${styles.card} ${styles[game.id]}`}

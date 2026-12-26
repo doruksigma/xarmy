@@ -333,3 +333,7 @@
 .ballfront {
   --accent: #ffd274;
 }
+.orbit { --accent: #90e9f8; }
+.orbit .artwork::before {
+  background: #051123 url("/orbit/cover.webp") 50% 50% / cover no-repeat;
+}

@@ -15,6 +15,7 @@ import { boardVisibility } from './culling'
 import { terrainVertex, terrainFragment, surfaceCommon, pixelsPerUnit, type Surface } from './surface'
 import { GROUND, locate, type View } from './camera'
 
+const habitat = { plain: 1, forest: 2, mountain: 3, desert: 4 }
 const relief = { forest: '#519969', mountain: '#cbb299', sea: '#146492', desert: '#f1cc78', plain: '#b7d483' }
 export const countryColor = (id: string) => nation[id]?.color ?? '#919fad'
 // Update just the edited vertex ranges for captures, fog and selection.
@@ -71,6 +72,10 @@ function makeAtlas() {
     }
   }
   const color = new BufferAttribute(new Float32Array(points.length), 3).setUsage(DynamicDrawUsage)
+  // One byte per vertex keeps the geographic palette independent of
+  // ownership colours. Value zero reserves unmodified overlays and selection.
+  const biome = new BufferAttribute(new Uint8Array(points.length / 3), 1).setUsage(DynamicDrawUsage)
+  base.setAttribute('biome', biome)
   base.setAttribute('position', new BufferAttribute(new Float32Array(points), 3))
   base.setAttribute('color', color)
   base.setIndex(corners)
@@ -78,6 +83,7 @@ function makeAtlas() {
   edges.setAttribute('color', new BufferAttribute(new Float32Array(wallTones), 3))
   return {
     base,
+    biome,
     edges,
     color,
     starts,
@@ -412,7 +418,8 @@ export function Board({
         (mode === 'select' && id === country ? 1 : 0) |
         (mode === 'play' && p?.visible === false && id !== country ? 2 : 0) |
         (hovered === r.id ? 4 : 0) |
-        (mode === 'play' && selected === r.id ? 8 : 0)
+        (mode === 'play' && selected === r.id ? 8 : 0) |
+        (layer === 'political' || layer === 'terrain' || mode !== 'play' ? 0 : 16)
       if (land.tints[r.id] === tint && land.flags[r.id] === flags) continue
       land.tints[r.id] = tint
       land.flags[r.id] = flags
@@ -425,6 +432,13 @@ export function Board({
       const first = land.starts[r.id],
         end = land.starts[r.id + 1]
       for (let i = first; i < end; i++) land.color.setXYZ(i, c.r, c.g, c.b)
+      // Keep occupation fog legible without turning the landscape grey.
+      const biome = flags & ~2 ? 0 : habitat[r.terrain] + (flags & 2 ? 4 : 0)
+      if (land.biome.getX(first) !== biome) {
+        land.biome.array.fill(biome, first, end)
+        mark(land.biome, first, end)
+        land.biome.needsUpdate = true
+      }
       mark(land.color, first * 3, end * 3)
       colorChanged = true
     }
