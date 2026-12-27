@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { nation, regions } from './atlas'
 import { landBall, stacks } from './balls-view'
+import { config, stats } from './balance'
 import { command, createGame, step } from './engine'
 import { claimGarrison } from './garrison'
 import { landAt, landPath } from './ground-routes'
@@ -43,7 +44,14 @@ test('real city positions, no duplicate army, launch over land under ordinary wa
   )
   assert.deepEqual(g.justifications, [{ from: rival, to: player, ready: 60 }])
   assert.ok(command(g, player, { type: 'diplomacy', action: 'justify', target: 'greece' }))
-  step(g, 59.9)
+  const c = g.countries[rival]
+  const { money, people } = c
+  step(g, 0.1)
+  const raised = Math.floor(people / stats.infantry.people)
+  assert.equal(c.stats.produced, raised)
+  assert.equal(c.money, money - raised * stats.infantry.cost)
+  assert.equal(c.people, people - raised * stats.infantry.people)
+  step(g, 59.8)
   assert.equal(m.warAt, undefined)
   assert.deepEqual(g.wars, [])
   step(g, 0.1)
@@ -57,7 +65,7 @@ test('real city positions, no duplicate army, launch over land under ordinary wa
   assert.ok(attackers.some((u) => u.region !== m.burgaz && regions[u.region].home === player))
 })
 
-test('no orders loses, guarding the Bulgarian frontier holds for five minutes', () => {
+test('no orders loses, reinforcing the Bulgarian frontier holds for five minutes', () => {
   for (const defend of [false, true]) {
     const g = start()
     if (defend)
@@ -70,7 +78,16 @@ test('no orders loses, guarding the Bulgarian frontier holds for five minutes', 
         }),
         null,
       )
-    for (let i = 0; i < 3600 && !g.winners; i++) step(g, 0.1)
+    for (let i = 0; i < 3600 && !g.winners; i++) {
+      if (defend && i % (10 * config.day) === 0)
+        assert.equal(
+          command(g, player, { type: 'produce', region: g.thrace!.istanbul, kind: 'infantry', qty: i ? 2 : 10 }),
+          null,
+        )
+      step(g, 0.1)
+    }
+    assert.ok(g.countries[rival].stats.produced > 18)
+    assert.equal(g.countries.greece.stats.produced, 0)
     assert.deepEqual(g.wars, [[rival, player]])
     assert.ok(g.countries[rival].stats.lost > 0)
     if (defend) {

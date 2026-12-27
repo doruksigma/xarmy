@@ -333,7 +333,8 @@ test('an unoccupied seat spends real funds, assigns troops, initiates diplomacy 
   delete g.players[tr]
   const issued: Command[] = [],
     opening = c.money,
-    human = g.countries[de].money
+    human = g.countries[de].money,
+    income = g.countries[de].income
   const run = () =>
     aiStep(g, 0.2, (game, id, cmd) => {
       assert.equal(id, tr)
@@ -343,6 +344,7 @@ test('an unoccupied seat spends real funds, assigns troops, initiates diplomacy 
     })
   for (let i = 0; i < 600; i++) {
     g.elapsed += 0.2
+    stepEconomy(g, 0.2)
     run()
   }
   for (const type of ['produce', 'build', 'research', 'reinforce', 'order', 'diplomacy'])
@@ -351,7 +353,7 @@ test('an unoccupied seat spends real funds, assigns troops, initiates diplomacy 
       type,
     )
   assert.ok(c.money < opening && c.money >= 0)
-  assert.equal(g.countries[de].money, human)
+  assert.equal(g.countries[de].money, human + income * 12)
   assert.ok(g.commanders.every((c) => g.units.filter((u) => u.commander === c.id).length <= config.capacity))
   g.players[tr] = 'test'
   const previous = issued.length

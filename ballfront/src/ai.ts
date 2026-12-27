@@ -1,19 +1,19 @@
 import { timeline } from './calendar'
-import { nation, countriesFor, regions, sectorValue } from './atlas'
+import { nation, countriesFor, regions } from './atlas'
 import { aiProfiles as profiles, config, stats } from './balance'
 import { land, skills, techs } from './contract'
 import type { Building, Command, Game, Kind, Region, Unit } from './contract'
-import { allied, atWar, opponents } from './diplomacy'
+import { allied, atWar, blocked, opponents } from './diplomacy'
+import { affordableBatch } from './recruit'
+import { maxBatch, researchCost } from './economy'
 import { aiNavy } from './navy'
 import { sight } from './vision'
 import { releaseForAI } from './garrison'
-import { reachable } from './ground-routes'
+import { dist, reachable } from './ground-routes'
 
 type Action = (cmd: Command) => string | null
 const isGround = (u: Unit) => !u.embarked && (land as readonly Kind[]).includes(u.kind)
 const strength = (u: Unit) => ((stats[u.kind].attack * u.hp) / stats[u.kind].hp) * (0.3 + 0.007 * u.morale)
-const pairwise = (pairs: Game['pacts'], a: string, b: string) =>
-  pairs.some((pair) => pair.includes(a) && pair.includes(b))
 
 // Cache geography only. Re-read sovereignty and visible defenders at planning
 // time, so a captured port opens new routes and neutral coasts stay neutral.
@@ -38,22 +38,27 @@ function nearbyCoast(port: number) {
 }
 
 function inspect(g: Game, id: string) {
-  const { canSee } = sight(g, id)
+  const { canSee, allies } = sight(g, id)
   const peers = new Map<string, number[]>(),
     home: Region[] = []
   const enemyPower = new Map<string, number>(),
     strengthByProvince = new Map<number, number>()
-  const own: Unit[] = []
+  const forces: Unit[] = []
   for (const u of g.units) {
-    if (u.owner === id) own.push(u)
-    else if (canSee(u) && !allied(g, id, u.owner)) {
+    if (u.owner === id) {
+      if (isGround(u)) forces.push(u)
+    } else if (canSee(u) && !allies.has(u.owner)) {
       const value = strength(u)
       strengthByProvince.set(u.region, (strengthByProvince.get(u.region) ?? 0) + value)
       enemyPower.set(u.owner, (enemyPower.get(u.owner) ?? 0) + value)
     }
   }
-  for (const r of regions)
-    if (g.provinces[r.id].owner === id) {
+  const territory = new Map<string, number>()
+  for (const r of regions) {
+    const owner = g.provinces[r.id].owner
+    if (!owner) continue
+    territory.set(owner, (territory.get(owner) ?? 0) + 1)
+    if (owner === id) {
       home.push(r)
       for (const next of r.neighbors) {
         const foreign = g.provinces[next].owner
@@ -66,6 +71,7 @@ function inspect(g: Game, id: string) {
         if (!line.includes(next)) line.push(next)
       }
     }
+  }
   const coast = new Map<string, Set<number>>()
   for (const port of home)
     if (g.provinces[port.id].build.port && !g.provinces[port.id].attacker) {
@@ -80,15 +86,14 @@ function inspect(g: Game, id: string) {
         sites.add(next)
       }
     }
-  const forces = own.filter(isGround)
   const power = forces.reduce((sum, u) => sum + strength(u), 0)
-  return { own, home, forces, peers, coast, enemyPower, strengthByProvince, power }
+  return { territory, home, forces, peers, coast, enemyPower, strengthByProvince, power }
 }
 type Intel = ReturnType<typeof inspect>
 
 function relations(g: Game, id: string, intel: Intel, round: number, act: Action) {
   const { peers, enemyPower, power } = intel
-  const wars = opponents(g, id)
+  let wars = opponents(g, id)
   for (const offer of [...g.offers])
     if (offer.to === id) {
       const { from, treaty } = offer
@@ -106,6 +111,7 @@ function relations(g: Game, id: string, intel: Intel, round: number, act: Action
           !regions[offer.region].city)
       act({ type: 'respond', id: offer.id, accept })
     }
+  wars = opponents(g, id)
   if (wars.length) {
     if (round % 4 === 0) {
       const strongest = wars.slice().sort((a, b) => (enemyPower.get(b) ?? 0) - (enemyPower.get(a) ?? 0))[0]
@@ -115,72 +121,71 @@ function relations(g: Game, id: string, intel: Intel, round: number, act: Action
     return
   }
   const profile = profiles[g.difficulty]
-  const plan = g.justifications.find((x) => x.from === id && (peers.has(x.to) || intel.coast.has(x.to)))
-  const seekAlly = !plan && round % 12 === 2 && !g.alliances.some((pair) => pair.includes(id))
-  const mobilize = plan ? plan.ready <= g.elapsed : round % 10 === profile.mobilize
-  // A single shared planning window keeps otherwise independent national
-  // clocks from starting dozens of wars together. Recheck it at declaration
-  // too, including for simultaneous justifications inherited from old saves.
-  const allowed =
-    mobilize &&
-    g.elapsed >= Math.max(profile.grace, g.aiNextExpansion ?? 0) &&
-    g.wars.length < profile.wars &&
-    !g.countries[id].master &&
-    !g.countries[id].surrender &&
-    intel.forces.length >= 6 &&
-    !g.justifications.some((j) => j.to === id) &&
-    // Give the initiator its first turn after readiness. Abandoned plans
-    // from disconnected players or an obsolete frontier cannot freeze play.
-    (plan || !g.justifications.some((j) => !g.players[j.from] && g.elapsed <= j.ready + profile.period))
-  if (!seekAlly && !allowed) return
-  // Let the Austrian and Czech questions reach the negotiating table.
-  // Existing plans, player diplomacy and defensive responses still stand.
+  // Evaluate the current map again at declaration. Keep independent fronts
+  // moving without ganging up on a country that already has a war or a plan.
+  if (
+    g.elapsed < profile.grace ||
+    g.countries[id].master ||
+    g.countries[id].surrender ||
+    intel.forces.length < 6 ||
+    g.justifications.some((j) => j.to === id) ||
+    g.provinces[nation[id].capital].attacker
+  )
+    return
   const scheduled =
-    g.history && !g.tutorial && !plan
+    g.history && !g.tutorial
       ? timeline.slice(g.history.results.length).filter((e) => e.at >= g.elapsed || !!g.history?.pending)
       : []
-  const candidates = [...new Set([...peers.keys(), ...intel.coast.keys()])].filter(
-    (x) =>
-      !allied(g, id, x) &&
-      !pairwise(g.pacts, id, x) &&
-      !scheduled.some(
-        (e) =>
-          (e.from === id && e.to === x) ||
-          (e.to === id && e.from === x) ||
-          ((e.kind === 'annex' || e.kind === 'prague') && (e.to === x || e.to === id || e.from === x)) ||
-          (e.kind === 'war' && e.at - g.elapsed < 300 && (e.to === x || e.to === id)),
-      ),
-  )
-  // Fog of war hides reserves. Budget for a modest garrison instead of
-  // treating every unseen capital as completely undefended.
-  const score = (x: string) =>
-    Math.max(enemyPower.get(x) ?? 0, stats.infantry.attack * 8) + (peers.has(x) ? 0 : 55)
-  candidates.sort((a, b) => score(a) - score(b))
-  if (seekAlly && candidates.length > 1) {
-    act({ type: 'diplomacy', target: candidates.at(-1)!, action: 'alliance' })
+  const area = (x: string) => intel.territory.get(x) ?? 0
+  const canTarget = (x: string) =>
+    area(x) < intel.home.length &&
+    (peers.has(x) || intel.coast.has(x)) &&
+    !blocked(g, id, x) &&
+    !g.countries[x].master &&
+    !g.countries[x].surrender &&
+    !opponents(g, x).length &&
+    !(g.tutorial && g.tutorial.step < 7 && g.players[x]) &&
+    !g.justifications.some((j) => j.from !== id && (j.to === x || j.from === x)) &&
+    !scheduled.some(
+      (e) =>
+        (e.from === id && e.to === x) ||
+        ((e.kind === 'annex' || e.kind === 'prague') && (e.to === x || e.to === id)) ||
+        (e.kind === 'war' && e.at - g.elapsed < 90 && (e.from === x || e.to === x || e.from === id)),
+    )
+  // Withdraw obsolete AI plans so their old targets can plan a new front.
+  const plan = g.justifications.find((j) => j.from === id && canTarget(j.to))
+  if (g.justifications.some((j) => j.from === id && j !== plan))
+    g.justifications = g.justifications.filter((j) => j.from !== id || j === plan)
+  if (plan && plan.ready > g.elapsed) return
+  const candidates = [...new Set([...peers.keys(), ...intel.coast.keys()])]
+  if (!plan && round % 12 === 2 && !g.alliances.some((pair) => pair.includes(id))) {
+    const ally = candidates.find(
+      (x) => area(x) >= intel.home.length && !g.justifications.some((j) => j.to === x || j.from === x),
+    )
+    if (ally) act({ type: 'diplomacy', target: ally, action: 'alliance' })
+  }
+  // Political borders are public, military strength comes only from sight.
+  const resistance = (x: string) => Math.max(enemyPower.get(x) ?? 0, stats.infantry.attack * 8)
+  const score = (x: string) => resistance(x) + (peers.has(x) ? 0 : 180) + (60 * area(x)) / intel.home.length
+  const target = plan?.to ?? candidates.filter(canTarget).sort((a, b) => score(a) - score(b))[0]
+  if (!target || power < resistance(target) * profile.caution) {
+    if (plan) g.justifications = g.justifications.filter((j) => j !== plan)
     return
   }
-  if (!allowed) return
-  const target = candidates.find(
-    (x) =>
-      (!plan || plan.to === x) &&
-      g.countries[x].master !== id &&
-      !opponents(g, x).length &&
-      !g.justifications.some((j) => j.from !== id && (j.to === x || j.from === x)) &&
-      power > score(x) * profile.caution,
-  )
-  if (!target) return
-  if (act({ type: 'diplomacy', target, action: plan ? 'war' : 'justify' }) === null) {
-    if (plan) g.aiNextExpansion = g.elapsed + profile.cooldown
-  }
+  act({ type: 'diplomacy', target, action: plan ? 'war' : 'justify' })
 }
 
 function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
   const c = g.countries[id]
   const profile = profiles[g.difficulty]
-  const { home, own, forces } = intel
+  const { home, forces } = intel
   const secure = home.filter((r) => !g.provinces[r.id].attacker)
-  const center = secure.find((r) => r.capital && r.home === id) ?? secure.find((r) => r.city) ?? secure[0]
+  const capital = regions[nation[id].capital]
+  const center = secure.includes(capital)
+    ? capital
+    : (secure
+        .filter((r) => g.provinces[r.id].build.barracks)
+        .sort((a, b) => dist(a, capital) - dist(b, capital))[0] ?? secure[0])
   if (!center) return
   let mainland: Set<number> | undefined
   const connected = (r: Region) => (mainland ??= reachable(g, id, center.id)).has(r.id)
@@ -199,66 +204,98 @@ function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
     if (!province.attacker && !province.build[building]) fortify(job.region, building)
   }
   if (!site('barracks')) fortify(center.id, 'barracks')
-  if (!site('factory') || (round % 8 === 1 && c.money > 850)) {
+  // Fund the infantry line first. Spend surplus on equipment, technology
+  // and support, never reserve a fixed share of the army for future turns.
+  const surplus = () => c.money - Math.floor(c.people / stats.infantry.people) * stats.infantry.cost
+  const opening = g.elapsed <= profile.period + 0.2
+  if (!opening && surplus() >= 300 && (!site('factory') || round % 8 === 1)) {
     fortify(
       secure.find((r) => connected(r) && r.city && !g.provinces[r.id].build.factory)?.id ?? center.id,
       'factory',
     )
   }
-  if (!c.research && c.money > 550 && round % profile.researchEvery === 0) {
+  if (!opening && !c.research && round % profile.researchEvery === 0) {
     const tech = [...techs].sort((a, b) => c.tech[a] - c.tech[b])[0]
-    if (c.tech[tech] < profile.researchMax) act({ type: 'research', tech })
+    if (c.tech[tech] < profile.researchMax && surplus() >= researchCost(c.tech[tech]))
+      act({ type: 'research', tech })
   }
-  if (intel.peers.size && round % 8 === 5 && c.money > 800) {
+  if (!opening && round % 8 === 5 && surplus() >= 300) {
     const key = secure.find((r) => r.city && r.neighbors.some((n) => atWar(g, id, g.provinces[n].owner)))
     if (key) fortify(key.id, 'fort')
   }
-  // This strategic target limits peacetime overproduction. It is not a
-  // server-imposed army cap, and the AI pays all costs in full.
-  const territory = home.length * sectorValue
-  const target = Math.min(
-    profile.armyMax,
-    profile.armyBase +
-      Math.ceil(Math.sqrt(territory) * profile.armySize - 1e-8) +
-      opponents(g, id).length * profile.warReserve,
-  )
-  const queued = c.queue.reduce((sum, job) => sum + job.qty, 0)
-  if (own.length + queued >= target) return
-  const produce = (kind: Kind) => {
-    if (stats[kind].duration && c.queue.length >= profile.queue) return false
+  const produce = (kind: Kind, count: number) => {
+    const qty = Math.min(count, affordableBatch(c, kind))
+    if (!qty || (stats[kind].duration && c.queue.length >= profile.queue)) return false
     const building = stats[kind].building
-    const place = site(building)
-    if (!place) {
-      if (building !== 'port') fortify(center.id, building)
-      return false
-    }
-    return act({ type: 'produce', region: place.id, kind, qty: 1 }) === null
+    let place = site(building)
+    if (!place && building !== 'port' && !fortify(center.id, building)) place = center
+    return !!place && act({ type: 'produce', region: place.id, kind, qty }) === null
   }
-  const rotation: Kind[] = [
-    'infantry',
-    'tank',
-    'motor',
-    'artillery',
-    'fighter',
-    'heavy',
-    'infantry',
-    'bomber',
-    'submarine',
-    'destroyer',
-  ]
-  const choice = forces.length < 5 ? 'infantry' : rotation[round % rotation.length]
-  if (!produce(choice) && choice !== 'infantry') produce('infantry')
+  if (!opening && forces.length >= config.capacity && surplus() >= 450) {
+    const support = (['fighter', 'bomber', 'destroyer', 'submarine'] as const)[round % 4]
+    if (surplus() >= stats[support].cost) produce(support, 1)
+  }
+
+  // Tanks use half the manpower of infantry. On a cash-rich, manpower-poor
+  // turn they actually increase the number of troops we can field.
+  const armor = forces.filter((u) => u.kind === 'tank' || u.kind === 'heavy').length
+  const guns = forces.filter((u) => u.kind === 'artillery').length
+  if (guns * 10 < forces.length && surplus() >= 265) produce('artillery', 1)
+  if (!opening && armor * 6 < forces.length && surplus() >= 610 && round % 3 === 0) produce('heavy', 1)
+  // Limit work per planning tick on a large inherited treasury, not total strength.
+  for (let batch = 0; batch < 8; batch++) {
+    const tanks = Math.floor(surplus() / (stats.tank.cost - stats.infantry.cost / 2))
+    if (tanks > 0 && produce('tank', tanks)) continue
+    if (!opening && round % 3 === 1 && surplus() >= 80 && produce('motor', Math.floor(surplus() / 80)))
+      continue
+    if (produce('infantry', maxBatch)) continue
+    if (produce('tank', maxBatch) || produce('artillery', maxBatch)) continue
+    break
+  }
+}
+
+function mobilize(g: Game, id: string, forces: Unit[], act: Action) {
+  const own = g.commanders.filter((c) => c.owner === id)
+  const reserves = forces.filter((u) => !u.commander)
+  const groups = new Map<number, Unit[]>()
+  for (const c of own) groups.set(c.id, [])
+  for (const u of forces) if (u.commander) groups.get(u.commander)?.push(u)
+  // Fill reachable vacancies before forming new groups. Use the same
+  // automatic field orders as a player, with at most ten soldiers per group.
+  let remaining = reserves.length
+  for (const c of own) {
+    if (!remaining) break
+    const group = groups.get(c.id)!
+    if (c.voyage || group.length >= config.capacity || act({ type: 'reinforce', id: c.id })) continue
+    const joined = reserves.filter((u) => u.commander === c.id)
+    group.push(...joined)
+    remaining -= joined.length
+  }
+  const waiting = new Map<number, Unit[]>()
+  for (const u of reserves) {
+    if (u.commander) continue
+    const list = waiting.get(u.region) ?? []
+    list.push(u)
+    waiting.set(u.region, list)
+  }
+  for (const list of waiting.values()) {
+    for (let i = 0; i < list.length; i += config.capacity) {
+      const group = list.slice(i, i + config.capacity)
+      const ids = group.map((u) => u.id)
+      if (act({ type: 'balls', ids, members: ids, order: 'defend' })) continue
+      const c = g.commanders.at(-1)
+      if (!c || c.id !== group[0].commander) continue
+      releaseForAI(group)
+      own.push(c)
+      groups.set(c.id, group)
+    }
+  }
+  return { own, groups }
 }
 
 function deploy(g: Game, id: string, intel: Intel, round: number, act: Action) {
-  const { peers, forces, enemyPower, strengthByProvince, home } = intel
-  const own = g.commanders.filter((c) => c.owner === id)
-  const reserve = forces.filter((u) => !u.commander)
-  if (!own.length || (reserve.length >= 4 && forces.length > config.capacity * own.length)) {
-    const location = reserve.find((u) => g.provinces[u.region].owner === id)?.region ?? home[0]?.id
-    if (location !== undefined && !act({ type: 'create', name: own.length + 1 + '. Ordu', region: location }))
-      own.push(g.commanders.at(-1)!)
-  }
+  const { peers, forces, enemyPower, strengthByProvince } = intel
+  const { own, groups } = mobilize(g, id, forces, act)
   for (const [key, army] of Object.entries(g.countries[id].squadProgress ?? {})) {
     if (army.points)
       act({
@@ -270,47 +307,102 @@ function deploy(g: Game, id: string, intel: Intel, round: number, act: Action) {
   }
   const wars = opponents(g, id)
   const threats = [...peers.keys()].filter((x) => !allied(g, id, x))
+  const plans = new Set(
+    g.justifications.flatMap((j) => (j.from === id ? [j.to] : j.to === id ? [j.from] : [])),
+  )
   const urgency = (a: string) =>
-    Number(wars.includes(a)) * 1e5 +
-    Number(g.justifications.some((j) => (j.to === a && j.from === id) || (j.to === id && j.from === a))) *
-      1e4 +
-    (enemyPower.get(a) ?? 0)
+    Number(wars.includes(a)) * 1e5 + Number(plans.has(a)) * 1e4 + (enemyPower.get(a) ?? 0)
   threats.sort((a, b) => urgency(b) - urgency(a))
   const profile = profiles[g.difficulty]
-  const active = wars.filter((w) => peers.has(w))
+  const active = threats.filter((w) => wars.includes(w))
+  const preparing = threats.filter((w) => plans.has(w))
+  const fronts = active.length ? active : preparing.length ? preparing : threats
+  const ready = own.filter((c) => !c.voyage && groups.get(c.id)!.length)
+  // Keep the second army on guard even as new formations arrive. Rotate
+  // attacking armies across all active borders before doubling up.
+  const attacks = Math.max(1, Math.floor(ready.length * profile.support))
+  let pushing = 0,
+    guarding = 0
+  const reservesOnGuard = ready.length > active.length ? ready[1] : undefined
+  const capital = nation[id].capital
+  const seat = g.provinces[capital]
+  const lostCapital = wars.includes(seat.owner)
+  const danger =
+    seat.attacker ||
+    regions[capital].neighbors.some((r) => wars.includes(g.provinces[r].owner) || !!g.provinces[r].attacker)
+  const nearest = () =>
+    ready.reduce((best, c) => (dist(c, regions[capital]) < dist(best, regions[capital]) ? c : best))
+  const defender = ready.length && danger && seat.owner === id ? nearest() : undefined
+  // One breakout target per land component, considering only reachable edges.
+  const cuts = new Map<number, number | undefined>()
+  const breakout = (from: number) => {
+    if (cuts.has(from)) return cuts.get(from)
+    const component = reachable(g, id, from)
+    let best: number | undefined,
+      distance = Infinity
+    for (const r of component) {
+      if (g.provinces[r].owner !== id) continue
+      for (const n of regions[r].neighbors) {
+        if (!wars.includes(g.provinces[n].owner)) continue
+        const value = dist(regions[n], regions[capital]) + (strengthByProvince.get(n) ?? 0) / 10
+        if (value < distance) {
+          best = n
+          distance = value
+        }
+      }
+    }
+    for (const r of component) cuts.set(r, best)
+    return best
+  }
   const overseas = wars.flatMap((w) => [...(intel.coast.get(w) ?? [])])
   let expedition = own.some((c) => c.voyage)
-  for (const [index, c] of own.entries()) {
-    if (c.voyage) continue
+  for (const [index, c] of ready.entries()) {
     if (c.points) act({ type: 'skill', id: c.id, skill: skills[(round + index) % skills.length] })
-    const members = forces.filter((u) => u.commander === c.id)
-    if (
-      members.length < config.capacity &&
-      reserve.length &&
-      (members.length < 6 || forces.length > own.length * 8 || active.length)
-    )
-      act({ type: 'reinforce', id: c.id })
-    if (!members.length) continue
-    const weak = members.filter(
-      (u) => u.supplied === false || u.morale < 30 || u.hp < stats[u.kind].hp * 0.3,
-    ).length
-    if (weak > members.length / 2) {
+    const members = groups.get(c.id)!
+    if (c === defender) {
+      if (c.region === capital && members.every((u) => u.region === capital)) {
+        if (c.order !== 'defend') act({ type: 'order', order: 'defend', id: c.id })
+        continue
+      }
+      if (c.order === 'move' && c.target === capital && c.path.length) continue
+      if (!act({ type: 'order', order: 'move', region: capital, id: c.id })) continue
+    }
+    // A lost capital interrupts supply nationwide. Retreating from every
+    // border then makes recovery impossible: fight back towards the source.
+    if (lostCapital && peers.has(seat.owner)) {
+      if (c.order === 'attack' && c.border === seat.owner) continue
+      if (!act({ type: 'order', order: 'attack', border: seat.owner, region: capital, id: c.id })) continue
+    }
+    const isolated = members.filter((u) => u.supplied === false).length > members.length / 2
+    const weak = members.filter((u) => u.morale < 30 || u.hp < stats[u.kind].hp * 0.3).length
+    if (isolated && active.length && g.provinces[c.region].supplied === false) {
+      const cut = breakout(c.region)
+      if (cut !== undefined) {
+        if (c.order === 'attack' && c.border === g.provinces[cut].owner) continue
+        if (!act({ type: 'order', order: 'attack', region: cut, id: c.id })) continue
+      }
+    }
+    if (lostCapital && overseas.length) {
+      if (!expedition && members.length >= 3) {
+        const target = overseas.reduce((a, b) =>
+          dist(regions[a], regions[capital]) <= dist(regions[b], regions[capital]) ? a : b,
+        )
+        expedition = !act({ type: 'landing', id: c.id, region: target })
+      }
+      continue
+    }
+    if (isolated || weak > members.length / 2) {
+      // Do not repeatedly merge a column back into the same cut-off city.
+      if (g.provinces[c.region].supplied === false && !active.length) continue
       if (c.order !== 'retreat') act({ type: 'order', order: 'retreat', id: c.id })
       continue
     }
     if (c.path.length && c.order === 'retreat') continue
-    const capital = nation[id].capital
-    const underAttack = !!g.provinces[capital].attacker
-    if (index === 0 && underAttack && g.provinces[capital].owner === id) {
-      if (c.region !== capital) act({ type: 'order', order: 'move', region: capital, id: c.id })
-      else act({ type: 'order', order: 'defend', id: c.id })
-      continue
-    }
     // Allow a recent landing to establish its beachhead before replanning.
     if (wars.includes(g.provinces[c.region].owner) && c.order === 'attack') continue
     // Keep part of a multi-army force on guard instead of committing every
     // available commander to the first opening.
-    const reserveGuard = index >= Math.max(1, Math.floor(own.length * profile.support))
+    const reserveGuard = c === reservesOnGuard || pushing >= Math.max(attacks, active.length)
     const launch = () => {
       if (reserveGuard || expedition || !overseas.length || members.length < 4) return false
       const score = (r: Region) =>
@@ -322,16 +414,17 @@ function deploy(g: Game, id: string, intel: Intel, round: number, act: Action) {
       return expedition
     }
     if (!active.length && launch()) continue
-    if (!threats.length) continue
-    const border = active.length ? active[index % active.length] : threats[index % threats.length]
-    const defensive =
-      !active.length ||
-      reserveGuard ||
-      members.length < 3 ||
-      intel.power < (enemyPower.get(border) ?? 0) * profile.caution
-    const order = defensive ? 'guard' : 'attack'
-    if (c.border === border && c.order === order) continue
+    if (!fronts.length) continue
+    const guard = !active.length || reserveGuard || members.length < 3
+    const border = fronts[(guard ? guarding++ : pushing++) % fronts.length]
     const front = peers.get(border)!
+    // Do not recall an entire offensive just because enemy reserves were
+    // spotted elsewhere. Look for a lightly defended crossing first.
+    const local = members.reduce((sum, u) => sum + strength(u), 0)
+    const opening = front.some((r) => (strengthByProvince.get(r) ?? 0) * profile.caution < local)
+    const outmatched = intel.power < (enemyPower.get(border) ?? 0) * profile.caution
+    const order = guard || (outmatched && !opening) ? 'guard' : 'attack'
+    if (c.border === border && c.order === order) continue
     // Favor a weak salient that can be cut off or a road to the capital.
     const value = (r: number) => {
       const tile = regions[r]
@@ -356,7 +449,7 @@ function deploy(g: Game, id: string, intel: Intel, round: number, act: Action) {
 // general to plan on one tick. The schedule is reproducible from game time.
 export function aiStep(g: Game, dt: number, dispatch: (g: Game, id: string, cmd: Command) => string | null) {
   const period = profiles[g.difficulty].period
-  const nations=countriesFor(g)
+  const nations = countriesFor(g)
   const slot = period / nations.length
   const first = Math.floor((g.elapsed - dt + 1e-7) / slot)
   const last = Math.floor((g.elapsed + 1e-7) / slot)
@@ -370,8 +463,16 @@ export function aiStep(g: Game, dt: number, dispatch: (g: Game, id: string, cmd:
       if (pending.winner === id) act({ type: 'settle', target: pending.loser, deal: 'annex' })
     const intel = inspect(g, id)
     releaseForAI(intel.forces)
-    relations(g, id, intel, round + (index % 10), act)
+    const beforeProduction = g.units.length
     spend(g, id, intel, round + index, act)
+    for (let i = beforeProduction; i < g.units.length; i++) {
+      const u = g.units[i]
+      if (u.owner === id && isGround(u)) {
+        intel.forces.push(u)
+        intel.power += strength(u)
+      }
+    }
+    relations(g, id, intel, round + (index % 10), act)
     deploy(g, id, intel, round, act)
     if (g.wars.some((pair) => pair.includes(id))) aiNavy(g, id)
   }

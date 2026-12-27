@@ -6,6 +6,7 @@ import { atWar, diplomacyAction, notify } from './diplomacy'
 import { updateIncome } from './economy'
 import { offset } from './ground-front'
 import { landPath } from './ground-routes'
+import { missionRecruits } from './mission-recruits'
 import { operationByCode, type OperationCode } from './operation-list'
 import { settle } from './stack-physics'
 
@@ -99,8 +100,7 @@ export function setupOperation(g: Game, code: OperationCode) {
   const defenders = troops(g, country)
   for (const u of defenders) u.region = base.id
   settle(defenders, base)
-  // Both waves originate from the real starting roster. Capturing the
-  // objective cannot create replacement troops or clone the first wave.
+  // Split the starting roster. Paid recruits join the same two waves.
   const rival = troops(g, enemy)
   for (const [i, u] of rival.entries()) {
     delete u.stack
@@ -120,24 +120,24 @@ export function setupOperation(g: Game, code: OperationCode) {
 
 export function stepOperation(g: Game) {
   const m = g.operation!
+  let ids = missionRecruits(g, m.enemy, m.reserve)
   if (g.elapsed + 1e-7 < m.warAt) return
   const op = operationByCode(m.code)!
   if (!g.wars.length) {
     if (diplomacyAction(g, m.enemy, { type: 'diplomacy', action: 'war', target: m.country })) return
-    if (op.kind === 'hold') {
-      const ids = troops(g, m.enemy)
-        .slice(0, op.vanguard)
-        .map((u) => u.id)
-      if (ids.length)
-        ballAction(g, m.enemy, { type: 'balls', order: 'attack', border: m.country, region: m.target, ids })
-    }
+    // Preserve each mission's vanguard and reserve proportions as the army
+    // grows during preparation. New wartime batches head straight to the front.
+    const army = troops(g, m.enemy)
+    ids = army.slice(0, Math.round((army.length * op.vanguard) / 10)).map((u) => u.id)
   }
+  if (ids?.length)
+    ballAction(g, m.enemy, { type: 'balls', order: 'attack', border: m.country, region: m.target, ids })
   if (m.reservesSent) return
   if (
     op.kind === 'hold' ? g.elapsed < m.warAt + op.duration * 0.45 : g.provinces[m.target].owner !== m.country
   )
     return
-  const ids = troops(g, m.enemy)
+  ids = troops(g, m.enemy)
     .filter((u) => !u.commander && u.region === m.reserve)
     .map((u) => u.id)
   m.reservesSent = true

@@ -15,16 +15,13 @@ export const config = {
 // times, damage, health and income remain identical for humans and every bot.
 export const aiProfiles = {
   easy: {
-    period: 16, support: 0.3, caution: 1.45, mobilize: 5, grace: 162, cooldown: 162, wars: 1,
-    armyBase: 12, armySize: 1, warReserve: 4, armyMax: 22, queue: 1, researchEvery: 4, researchMax: 2,
+    period: 16, support: 0.6, caution: 1.25, grace: 44, queue: 1, researchEvery: 4, researchMax: 2,
   },
   normal: {
-    period: 10, support: 0.45, caution: 1.15, mobilize: 4, grace: 108, cooldown: 108, wars: 2,
-    armyBase: 14, armySize: 1.5, warReserve: 8, armyMax: 38, queue: 2, researchEvery: 3, researchMax: 3,
+    period: 10, support: 0.72, caution: 1.1, grace: 26, queue: 2, researchEvery: 3, researchMax: 3,
   },
   hard: {
-    period: 6, support: 0.65, caution: 1, mobilize: 3, grace: 68, cooldown: 81, wars: 3,
-    armyBase: 16, armySize: 2, warReserve: 12, armyMax: 60, queue: 3, researchEvery: 2, researchMax: 5,
+    period: 6, support: 0.85, caution: 1, grace: 14, queue: 3, researchEvery: 2, researchMax: 5,
   },
 }
 function spec(

@@ -3,6 +3,7 @@ import { ballAction } from './balls'
 import { landBall } from './balls-view'
 import type { Game } from './contract'
 import { diplomacyAction } from './diplomacy'
+import { missionRecruits } from './mission-recruits'
 import { landAt, landPath, pauseEntity } from './ground-routes'
 
 const player = 'turkey',
@@ -71,20 +72,24 @@ export function setupThrace(g: Game) {
 
 export function attackThrace(g: Game) {
   const m = g.thrace!
-  if (m.warAt !== undefined) return
-  const plan = g.justifications.find((j) => j.from === rival && j.to === player)
-  if (!plan || g.elapsed + 1e-7 < plan.ready) return
-  if (diplomacyAction(g, rival, { type: 'diplomacy', action: 'war', target: player })) return
-  m.warAt = plan.ready
-  const group = g.units.filter((u) => u.owner === rival && u.region === m.burgaz && landBall(u))
+  let ids = missionRecruits(g, rival, m.burgaz)
+  const opening = m.warAt === undefined
+  if (opening) {
+    const plan = g.justifications.find((j) => j.from === rival && j.to === player)
+    if (!plan || g.elapsed + 1e-7 < plan.ready) return
+    if (diplomacyAction(g, rival, { type: 'diplomacy', action: 'war', target: player })) return
+    m.warAt = plan.ready
+    ids = g.units.filter((u) => u.owner === rival && u.region === m.burgaz && landBall(u)).map((u) => u.id)
+  }
+  if (!ids?.length) return
   const failed = ballAction(g, rival, {
     type: 'balls',
-    ids: group.map((u) => u.id),
+    ids,
     order: 'attack',
     border: player,
     region: m.edirne,
   })
-  if (failed) throw new Error(failed)
+  if (failed && opening) throw new Error(failed)
 }
 
 export function resolveThrace(g: Game) {

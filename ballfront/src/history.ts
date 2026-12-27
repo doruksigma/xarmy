@@ -1,5 +1,4 @@
 import { regions } from './atlas'
-import { aiProfiles } from './balance'
 import { timeline, type HistoricalEvent, type HistoryState } from './calendar'
 import type { Game, Command, Region } from './contract'
 import { absorb, atWar, beginWar, blocked, notify, transfer } from './diplomacy'
@@ -61,8 +60,6 @@ function complete(g: Game, outcome: HistoryState['results'][number]) {
   }
   if (e.kind === 'war') {
     beginWar(g, e.from, e.to)
-    // Historical offensives consume the same global expansion window as AI plans.
-    g.aiNextExpansion = g.elapsed + aiProfiles[g.difficulty].cooldown
   } else {
     if (e.kind === 'annex' || e.kind === 'prague') absorb(g, e.to, e.from)
     else
@@ -118,8 +115,9 @@ export function stepHistory(g: Game) {
   if (!eligible(g, e)) return complete(g, 'skipped')
   if (e.kind !== 'war') g.consentRoll = Math.random()
   if (g.players[e.from]) return ask(g, e.from)
-  const profile = aiProfiles[g.difficulty]
-  if (e.kind === 'war' && (g.wars.length >= profile.wars || g.elapsed < (g.aiNextExpansion ?? 0)))
-    return complete(g, 'skipped')
+  if (e.kind === 'war') {
+    const area = (owner: string) => g.provinces.reduce((n, p) => n + Number(p.owner === owner), 0)
+    if (area(e.from) <= area(e.to)) return complete(g, 'skipped')
+  }
   propose(g, e)
 }

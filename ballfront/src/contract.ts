@@ -139,7 +139,6 @@ export type Game = {
   tutorial?: { step: number; target?: string }
   elapsed: number
   squadsReady?: true
-  aiNextExpansion?: number
   difficulty: Difficulty
   nextId: number
   players: Record<string, string>

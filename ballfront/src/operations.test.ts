@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { regions } from './atlas'
+import { config } from './balance'
 import { landBall, columnIds } from './balls-view'
 import { command, createGame, step } from './engine'
 import { claimGarrison } from './garrison'
+import { affordableBatch } from './recruit'
 import { operations } from './operation-list'
 import { resolveOperation, setupOperation, validOperation } from './operations'
 import { readSnapshot, serialize, type Snapshot } from './local-snapshot'
@@ -51,7 +53,20 @@ for (const op of operations) {
     assert.deepEqual(g.wars, [[enemy, country]])
     assert.ok(command(g, country, { type: 'diplomacy', action: 'peace', target: enemy }))
     if (op.kind === 'take') assert.equal(deploy('attack'), null)
-    for (let i = 0; i < op.duration * 10 + 1 && !g.winners; i++) step(g, 0.1)
+    const prepared = g.countries[enemy].stats.produced
+    assert.ok(prepared > 10)
+    for (let i = 0; i < op.duration * 10 + 1 && !g.winners; i++) {
+      if (i % (config.day * 10) === 0) {
+        let qty = affordableBatch(g.countries[country], 'infantry')
+        while (qty) {
+          assert.equal(command(g, country, { type: 'produce', region: m.base, kind: 'infantry', qty }), null)
+          qty = affordableBatch(g.countries[country], 'infantry')
+        }
+      }
+      step(g, 0.1)
+    }
+    assert.ok(g.countries[enemy].stats.produced > prepared)
+    assert.equal(g.countries.switzerland.stats.produced, 0)
     assert.deepEqual(g.winners, [country])
     assert.ok(m.reservesSent)
     assert.equal(g.provinces[m.target].owner, country)
@@ -66,6 +81,23 @@ for (const op of operations) {
     assert.deepEqual(idle.wars, [[enemy, country]])
   })
 }
+
+test('a single opening order no longer holds Kars against sustained, paid waves', () => {
+  const op = operations[0]
+  const g = start(op)
+  const { country, enemy } = op
+  const own = g.units.filter((u) => u.owner === country && landBall(u))
+  assert.equal(command(g, country, { type: 'balls', ids: columnIds([own]), order: 'guard', border: enemy }), null)
+  step(g, op.prep)
+  const firstNewId = g.nextId
+  step(g, config.day)
+  const replacements = g.units.filter((u) => u.owner === enemy && u.id >= firstNewId && landBall(u))
+  assert.ok(replacements.length)
+  assert.ok(replacements.every((u) => u.commander && u.path.includes(g.operation!.target)))
+  step(g, op.duration)
+  assert.deepEqual(g.winners, [enemy])
+  assert.equal(g.operation?.loss, 'target')
+})
 
 test('paused operation persists only in its own slot, corrupt targets and altered deadlines fail validation', () => {
   const op = operations[0]

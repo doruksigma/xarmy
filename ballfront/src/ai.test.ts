@@ -20,52 +20,53 @@ function diplomacyTurn(g: Game, dt: number) {
   stepDiplomacy(g, dt)
 }
 
-test('opening wars are staggered, bounded by difficulty and never pile up on one country', () => {
+const landCount = (g: Game, id: string) => g.provinces.filter((p) => p.owner === id).length
+
+test('independent fronts open concurrently after preparation, without piling onto one nation', () => {
   const starts: number[] = []
   for (const difficulty of ['easy', 'normal', 'hard'] as const) {
-    const { wars: cap, grace } = aiProfiles[difficulty]
+    const { grace } = aiProfiles[difficulty]
     const g = createGame(difficulty)
     g.players.turkey = 'Player'
     let first = 0
-    for (let i = 0; i < 600; i += 4) {
+    for (let i = 0; i < 200; i += 4) {
       diplomacyTurn(g, 4)
-      assert.ok(g.justifications.length <= 1)
-      assert.ok(g.wars.length <= cap)
-      assert.equal(new Set(g.wars.flat()).size, 2 * g.wars.length)
+      const plans = g.justifications.flatMap((j) => [j.from, j.to])
+      const engaged = [...plans, ...g.wars.flat()]
+      assert.equal(new Set(engaged).size, engaged.length)
       if (g.wars.length && !first) first = g.elapsed
     }
     assert.ok(first >= config.justify + grace)
-    assert.equal(g.wars.length, cap)
+    assert.ok(g.wars.length >= 4)
+    for (const [from, to] of g.wars) assert.ok(landCount(g, from) > landCount(g, to))
     starts.push(first)
   }
   assert.ok(starts[0] > starts[1] && starts[1] > starts[2])
 })
 
-test('ready justifications in old saves observe the shared cooldown, including across a reload', () => {
-  const g = createGame()
-  const profile = aiProfiles[g.difficulty]
-  g.players = Object.fromEntries(nations.map((n) => [n.id, n.id]))
-  delete g.players.germany
-  delete g.players.greece
+test('a smaller neighbour cannot launch a bot invasion, even with a ready justification on reload', () => {
+  const g = controlledCountry('hard', 'czechoslovakia')
   g.elapsed = 900
-  g.justifications = [
-    { from: 'germany', to: 'poland', ready: 800 },
-    { from: 'greece', to: 'turkey', ready: 800 },
-  ]
-  diplomacyTurn(g, profile.period)
-  assert.equal(g.wars.length, 1)
+  g.justifications = [{ from: 'czechoslovakia', to: 'germany', ready: 800 }]
   const saved = JSON.parse(JSON.stringify(g)) as Game
-  diplomacyTurn(saved, profile.cooldown / 2)
-  assert.equal(saved.wars.length, 1)
-  diplomacyTurn(saved, profile.cooldown / 2 + profile.period)
-  assert.equal(saved.wars.length, 2)
+  diplomacyTurn(saved, aiProfiles.hard.period)
+  assert.equal(saved.wars.length, 0)
+  assert.ok(!saved.justifications.some((j) => j.to === 'germany'))
+  assert.ok(saved.justifications.length > 0, 'replace the old plan with a smaller neighbour')
 })
 
-test('the AI cooldown leaves human diplomacy and emergency capital defense available', () => {
-  const g = createGame()
-  g.players = Object.fromEntries(nations.map((n) => [n.id, n.id]))
-  delete g.players.germany
-  g.aiNextExpansion = 600
+test('invasion size is checked on the current map, not the starting flags', () => {
+  const g = controlledCountry('normal')
+  g.elapsed = 900
+  g.justifications = [{ from: 'germany', to: 'poland', ready: 880 }]
+  for (const p of g.provinces) if (p.owner === 'ussr') p.owner = 'poland'
+  diplomacyTurn(g, aiProfiles.normal.period)
+  assert.ok(!g.wars.some(([from, to]) => from === 'germany' && to === 'poland'))
+})
+
+test('human diplomacy remains unrestricted and a larger AI still responds to a capital threat', () => {
+  const g = controlledCountry('normal')
+  assert.ok(landCount(g, 'poland') < landCount(g, 'germany'))
   assert.equal(command(g, 'poland', { type: 'diplomacy', action: 'justify', target: 'germany' }), null)
   g.elapsed = config.justify
   assert.equal(command(g, 'poland', { type: 'diplomacy', action: 'war', target: 'germany' }), null)
@@ -110,7 +111,7 @@ function economyTurn(g: Game) {
   )
 }
 
-test('easy and normal mobilize and research more slowly without changing unit or economy rules', () => {
+test('all difficulties keep recruiting past the old peacetime ceilings and harder bots research more', () => {
   const outcomes: { produced: number; research: number; firstResearch: number }[] = []
   for (const difficulty of ['easy', 'normal', 'hard'] as const) {
     const g = controlledCountry(difficulty)
@@ -136,12 +137,66 @@ test('easy and normal mobilize and research more slowly without changing unit or
       firstResearch,
     })
   }
-  assert.ok(outcomes[0].produced > 0)
-  assert.ok(outcomes[0].produced <= outcomes[1].produced * 0.65)
-  assert.ok(outcomes[1].produced <= outcomes[2].produced * 0.75)
-  assert.ok(outcomes[0].research < outcomes[1].research && outcomes[1].research <= outcomes[2].research)
-  assert.ok(outcomes[0].firstResearch > outcomes[1].firstResearch)
-  assert.ok(outcomes[1].firstResearch > outcomes[2].firstResearch && outcomes[2].firstResearch > 0)
+  assert.ok(outcomes.every((x) => x.produced >= 40 && x.firstResearch > 0))
+  assert.ok(outcomes[0].research < outcomes[1].research && outcomes[1].research < outcomes[2].research)
+})
+
+test('every AI pays for full batches and deploys the starting reserve immediately, including in training', () => {
+  for (const difficulty of ['easy', 'normal', 'hard'] as const) {
+    const g = createGame(difficulty)
+    g.players.turkey = 'human'
+    if (difficulty === 'easy') g.tutorial = { step: 0 }
+    const before = g.nextId
+    g.elapsed = aiProfiles[difficulty].period
+    aiStep(g, g.elapsed, command)
+    for (const [id, country] of Object.entries(g.countries)) {
+      const army = g.units.filter((u) => u.owner === id && u.id >= before)
+      assert.equal(army.length, id === 'turkey' ? 0 : 19, id)
+      assert.ok(army.every((u) => u.commander && u.squad))
+      assert.equal(country.money, 2500 - army.reduce((n, u) => n + stats[u.kind].cost, 0))
+      assert.equal(country.people, 1800 - army.reduce((n, u) => n + stats[u.kind].people, 0))
+      assert.equal(country.oil, 350 - army.reduce((n, u) => n + stats[u.kind].oil, 0))
+    }
+    for (const c of g.commanders)
+      assert.ok(g.units.filter((u) => u.commander === c.id).length <= config.capacity)
+  }
+})
+
+test('Barbarossa armies above sixty still reinforce, even with no oil, and stop on takeover', () => {
+  const g = createGame('normal', 'barbarossa')
+  for (const id of Object.keys(g.countries)) if (id !== 'ussr') g.players[id] = id
+  const c = g.countries.ussr
+  c.oil = 0
+  const first = g.nextId
+  g.elapsed = aiProfiles.normal.period
+  aiStep(g, g.elapsed, command)
+  const recruits = g.units.filter((u) => u.id >= first)
+  assert.equal(recruits.length, 18)
+  assert.ok(recruits.every((u) => u.kind === 'infantry' && u.commander))
+  assert.equal(c.people, 0)
+  assert.ok(g.commanders.some((a) => a.owner === 'ussr' && a.order === 'attack'))
+  g.players.ussr = 'human'
+  stepEconomy(g, 0.2)
+  g.elapsed += aiProfiles.normal.period
+  aiStep(g, aiProfiles.normal.period, command)
+  assert.equal(c.stats.produced, 18)
+})
+
+test('a bot counterattacks instead of endlessly retreating when its capital cuts supply', () => {
+  const g = controlledCountry('normal')
+  const capital = nation.germany.capital
+  g.provinces[capital].owner = 'poland'
+  g.wars.push(['poland', 'germany'])
+  for (const u of g.units)
+    if (u.owner === 'germany') {
+      u.supplied = false
+      u.morale = 20
+    }
+  g.elapsed = aiProfiles.normal.period
+  aiStep(g, g.elapsed, command)
+  const response = g.commanders.filter((c) => c.owner === 'germany' && c.border === 'poland')
+  assert.ok(response.length && response.every((c) => c.order === 'attack'))
+  assert.ok(g.units.some((u) => u.owner === 'germany' && u.path.includes(capital)))
 })
 
 test('German land recruitment stays connected to Berlin rather than filling isolated East Prussia', () => {
@@ -189,9 +244,7 @@ test('two normal AIs can reinforce the German-Czech front and resolve real comba
   }
   assert.ok(g.countries.germany.stats.captured > 0)
   assert.ok(g.units.some((u) => u.owner === 'germany' && u.hp > 0))
-  assert.ok(
-    regions.filter((r) => r.home === 'germany').every((r) => g.provinces[r.id].owner === 'germany'),
-  )
+  assert.ok(regions.filter((r) => r.home === 'germany').every((r) => g.provinces[r.id].owner === 'germany'))
   const mainland = reachable(g, 'germany', nation.germany.capital)
   assert.ok(g.commanders.filter((c) => c.owner === 'germany').every((c) => mainland.has(c.region)))
 })

@@ -16,7 +16,7 @@ Sitede **Özel Operasyonlar** düğmesi 10 seçenek açar. **Barbarossa Harekât
 
 Haritada başlangıçtaki fiilî denetim gösterilir. Paris ve Fransa’nın Atlantik kıyısı, Benelüks, Danimarka ve Norveç anakarası Alman kontrolündedir. Güney Fransa, Korsika ve Fransız Kuzey Afrikası Vichy yönetimindedir. Slovakya ve Hırvatistan ayrı yönetimlerdir. Polonya, Baltıklar, Finlandiya sınırı, Romanya, Balkanlar, Hatay, Levant ve Tobruk için de 1941 başlangıcı uygulanır. 1936 atlası değişmez. Tarihî çizgiler mevcut bölgeler boyunca yaklaşık ilerler. Bir bölgeden küçük işgal cepleri ayrılamaz. Grönland’da ve bazı Müttefik mevkilerinde Britanya, Sollum’da İtalya ortak denetimi temsil eder.
 
-**Kurgusal kısa görevler** tek oyunculudur. Trakya Hattı’nda kara bağlantısını koru. Kafkas Kalkanı, Batı Muhafızı, Kutup Nöbeti ve Ren Köprüleri’nde hedef şehri iki dalgaya karşı savun. Saar Taarruzu, Adriyatik Kapısı, Karadeniz Köprübaşı ve İberya Akını’nda hedefi ele geçirip belirtilen süre boyunca elde tut. Üssünü kaybetme. İlk ordu kartındaki kalkan konuşlanma, kılıç taarruz emri verir. Süreler oyun saatiyle ilerler.
+**Kurgusal kısa görevler** tek oyunculudur. Trakya Hattı’nda kara bağlantısını koru. Kafkas Kalkanı, Batı Muhafızı, Kutup Nöbeti ve Ren Köprüleri’nde hedef şehri düşman saldırısına ve takviyelere karşı savun. Saar Taarruzu, Adriyatik Kapısı, Karadeniz Köprübaşı ve İberya Akını’nda hedefi ele geçirip belirtilen süre boyunca elde tut. Üssünü kaybetme. İlk ordu kartındaki kalkan konuşlanma, kılıç taarruz emri verir. Süreler oyun saatiyle ilerler.
 
 ## Birlikleri yönetme
 
@@ -60,7 +60,9 @@ Hava kuvvetleri panelinde başlangıçta açık olan **Otomatik hava desteği** 
 
 Sitede **Hızlı Oyun** için başlangıç zorluğu **Kolay**. Ülke seçiminde **Bot** listesinden kolay, normal veya zor seçip **Tek oyunculu** ile başla. Kayıtlı maçın ve çevrim içi odanın zorluğu korunur. Botlar üretimde başkente kara bağlantısı bulunan tesislere öncelik verir.
 
-Rakipler savaş gerekçesi oluşturmadan önce bekler, hâlihazırda savaşan bir ülkeye yeni cephe açmaktan kaçınır ve saldırıda yedek bırakır. Yapay zekâ yeni bir savaş başlatmadan önce toplam aktif savaş sayısına bakar. Eşik kolayda 1, normalde 2, zorda 3 savaştır. Oyuncuların diplomasi emirleri bu eşikten etkilenmez. İlk gerekçeden önceki bekleme süresi kolayda 162, normalde 108, zorda 68 saniyedir. Savaş ilanından sonra yeni bir gerekçe için sırasıyla 162, 108 ve 81 saniye beklenir. Bekleme süreleri ve zorluk değerleri `src/balance.ts` içinde yer alır.
+Botlar tüm zorluklarda para, insan gücü ve petrol yettiğince birlik üretir. Barışta da üretirler. Yeni askerler aynı karar turunda önce ulaşabildikleri orduların boşluklarını doldurur, sonra en fazla onarlı gruplar hâlinde cepheye gider. İkmal kesilirse botlar koridor açmaya veya kaybettikleri başkenti geri almaya çalışır. Özel görevlerde düşman, mevcut hazırlık süresinde ve savaş sırasında kendi kaynaklarıyla takviye toplar. Tarafsız ülkeler göreve karışmaz.
+
+Botlar kolayda 16, normalde 10, zorda 6 oyun saniyesinde bir karar verir. İlk serbest savaş hazırlığı en erken sırasıyla 44, 26 ve 14 saniye sonra başlar. Gerekçe 60 saniye sürer. Farklı ülkeler aynı anda hazırlanabilir. Bot, yeni bir savaşı yalnızca kendisinden daha az kara bölgesi kontrol eden bir komşuya karşı başlatır. İlan öncesinde sınırı, toprak sayısını ve görünür savunmayı tekrar kontrol eder. Oyuncu istediği büyüklükte bir ülkeye savaş açabilir. Savunma, karşı saldırılar ve senaryoların zorunlu muharebeleri bu karşılaştırmadan bağımsızdır. Ayarlar `src/balance.ts` dosyasındadır.
 
 ## xarmygames.online kurulumu
 
