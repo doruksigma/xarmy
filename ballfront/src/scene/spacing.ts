@@ -1,6 +1,5 @@
 import type { Unit, Point } from '../contract'
 import { regions } from '../atlas'
-import { groundRegion } from './walkground'
 import { GROUND, locate, type View } from './camera'
 
 export { landBall as isLand } from '../balls-view'
@@ -17,7 +16,6 @@ export type Pose = Point & {
   yaw: number
   stride: number
   gait: number
-  parking?: Point
   entity: Unit
   members: Unit[]
   hit: number
@@ -75,55 +73,6 @@ export function advancePose(p: Pose, dt: number, k: number) {
     p.y = y
   }
   p.height = approach(p.height, displayHeight(u), Math.min(1, dt * 3.7))
-}
-
-// Apply a visual offset only. Ease out of the parking slot as the march
-// begins so a unit never snaps back to the city center for one frame.
-export function closeFormation(
-  poses: Map<number, Pose>,
-  ids: number[],
-  slots: Map<number, number>,
-  k: number,
-) {
-  slots.clear()
-  for (const id of ids) {
-    const p = poses.get(id)
-    if (!p) continue
-    const u = p.entity
-    const city = regions[u.region]
-    const land = isLand(u)
-    p.size = land ? LAND_SCALE : 0.68
-    let dx = 0,
-      dy = 0
-    if (!u.path.length && u.tx === undefined && !u.mission) {
-      const air = u.kind === 'bomber' || u.kind === 'fighter'
-      if (air || (land && city.city && Math.hypot(u.x - city.x, u.y - city.y) < 0.65)) {
-        const key = air ? city.id : -city.id - 1
-        const slot = slots.get(key) ?? 0
-        slots.set(key, slot + 1)
-        const offset = air
-          ? {
-              x: city.x + 1.21 + (slot % 3) * 0.72,
-              y: city.y + 0.15 - Math.floor(slot / 3) * 0.58,
-            }
-          : {
-              x: city.x - (city.capital ? 1.1 : 0.72) - Math.floor(slot / 3) * 0.88,
-              y: city.y + 0.45 - (slot % 3) * 0.89,
-            }
-        const tile = groundRegion(offset)
-        if (tile !== undefined && regions[tile].home === city.home) {
-          dx = offset.x - u.x
-          dy = offset.y - u.y
-        }
-        if (air) p.size = 0.42
-      }
-    }
-    const offset = (p.parking ??= { x: dx, y: dy })
-    offset.x = approach(offset.x, dx, k)
-    offset.y = approach(offset.y, dy, k)
-    p.render.x = p.x + offset.x
-    p.render.y = p.y + offset.y
-  }
 }
 
 type Disc = { screen: Point; radius: number; fixed?: boolean; index: number }

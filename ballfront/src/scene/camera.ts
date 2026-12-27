@@ -186,6 +186,18 @@ export function bindControls(
 ) {
   const ev = new AbortController(),
     signal = ev.signal
+  // The only held inputs on the map are Q/E for rotation.
+  window.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
+    if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true],[aria-modal=true]')) return
+    if (e.code !== 'KeyQ' && e.code !== 'KeyE') {
+      if (e.code?.startsWith('Arrow')) e.preventDefault()
+      return
+    }
+    e.preventDefault()
+    if (!e.repeat) v.keys.add(e.code)
+  }, { signal })
+  window.addEventListener('keyup', (e) => v.keys.delete(e.code), { signal })
   const pointers = new Map<number, Point>()
   let start: Point | undefined,
     tapped = false,
@@ -293,6 +305,7 @@ export function bindControls(
     { signal, passive: false },
   )
   const reset = () => {
+    v.keys.clear()
     pointers.clear()
     start = undefined
     tapped = v.drag = false
@@ -305,14 +318,14 @@ export function bindControls(
 }
 
 // Leave no held keys or pending tap after a rotation or tab switch.
-export function resetOnInterrupt(reset: () => void, signal: AbortSignal, layout = reset) {
+function resetOnInterrupt(reset: () => void, signal: AbortSignal) {
   window.addEventListener('blur', reset, { signal })
   window.addEventListener('orientationchange', reset, { signal })
-  window.addEventListener('resize', layout, { signal })
+  window.addEventListener('resize', reset, { signal })
   // The iframe can stay 844×390 when its parent stops rotating it.
   const page = window.frameElement?.ownerDocument
   page?.defaultView?.matchMedia('(orientation: portrait)').addEventListener?.('change', reset, { signal })
-  page?.addEventListener('fullscreenchange', layout, { signal })
+  page?.addEventListener('fullscreenchange', reset, { signal })
   window.screen.orientation?.addEventListener?.('change', reset, { signal })
   document.addEventListener('visibilitychange', reset, { signal })
 }

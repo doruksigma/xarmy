@@ -84,17 +84,7 @@
     font-size: 12px;
   }
 }
-@media (max-width: 840px) {
-  .battle:has(.coopButton) .walkBar {
-    left: calc(var(--gap) + var(--rail) + 8px);
-    max-width: calc(54% - var(--rail) - var(--gap) - 10px);
-    transform: none;
-  }
-}
 @media (max-width: 530px) {
-  .battle:has(.coopButton) .walkPlace {
-    display: none;
-  }
   .coopButton small {
     display: none;
   }

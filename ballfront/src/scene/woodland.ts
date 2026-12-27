@@ -75,7 +75,6 @@ export function summit(snow: boolean) {
 }
 
 // A shared fir with staggered whorls and drooping, irregular bough tips.
-// Downward faces are shaded so walking below a tree never reveals an empty cone.
 export function spruce() {
   const fir = triangles()
   const deep = new Color(0.21, 0.35, 0.4)
@@ -169,7 +168,7 @@ export const weathering = grain()
 
 // Project on the face's dominant plane. No shader derivatives, extra draw
 // calls, or textures streamed from the network.
-export function project(geo: BufferGeometry, ratio = 1) {
+export function project(geo: BufferGeometry) {
   const p = geo.getAttribute('position'),
     norm = geo.getAttribute('normal')
   const uv = new Float32Array(p.count * 2)
@@ -178,7 +177,7 @@ export function project(geo: BufferGeometry, ratio = 1) {
       y = Math.abs(norm.getY(i)),
       z = Math.abs(norm.getZ(i))
     uv[i * 2] = x > y && x > z ? p.getZ(i) : p.getX(i)
-    uv[i * 2 + 1] = y > x && y > z ? p.getZ(i) * ratio : p.getY(i)
+    uv[i * 2 + 1] = y > x && y > z ? p.getZ(i) : p.getY(i)
   }
   geo.setAttribute('uv', new Float32BufferAttribute(uv, 2))
 }

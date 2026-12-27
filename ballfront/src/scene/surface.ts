@@ -1,32 +1,17 @@
 import { useEffect, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
-  type Camera,
   DataTexture,
-  Fog,
   LinearFilter,
   LinearMipmapLinearFilter,
   RepeatWrapping,
-  OrthographicCamera,
-  PerspectiveCamera,
   TextureLoader,
   Vector2,
   type Texture,
 } from 'three'
 import { width, height } from '../atlas'
-import { viewDepth } from './walk'
 
-// Screen-space scale at the avatar keeps LOD thresholds consistent across
-// both cameras, including narrow mobile screens and very wide fields of view.
-export function pixelsPerUnit(camera: Camera, viewportHeight: number) {
-  return camera instanceof PerspectiveCamera
-    ? (viewportHeight * camera.projectionMatrix.elements[5]) / (2 * viewDepth(camera))
-    : camera instanceof OrthographicCamera
-      ? camera.zoom
-      : 1
-}
-
-// Linear mask atlas. Channels are field age, furrows and shaded rock relief.
+// The field mask supplies furrows and shaded rock relief.
 const pastureUrl = new URL('./countryside.webp', import.meta.url).href
 const landUrl = new URL('./relief.jpg', import.meta.url).href
 const coastUrl = new URL('./shelf.png', import.meta.url).href
@@ -87,7 +72,6 @@ export function useSurface(quality: number, menu: boolean) {
     () => ({
       paper: { value: makePaper() },
       span: { value: new Vector2(width, height) },
-      fogRange: { value: new Vector2(7, 35) },
       pixel: { value: 0.1 },
       strokeFloor: { value: 0 },
       pastureMap: { value: null as Texture | null },
@@ -141,19 +125,15 @@ export function useSurface(quality: number, menu: boolean) {
   }, [uniforms, detailed, quality])
   useEffect(() => () => uniforms.paper.value.dispose(), [uniforms])
   const still = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), [])
-  useFrame(({ clock, camera, scene, size, gl }) => {
-    const zoom = Math.max(0.1, pixelsPerUnit(camera, size.height))
-    const { fog } = scene
-    if (fog instanceof Fog) uniforms.fogRange.value.set(fog.near, fog.far)
-    else uniforms.fogRange.value.set(7, 35)
+  useFrame(({ clock, camera, size, gl }) => {
+    const zoom = Math.max(0.1, camera.zoom)
     // No MSAA in the two mobile tiers. A thin edge should fade in
     // opacity before it can drop below one pixel on the actual buffer.
     uniforms.strokeFloor.value =
       quality < 2
         ? 1.65 / Math.max(1, size.height * gl.getPixelRatio() * camera.projectionMatrix.elements[5] * 0.5)
         : 0
-    uniforms.pixel.value =
-      camera instanceof PerspectiveCamera ? Math.min(0.65, Math.max(0.023, 0.77 / zoom)) : 0.77 / zoom + 0.023
+    uniforms.pixel.value = 0.77 / zoom + 0.023
     uniforms.drift.value = still.matches ? 0 : clock.elapsedTime
     uniforms.detailLevel.value = quality === 0 ? 0 : Math.min(1, Math.max(0, (zoom - 9) / 16))
     uniforms.page.value = +menu
@@ -172,26 +152,14 @@ export const terrainVertex = `
     vPoint = position.xz;
     vTint = color;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
-    vClip = gl_Position.xy * projectionMatrix[3][3];
+    vClip = gl_Position.xy;
   }
 `
 
-// Same world-space key as Scene's directional light. Ocean reflections,
-// ground cloud shadows and the sky use one linear-light colour convention.
-export const atmosphere = `
-  const vec3 sunDirection = normalize(vec3(-6.,8.,4.));
-  const vec3 horizon = vec3(.584,.761,.847);
-  vec3 clearSky(float altitude, float sun) {
-    float blue = 1. - exp(-4.7 * altitude);
-    vec3 scattering = mix(vec3(.655,.807,.921),vec3(.016,.151,.402),blue);
-    float glow = .31 * pow(sun,7.) + .66 * pow(sun,43.);
-    return scattering + vec3(1.,.82,.56) * glow;
-  }
-`
-export const surfaceCommon = atmosphere + `
+export const surfaceCommon = `
   uniform float drift, detailLevel, coastReady, page;
   uniform sampler2D paper, coastMap;
-  uniform vec2 span, fogRange;
+  uniform vec2 span;
   vec2 atlasUV(vec2 p) {
     return vec2(p.x / span.x, 1. - p.y / span.y);
   }
@@ -207,9 +175,7 @@ export const surfaceCommon = atmosphere + `
     col *= mix(shade, light, sun);
     // Small shafts of warm, raking light and a cool horizon on the title.
     float haze = page * smoothstep(.12,1.,clip.y);
-    col = mix(col,vec3(.78,.846,.9),haze * .24);
-    // Orthographic clip w is 1. In perspective, soften the map into the horizon.
-    return mix(col, horizon, smoothstep(fogRange.x,fogRange.y,1. / gl_FragCoord.w));
+    return mix(col,vec3(.78,.846,.9),haze * .24);
   }
 `
 
@@ -222,8 +188,6 @@ export const terrainFragment =
   uniform sampler2D reliefMap, pastureMap;
   uniform float reliefReady, pastureReady;
   void main() {
-    float depth = 1. / gl_FragCoord.w;
-    float nearGround = (1. - smoothstep(9., 26., depth)) * float(!isOrthographic);
     float hill = texture2D(reliefMap, atlasUV(vPoint)).r - .808;
     float shore = 1. - smoothstep(.0, .065, coastDistance(vPoint));
     float hills = clamp(hill * 1.94,-.49,.41) * reliefReady;
@@ -231,12 +195,10 @@ export const terrainFragment =
     vec3 grain = texture2D(paper, uv / 6.).rgb - .5;
     float flecks = dot(grain,vec3(.33,.085,.083)) * (.4 + .6 * detailLevel);
     vec3 col = vTint * (1. + hills + flecks);
-    if (vBiome > .5 && (nearGround > 0. || detailLevel > 0.)) {
-      float hidden = step(4.5, vBiome);
-      float biome = vBiome - hidden * 4.;
-      float forest = 1. - step(.5, abs(biome - 2.));
-      float rock = 1. - step(.5, abs(biome - 3.));
-      float desert = step(3.5, biome);
+    if (vBiome > .5 && detailLevel > 0.) {
+      float forest = 1. - step(.5, abs(vBiome - 2.));
+      float rock = 1. - step(.5, abs(vBiome - 3.));
+      float desert = step(3.5, vBiome);
       // One local mask, sampled twice. Stretch the field systems with
       // broad noise and rotate the close detail to break repetition.
       vec3 farmland = vec3(.5 + grain.r, .5 + grain.b, .5);
@@ -247,20 +209,9 @@ export const terrainFragment =
       }
       float meadow = texture2D(paper, vPoint / 11.).r;
       float planted = smoothstep(.18,.64, meadow + grain.r*.39) * (1.-.81*forest);
-      float age = mix(meadow, farmland.r, planted);
-      float dry = smoothstep(.47,.96,age + .19 * grain.r);
-      vec3 grass = mix(vec3(.038,.099,.026),vec3(.25,.336,.067),smoothstep(.0,.6,age));
-      vec3 earth = mix(grass, vec3(.62,.418,.121), dry);
-      earth = mix(earth,vec3(.029,.119,.051),forest * .57);
-      earth = mix(earth,vec3(.215,.192,.148),rock * smoothstep(.25,.71,meadow - grain.r));
-      earth = mix(earth,vec3(.631,.418,.187),desert * .92);
       float furrows = (farmland.g - .5) * planted * (1.-.78*rock-.92*desert);
       float bumps = (farmland.b - .5) * (.61 + .54*rock) + stone * .58;
-      earth *= max(.16,1. + furrows*.79 + bumps + hills*.54 + flecks);
-      // Pull back into the existing political map. Geographic relief is
-      // visible on the ink without ever displacing units or click targets.
       col *= 1. + detailLevel * (.17 * bumps + .34 * furrows);
-      col = mix(col, earth * (1. - .47*hidden), nearGround*.929);
     }
     col = mix(col, vec3(.71,.554,.278), .24 * shore);
     col += max(0.,hills) * vec3(.125,.109,.072);

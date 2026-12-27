@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { checkCenter, mapReady } from './map-browser.mjs'
 import atlas from '../src/atlas.json' with { type: 'json' }
 
 const url = new URL('/games/ballfront', process.env.BF_SITE || 'http://127.0.0.1:3000')
@@ -94,7 +95,8 @@ try {
   const card = game.locator('.squadTile[data-order="defend"]').first()
   await card.locator('.squadSelect').click()
   const squad = await card.getAttribute('data-squad')
-  assert.equal(await game.locator('.mini canvas').count(), 0)
+  await mapReady(game)
+  await game.locator('.mini canvas').waitFor()
   await click('Savaşlar')
   const rows = game.locator('.frontSection article')
   await rows.first().waitFor()
@@ -109,19 +111,7 @@ try {
     await game.locator(`.frontFocus[data-region="${id}"]`).waitFor({ timeout: 5000 })
     assert.equal(await rows.count(), 0)
     await game.locator('.mini canvas').waitFor()
-    // The minimap draws its white camera ring at three pixels per atlas unit.
-    await frame.waitForFunction(
-      ({ x, y }) => {
-        const ctx = document.querySelector('.mini canvas').getContext('2d')
-        const pixels = ctx.getImageData(Math.round(x * 3) - 15, Math.round(y * 3) - 15, 31, 31).data
-        let white = 0
-        for (let i = 0; i < pixels.length; i += 4)
-          if (pixels[i] > 245 && pixels[i + 1] > 245 && pixels[i + 2] > 245) white++
-        return white > 80
-      },
-      { x, y },
-      { timeout: 15000 },
-    )
+    await checkCenter(frame, { x, y })
     assert.equal(await card.getAttribute('data-squad'), squad)
     assert.equal(await card.getAttribute('data-selected'), 'true')
     assert.deepEqual(await frame.evaluate(() => window.commands), [])

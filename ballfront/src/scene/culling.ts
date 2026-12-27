@@ -4,8 +4,6 @@ import {
   BufferGeometry,
   DynamicDrawUsage,
   Frustum,
-  Fog,
-  PerspectiveCamera,
   Matrix4,
   Vector3,
   type Camera,
@@ -40,7 +38,6 @@ function tiles(geometry: BufferGeometry, copies: BufferGeometry[] = [], layered 
   // Allow for screen-space line width, shader elevation and the coastal shelf.
   const blocks = Array.from(cells.values(), (c) => ({
     ...c,
-    near: false,
     tight: c.bounds.clone().expandByScalar(geometry.hasAttribute('ink') ? 0.56 : 0.01),
     bounds: c.bounds.expandByScalar(geometry.hasAttribute('ink') ? 4 : 0.01),
     ids: new Uint32Array(c.ids),
@@ -53,7 +50,7 @@ function tiles(geometry: BufferGeometry, copies: BufferGeometry[] = [], layered 
   const ink = layered ? (geometry.getAttribute('ink') as BufferAttribute) : undefined
   let revision = -1,
     threshold = -1
-  return (frustum: Frustum, moved: boolean, zoom: number, detail?: Frustum) => {
+  return (frustum: Frustum, moved: boolean, zoom: number) => {
     // Suppress subpixel district and regional outlines at strategic scales.
     // A capture, selection or order can promote a border even without a pan.
     const minimum = zoom >= 18 ? 0 : zoom >= 8 ? 0.65 : 1
@@ -62,11 +59,9 @@ function tiles(geometry: BufferGeometry, copies: BufferGeometry[] = [], layered 
       for (const block of blocks) {
         const bounds = zoom >= 12 ? block.tight : block.bounds
         const visible = frustum.intersectsBox(bounds)
-        const near = visible && (!detail || detail.intersectsBox(bounds))
-        if (visible !== block.visible || near !== block.near) {
+        if (visible !== block.visible) {
           changed = true
           block.visible = visible
-          block.near = near
         }
       }
     }
@@ -77,7 +72,7 @@ function tiles(geometry: BufferGeometry, copies: BufferGeometry[] = [], layered 
       threshold = minimum
       for (let pass = 0; pass < (minimum === 1 ? 1 : 2); pass++) {
         for (const b of blocks) {
-          if (!b.visible || (pass && !b.near)) continue
+          if (!b.visible) continue
           for (let i = 0; i < b.ids.length; i += 6) {
             const weight = Math.abs(ink.getW(b.ids[i]))
             if (pass ? weight >= 1 || weight <= minimum : weight < 1) continue
@@ -109,36 +104,23 @@ export function boardVisibility(
   political: [BufferGeometry, BufferGeometry],
 ) {
   const frustum = new Frustum(),
-    detail = new Frustum(),
     previous = new Matrix4(),
     current = new Matrix4()
   const update = solid.map((g) => tiles(g))
   update.push(tiles(coastline[0], coastline.slice(1)))
   const ink = tiles(political[0], [political[1]], true)
-  let previousHorizon = 0,
-    previousZoom = -1
-  return (cam: Camera, zoom: number, fog: unknown) => {
+  let previousZoom = -1
+  return (cam: Camera, zoom: number) => {
     cam.updateMatrixWorld()
     current.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
-    const horizon =
-      cam instanceof PerspectiveCamera && fog instanceof Fog ? Math.max(0, cam.far - fog.far) : 0
-    const moved = !current.equals(previous) || horizon !== previousHorizon || zoom !== previousZoom
+    const moved = !current.equals(previous) || zoom !== previousZoom
     if (moved) {
       previous.copy(current)
       frustum.setFromProjectionMatrix(current)
-      frustum.planes[4].constant -= horizon
-      // Far-away administrative seams shrink below a pixel in the orbit
-      // camera. Keep actual international fronts out to the fog horizon.
-      detail.copy(frustum)
-      if (cam instanceof PerspectiveCamera) {
-        const distance = Math.max(15, (cam.userData.viewDepth ?? 6) * 1.7)
-        detail.planes[4].constant -= Math.max(0, cam.far - horizon - distance)
-      }
       previousZoom = zoom
-      previousHorizon = horizon
       for (const apply of update) apply(frustum, true, zoom)
     }
-    ink(frustum, moved, zoom, detail)
+    ink(frustum, moved, zoom)
   }
 }
 

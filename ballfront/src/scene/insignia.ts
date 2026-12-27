@@ -1,6 +1,5 @@
 type C = CanvasRenderingContext2D
-// A consistent sight across the tactical and shoulder cameras. Keep the
-// upper edge free of ornaments for strength and health information.
+// Keep the upper edge clear for strength and health information.
 export function selectionSight(c: C, x: number, y: number, r: number) {
   c.beginPath()
   c.arc(x, y, r, 0, Math.PI * 2)

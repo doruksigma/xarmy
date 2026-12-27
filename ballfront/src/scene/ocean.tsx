@@ -22,13 +22,12 @@ const water =
 
     // Blend long swells with shorter wind ripples. BA encodes the two
     // gradients, so two samples give the surface normal without derivatives.
-    vec2 tilt = vec2(0.);
     float foam = 0.;
     if (detailLevel > 0.) {
       vec2 uv = vec2(p.x + .19*p.y, p.y*2.65) / 7.;
       vec4 wave = texture2D(paper, uv + flow);
       vec4 back = texture2D(paper, uv*vec2(1.91,1.38) - flow*.79);
-      tilt = ((wave.ab - .5) + (back.ab - .5)*.72) * vec2(.78,1.13);
+      vec2 tilt = ((wave.ab - .5) + (back.ab - .5)*.72) * vec2(.78,1.13);
       col *= 1. + detailLevel * (.51*tilt.y - .27*tilt.x + .28*(wave.r-back.r));
       float sun = smoothstep(.27,.57,tilt.y - tilt.x*.62);
       col += sun * detailLevel * vec3(.68,.79,.83) * (.28 + .51*swell.r);
@@ -41,24 +40,13 @@ const water =
       col *= .64 + .36 * smoothstep(.003,.044,d);
     }
 
-    if (!isOrthographic) {
-      vec3 view = normalize(cameraPosition - vec3(p.x,0.,p.y));
-      vec3 N = normalize(vec3(tilt.x,1.,tilt.y));
-      vec3 R = reflect(-view,N);
-      float spec = clamp(dot(R,sunDirection),0.,1.);
-      float fresnel = .026 + .91 * pow(1. - clamp(dot(view,N),0.,1.),5.);
-      // Reflect the atmosphere analytically. No mirror camera or second pass.
-      vec3 air = clearSky(abs(R.y),spec);
-      col = mix(col,air,fresnel*.85);
-      col += vec3(1.,.865,.634) * (.26 * pow(spec,18.) + 1.77 * pow(spec,246.));
-    }
     col = mix(col,vec3(.692,.937,.98),.81*foam);
     vec2 g = abs(fract(vSea/7.5)-.5);
     vec2 scale = max(fwidth(vSea/7.5),vec2(.00001));
     vec2 line = smoothstep(vec2(0.),scale*.73,g);
-    col += float(isOrthographic) * .041 * (1. - .7*page) * (1.-min(line.x,line.y));
+    col += .041 * (1. - .7*page) * (1.-min(line.x,line.y));
     // Let the edge of the theatre blend into open ocean in the wide view.
-    col *= .45 + .55*smoothstep(isOrthographic ? -3. : -35.,0.,edge);
+    col *= .45 + .55*smoothstep(-3.,0.,edge);
     gl_FragColor = vec4(daylight(col, p, vScreen),1.);
     #include <colorspace_fragment>
   }
@@ -70,7 +58,7 @@ const vertex = `
     vec4 wp = modelMatrix*vec4(position,1.);
     vSea = wp.xz;
     gl_Position = projectionMatrix*viewMatrix*wp;
-    vScreen = gl_Position.xy * projectionMatrix[3][3];
+    vScreen = gl_Position.xy;
   }
 `
 export function Ocean({ surface }: { surface: Surface }) {

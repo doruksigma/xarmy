@@ -12,7 +12,7 @@ import {
 import { regions, nation, borders, rivers } from '../atlas'
 import type { Border, Point, SceneProps } from '../contract'
 import { boardVisibility } from './culling'
-import { terrainVertex, terrainFragment, surfaceCommon, pixelsPerUnit, type Surface } from './surface'
+import { terrainVertex, terrainFragment, surfaceCommon, type Surface } from './surface'
 import { GROUND, locate, type View } from './camera'
 
 const habitat = { plain: 1, forest: 2, mountain: 3, desert: 4 }
@@ -98,7 +98,7 @@ function makeAtlas() {
   }
 }
 // Layered cut edge of the raised board. Reuse the top surface shader's
-// noise atlas, drift and fog so the sides also respond to passing clouds.
+// noise atlas and drift so the sides also respond to passing clouds.
 const cliffVertex = `
   varying vec3 vPoint, vTint;
   varying vec2 vClip;
@@ -106,7 +106,7 @@ const cliffVertex = `
     vPoint = position;
     vTint = color;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
-    vClip = gl_Position.xy * projectionMatrix[3][3];
+    vClip = gl_Position.xy;
   }
 `
 const cliffFragment =
@@ -201,19 +201,14 @@ varying float coverage;
 void main(){
   vColor=ink.rgb;
   float weight=abs(ink.a);
-  if(weight<1.) {
-    if(!isOrthographic) weight*=1.-smoothstep(.08,.26,pixel);
-    else weight*=.63+.37*smoothstep(.027,.055,pixel);
-  }
+  if(weight<1.) weight*=.63+.37*smoothstep(.027,.055,pixel);
   if(ink.a<0.)weight*=1.+.16*sin(5.*time);
   vec3 p=position;
   p.y=altitude;
-  float thickness = isOrthographic ? max(.013,pixel-.009) : pixel;
-  float width = weight * thickness;
+  float width = weight * max(.013,pixel-.009);
   coverage = 1.;
   if(strokeFloor>0. && weight>0.) {
-    float depth = isOrthographic ? 1. : -(modelViewMatrix*vec4(p,1.)).z;
-    float expanded = max(width, strokeFloor * depth);
+    float expanded = max(width, strokeFloor);
     coverage = width / expanded;
     width = expanded;
   }
@@ -225,9 +220,8 @@ const strokeFragment = `
 varying vec3 vColor;
 varying float coverage;
 uniform float opacity;
-uniform vec2 fogRange;
 void main(){
-  gl_FragColor=vec4(vColor,opacity * coverage * (1. - smoothstep(fogRange.x, fogRange.y, 1. / gl_FragCoord.w)));
+  gl_FragColor=vec4(vColor,opacity * coverage);
   #include <colorspace_fragment>
 }
 `
@@ -249,7 +243,6 @@ function Ink({
         pixel: surface.pixel,
         strokeFloor: surface.strokeFloor,
         altitude: { value: stroke.altitude },
-        fogRange: surface.fogRange,
         opacity: { value: opacity },
       },
     }),
@@ -315,18 +308,13 @@ export function frontiers(props: SceneProps, reachable: Set<number>) {
   return out
 }
 export function nearestBorder(v: View, p: Point, visible: Frontier[], radius: number) {
-  return closestEdge(p, visible, radius, v)
-}
-
-// The tactical map measures in pixels. A perspective ray picks on the ground plane.
-export function closestEdge(p: Point, visible: Frontier[], radius: number, v?: View) {
   let nearest: Frontier | undefined,
     best = radius ** 2
   for (const f of visible) {
     const line = f.e.points
     for (let i = 1; i < line.length; i++) {
-      const a = v ? locate(line[i - 1].x, line[i - 1].y, v) : line[i - 1],
-        b = v ? locate(line[i].x, line[i].y, v) : line[i]
+      const a = locate(line[i - 1].x, line[i - 1].y, v),
+        b = locate(line[i].x, line[i].y, v)
       const dx = b.x - a.x,
         dy = b.y - a.y
       const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
@@ -352,7 +340,7 @@ export function Board({
 }) {
   const b = useMemo(buffers, [])
   const shader = useMemo(() => ({ uniforms: surface }), [surface])
-  useFrame(({ camera, size, scene }) => b.clip(camera, pixelsPerUnit(camera, size.height), scene.fog), -2)
+  useFrame(({ camera }) => b.clip(camera, camera.zoom), -2)
   useEffect(
     () => () => {
       b.land.base.dispose()
@@ -434,7 +422,7 @@ export function Board({
         end = land.starts[r.id + 1]
       for (let i = first; i < end; i++) land.color.setXYZ(i, c.r, c.g, c.b)
       // Keep occupation fog legible without turning the landscape grey.
-      const biome = flags & ~2 ? 0 : habitat[r.terrain] + (flags & 2 ? 4 : 0)
+      const biome = flags & ~2 ? 0 : habitat[r.terrain]
       if (land.biome.getX(first) !== biome) {
         land.biome.array.fill(biome, first, end)
         mark(land.biome, first, end)

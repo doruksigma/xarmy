@@ -1,4 +1,3 @@
-import { Matrix4, type PerspectiveCamera } from 'three'
 import { regions } from '../atlas'
 import type { Game, Point, Unit } from '../contract'
 import { groundSpeed } from '../ground-front'
@@ -6,16 +5,7 @@ import { landWaypoints, travelTime } from '../ground-routes'
 import { locate, type View } from './camera'
 import { isLand, type Pose } from './spacing'
 
-type CameraView = {
-  camera: PerspectiveCamera
-  width: number
-  height: number
-  models: Set<number>
-  badges?: Map<Pose, Point & { half: number }>
-}
-type ScreenPoint = Point & { depth: number }
 type Batch = { lines: number[]; arrows: number[] }
-const projection = new Matrix4()
 const estimates = new WeakMap<readonly Point[], Point & { count: number; distance: number }>()
 
 // landWaypoints already shares its itinerary between camera frames. Keep the
@@ -28,31 +18,8 @@ function remaining(steps: readonly Point[], u: Unit) {
   return distance
 }
 
-// Keep depth until each segment has been clipped. A route may cross the screen
-// without either end in view, or pass behind the shoulder camera on a turn.
-function projector(view: View | CameraView) {
-  if (!('camera' in view)) return (p: Point, h: number) => ({ ...locate(p.x, p.y, view, h), depth: 1 })
-  const { camera, width, height } = view
-  const m = projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements
-  return (p: Point, h: number) => {
-    const depth = m[3] * p.x + m[7] * h + m[11] * p.y + m[15]
-    return {
-      x: (width * (depth + m[0] * p.x + m[4] * h + m[8] * p.y + m[12])) / 2,
-      y: (height * (depth - m[1] * p.x - m[5] * h - m[9] * p.y - m[13])) / 2,
-      depth,
-    }
-  }
-}
-
-function segment(
-  a: ScreenPoint,
-  b: ScreenPoint,
-  width: number,
-  height: number,
-  near: number,
-  far: number,
-  lines: number[],
-) {
+// A route can cross the visible map even when both endpoints are off screen.
+function segment(a: Point, b: Point, width: number, height: number, lines: number[]) {
   let start = 0,
     end = 1
   const clip = (u: number, v: number) => {
@@ -67,21 +34,17 @@ function segment(
   const padX = Math.min(72, width * 0.15)
   const padY = Math.min(height <= 520 ? 67 : 93, height * 0.18)
   if (
-    !clip(a.depth - near, b.depth - near) ||
-    !clip(far - a.depth, far - b.depth) ||
-    !clip(a.x - padX * a.depth, b.x - padX * b.depth) ||
-    !clip((width - padX) * a.depth - a.x, (width - padX) * b.depth - b.x) ||
-    !clip(a.y - padY * a.depth, b.y - padY * b.depth) ||
-    !clip((height - padY) * a.depth - a.y, (height - padY) * b.depth - b.y)
+    !clip(a.x - padX, b.x - padX) ||
+    !clip(width - padX - a.x, width - padX - b.x) ||
+    !clip(a.y - padY, b.y - padY) ||
+    !clip(height - padY - a.y, height - padY - b.y)
   )
     return
-  const s = (1 - start) * a.depth + start * b.depth
-  const t = (1 - end) * a.depth + end * b.depth
   lines.push(
-    ((1 - start) * a.x + start * b.x) / s,
-    ((1 - start) * a.y + start * b.y) / s,
-    ((1 - end) * a.x + end * b.x) / t,
-    ((1 - end) * a.y + end * b.y) / t,
+    (1 - start) * a.x + start * b.x,
+    (1 - start) * a.y + start * b.y,
+    (1 - end) * a.x + end * b.x,
+    (1 - end) * a.y + end * b.y,
   )
 }
 
@@ -93,14 +56,8 @@ export function movementRoutes(
   country: string,
   poses: Map<number, Pose>,
   selected: Set<number>,
-  view: View | CameraView,
+  view: View,
 ) {
-  const perspective = 'camera' in view
-  const width = perspective ? view.width : view.sw
-  const height = perspective ? view.height : view.sh
-  const near = perspective ? view.camera.near : 0
-  const far = perspective ? view.camera.far : 2
-  const project = projector(view)
   const layers: Batch[] = [
     { lines: [], arrows: [] },
     { lines: [], arrows: [] },
@@ -136,13 +93,11 @@ export function movementRoutes(
       const land = isLand(u)
       const groundSteps = land ? landWaypoints(u) : undefined
       const steps = groundSteps ?? route.path
-      const mounted = perspective && view.models.has(p.entity.id)
-      const origin = perspective ? project(mounted ? p.render : p, p.height) : { ...p.screen, depth: 1 }
-      const badge = perspective && view.badges?.get(p)
-      let a = origin
+      let a = p.screen
       for (const point of steps) {
-        const b = project(typeof point === 'number' ? regions[point] : point, p.height)
-        segment(a, b, width, height, near, far, lines)
+        const target = typeof point === 'number' ? regions[point] : point
+        const b = locate(target.x, target.y, view, p.height)
+        segment(a, b, view.sw, view.sh, lines)
         a = b
       }
       if (lines.length === base) continue
@@ -163,33 +118,15 @@ export function movementRoutes(
       dy /= length
       // Place a heading on the rim if a short move fits entirely under
       // its badge. Do not change the endpoint of the actual path.
-      const radius = badge ? badge.half : perspective ? 5 : p.radius
-      if (Math.hypot(x - lines[base], y - lines[base + 1]) < radius + 8) {
-        x = (badge ? badge.x : lines[base]) + dx * (radius + 9)
-        y = (badge ? badge.y : lines[base + 1]) + dy * (radius + 9)
-      }
-      // When the entire continent is visible, several badges can be
-      // wider than a province. Keep a heading clear of their count pills
-      // even when the source marker was hidden by the declutter pass.
-      if (perspective && view.badges?.size) {
-        for (let attempt = 0; attempt < 4; attempt++) {
-          let advance = 0
-          for (const b of view.badges.values()) {
-            if (Math.abs(b.x - x) >= b.half + 8 || Math.abs(b.y - y) >= 18) continue
-            const exitX = (b.half + 10 + Math.sign(dx) * (b.x - x)) / Math.abs(dx)
-            const exitY = (20 + Math.sign(dy) * (b.y - y)) / Math.abs(dy)
-            advance = Math.max(advance, Math.min(exitX, exitY))
-          }
-          if (!advance) break
-          x += dx * advance
-          y += dy * advance
-        }
+      if (Math.hypot(x - lines[base], y - lines[base + 1]) < p.radius + 8) {
+        x = lines[base] + dx * (p.radius + 9)
+        y = lines[base + 1] + dy * (p.radius + 9)
       }
       const key = Math.round(x / 13) + 8192 * Math.round(y / 13) + Number(chosen) * 16777216
       if (cells.has(key)) continue
       cells.add(key)
       arrows.push(x, y, dx, dy)
-      if (chosen && groundSteps && !perspective && times.length < 12) {
+      if (chosen && groundSteps && times.length < 12) {
         const top = y < 105 ? y + 23 : y - 23
         if (times.some((t) => Math.abs(t.x - x) < 52 && Math.abs(t.y - top) < 22)) continue
         const seconds = remaining(groundSteps, u) / groundSpeed(game, leader, u)

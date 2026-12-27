@@ -8,22 +8,16 @@ import {
   Object3D,
   DodecahedronGeometry,
   MeshBasicMaterial,
-  PerspectiveCamera,
-  Matrix4,
 } from 'three'
-import { viewDepth, OVERVIEW_DEPTH, type Walk } from './walk'
-import type { Entity, Game, Point, SceneProps, Shot } from '../contract'
+import type { Entity, Game, SceneProps, Shot } from '../contract'
 import { stats } from '../balance'
 import { regions } from '../atlas'
-import { advancePose, closeFormation, separate, poseFor, visualStacks, isLand, type Pose } from './spacing'
+import { advancePose, separate, poseFor, visualStacks, isLand, type Pose } from './spacing'
 import { Model } from '../Models'
 import { GROUND, locate, type View } from './camera'
-import { paintCloseHUD } from './closeLabels'
 import { paintHUD, type Hit } from './labels'
 export type { Hit } from './labels'
 type Props = {
-  walk?: Walk
-  avatar?: Point
   view: View
   props: SceneProps
   hits: RefObject<Hit[]>
@@ -95,14 +89,12 @@ function Miniature({
   pose,
   level,
   view,
-  walk,
   g,
   high,
 }: {
   pose: Pose
   level: number
   view: View
-  walk?: Walk
   g: Game
   high: boolean
 }) {
@@ -124,7 +116,7 @@ function Miniature({
     obj.position.set(pose.render.x, pose.height, pose.render.y)
     obj.scale.setScalar(pose.size)
     // Faces stay readable as units march in any direction.
-    const yaw = face ? (walk?.azimuth ?? view.angle) + 0.18 : active ? heading(pose.entity) : pose.yaw
+    const yaw = face ? view.angle + 0.18 : active ? heading(pose.entity) : pose.yaw
     const change = Math.atan2(Math.sin(yaw - pose.yaw), Math.cos(yaw - pose.yaw))
     pose.yaw += change * Math.min(1, dt * 8)
     obj.rotation.set(0, pose.yaw, flight ? Math.max(-0.42, Math.min(0.42, -change)) : 0, 'YXZ')
@@ -132,8 +124,8 @@ function Miniature({
   return (
     <group ref={ref}>
       <Model
-        rotation={[face && !walk ? -0.5 : 0, 0, 0]}
-        position={face && !walk ? [0, 0.053, 0.206] : [0, 0, 0]}
+        rotation={[face ? -0.5 : 0, 0, 0]}
+        position={face ? [0, 0.053, 0.206] : [0, 0, 0]}
         country={e.owner}
         kind={kind}
         detail={high ? 'high' : 'low'}
@@ -241,62 +233,24 @@ function Salvos({ game }: { game?: Game }) {
   })
   return <primitive object={particles} />
 }
-export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
+export function Forces({ view, props, hits, overlay }: Props) {
   const poses = useMemo(() => new Map<number, Pose>(), [])
-  const parking = useMemo(() => new Map<number, number>(), [])
   const [roster, setRoster] = useState<number[]>([])
   const models = useMemo(() => new Set(roster), [roster])
-  // Distance ranking changes as the player orbits. Seat by permanent ID.
-  const ordered = useMemo(() => [...roster].sort((a, b) => a - b), [roster])
   const last = useRef({ list: -1, hud: -1, camera: '' })
-  const previousCamera = useMemo(() => new Matrix4(), [])
   const game = props.game
   useMemo(() => {
     updatePoses(game, poses)
   }, [game, poses])
-  useFrame(({ clock, camera, size }, dt) => {
+  useFrame(({ clock }, dt) => {
     const t = clock.elapsedTime,
       tick = last.current
     const k = 1 - Math.exp(-dt * 12)
     for (const p of poses.values()) advancePose(p, dt, k)
-    const overview = walk && camera instanceof PerspectiveCamera && viewDepth(camera) >= OVERVIEW_DEPTH
-    if (overview) {
-      if (models.size) setRoster([])
-      tick.list = -1
-    } else if (t - tick.list > 0.17) {
+    if (t - tick.list > 0.17) {
       tick.list = t
-      let next: number[]
-      if (walk) {
-        // Don't allocate/sort records for every visible unit on the continent.
-        const nearby: { id: number; d2: number }[] = []
-        for (const [id, p] of poses) {
-          const d2 = (p.x - walk.pose.x) ** 2 + (p.y - walk.pose.y) ** 2
-          if (d2 < 21 * 21) nearby.push({ id, d2 })
-        }
-        nearby.sort((a, b) => a.d2 - b.d2)
-        next = nearby.slice(0, [10, 18, 28, 42][props.quality]).map((p) => p.id)
-      } else next = vignetteCandidates(view, props, poses)
+      const next = vignetteCandidates(view, props, poses)
       if (next.length !== models.size || next.some((id) => !models.has(id))) setRoster(next)
-    }
-    if (walk) {
-      closeFormation(poses, ordered, parking, k)
-      if (overlay.current && camera instanceof PerspectiveCamera) {
-        // Track the orbit every frame. With a stationary camera only mobile
-        // units and selections need redrawing, as on the strategic map.
-        const key =
-          'follow/' + camera.zoom + '/' + size.width + '/' + size.height + '/' + props.unitIds?.join()
-        if (
-          key === tick.camera &&
-          t - tick.hud < 1 / (overview ? 16 : 28) &&
-          previousCamera.equals(camera.matrixWorld)
-        )
-          return
-        previousCamera.copy(camera.matrixWorld)
-        tick.camera = key
-        tick.hud = t
-        paintCloseHUD(overlay.current, props, camera, size, hits.current, poses, models, walk.pose)
-      } else hits.current.length = 0
-      return
     }
     separate(poses, view, models)
     if (!overlay.current) return
@@ -315,7 +269,7 @@ export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
     if (key === tick.camera && t - tick.hud < 1 / rate) return
     tick.hud = t
     tick.camera = key
-    paintHUD(overlay.current, props, view, hits.current, poses, models, t, avatar)
+    paintHUD(overlay.current, props, view, hits.current, poses, models, t)
   }, -1)
   return (
     <>
@@ -329,16 +283,10 @@ export function Forces({ view, props, hits, overlay, walk, avatar }: Props) {
             <Miniature
               key={key}
               pose={p}
-              walk={walk}
               view={view}
               g={game}
               level={level}
-              high={
-                props.quality > 0 &&
-                (walk
-                  ? (p.x - walk.pose.x) ** 2 + (p.y - walk.pose.y) ** 2 < [0, 7, 12, 21][props.quality] ** 2
-                  : view.zoom > 39)
-              }
+              high={props.quality > 0 && view.zoom > 39}
             />
           )
         })}

@@ -129,20 +129,14 @@ export function SettingsView() {
       </p>
       <p className="note">
         {t(
-          'Karada ve denizde WASD ile yürü. Koşarken zıplamak için Shift basılıyken boşluğa bas. Bakışını değiştirmek için sağ fare tuşunu basılı tutup sürükle. Tekerlekle göz hizasından tüm Avrupa’ya kadar uzaklaş. F kamerayı sıfırlayıp başkente döndürür, Esc menüyü açar.',
-          'Use WASD on land and water. Hold Shift to run and press Space to jump, even while running. Hold the right mouse button and drag to look around. Scroll from eye level to a view of all Europe. F resets the camera at your capital. Esc opens the menu.',
+          'Haritayı sağ fare tuşuyla veya tek parmakla sürükle. Fare tekerleğiyle ya da iki parmakla yakınlaştır. F ile başkente dön, Esc ile menüyü aç.',
+          'Drag with the right mouse button or one finger to pan. Scroll or pinch to zoom. Press F to center the capital and Esc for the menu.',
         )}
       </p>
       <p className="note">
         {t(
-          'Sol kolla yürürken aynı anda koşabilir, zıplayabilir ve sağda sürükleyerek etrafa bakabilirsin. İki parmakla yakınlaştır. Bir ülkenin toprağına dokunarak diplomasiyi aç. Birlik seçiliyse dokunduğun yer emrin hedefi olur.',
-          'You can use the stick, sprint, jump and swipe to look around at the same time. Pinch to zoom. Tap a country’s territory to open diplomacy. With troops selected, tap to give an order.',
-        )}
-      </p>
-      <p className="note">
-        {t(
-          'M ile taktik haritayı açıp kapat. Haritayı sağ fare tuşuyla sürükle. Karakterini iki görünümde de yönetebilirsin.',
-          'Press M to toggle the tactical map. Drag with the right mouse button to pan. You can control your character in both views.',
+          'Birliği seçip hedefe dokunarak emir ver. Seçim yokken başka bir ülkeye dokunarak diplomasiyi aç.',
+          'Select troops and tap a destination to give orders. With nothing selected, tap another country to open diplomacy.',
         )}
       </p>
     </>

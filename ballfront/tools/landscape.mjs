@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { capital, checkCenter, mapCanvas, mapReady } from './map-browser.mjs'
 
 // Run against the Next.js page so the test includes the transformed iframe.
 const site = process.env.BF_SITE || 'http://127.0.0.1:3000'
@@ -28,7 +29,7 @@ async function check(fallback) {
   const screen = page.locator('[data-ballfront-stage]')
   const touch = await page.context().newCDPSession(page)
   // Touch real page coordinates. Locator clicks alone cannot validate the
-  // portrait parent's 90-degree rotation or the joystick's direction.
+  // direction of a pan through the portrait parent's 90-degree rotation.
   function point(selector, offset = 0) {
     return screen.evaluate(
       (stage, { selector, offset }) => {
@@ -61,9 +62,8 @@ async function check(fallback) {
       },
       [width, height],
     )
-    await point('.walkStick')
-    await point('.walkActions button:first-child')
-    await point('.walkActions button:last-child')
+    await point('.mapTools .line button:first-child')
+    await point('.mapTools .line button:last-child')
     await point('.hud .displayToggle')
     await point('.commandDock .advisor')
     const dock = await frame.locator('.commandDock').evaluate((element) => {
@@ -78,33 +78,21 @@ async function check(fallback) {
     if (dock.active) await point('.commandDock .extraOrders')
   }
   await tap('.home .secondary button:first-child:not(:disabled)')
-  await frame.locator('.walkExit').waitFor()
-  await frame.locator('.walkPlace').filter({ hasText: 'Ankara' }).waitFor()
+  await mapReady(frame)
+  const game = page.frame({ url: new URL('/ballfront/index.html', site).href })
+  const home = capital('turkey')
+  await checkCenter(game, home)
   await checkSize(390, 844)
   assert.equal(await screen.evaluate((stage) => stage === document.fullscreenElement), !fallback)
-  // Exercise the stick under both cameras and the rotated parent. The map
-  // is an optional overview, not a prerequisite for character movement.
-  if (fallback) {
-    await tap('.walkExit')
-    await frame.locator('.mapWalk .walkStick').waitFor()
-  }
-  const stick = await point('.walkStick')
-  const right = await point('.walkStick', 0.36)
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick] })
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [right] })
-  await frame.locator('.walkStick span').evaluate(async () => {
-    // At least 0.85 game-view seconds even on a slow software renderer.
-    let elapsed = 0,
-      last = performance.now()
-    while (elapsed < 850) {
-      const now = await new Promise(requestAnimationFrame)
-      elapsed += Math.min(now - last, 100)
-      last = now
-    }
-  })
+  const start = await point(mapCanvas, -0.16)
+  const end = await point(mapCanvas, 0.16)
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] })
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] })
   await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  if (fallback) await tap('.walkEnter')
-  await frame.locator('.walkPlace').filter({ hasNotText: 'Ankara' }).waitFor()
+  await touch.detach()
+  await checkCenter(game, home, true)
+  await tap('.mapTools .line button:first-child')
+  await checkCenter(game, home)
   await tap('.commandDock .advisor')
   const firstArmy = frame.locator('.squadPick').first()
   await firstArmy.waitFor()
@@ -119,11 +107,6 @@ async function check(fallback) {
   assert.equal(count, 10)
   await tap('.commandDock .advisor')
   await checkSize(844, 390)
-  await tap('.walkExit')
-  await frame.locator('.mapWalk .walkStick').waitFor()
-  await checkSize(844, 390)
-  await tap('.walkEnter')
-  await frame.locator('.walkExit').waitFor()
   await tap('.commandDock .advisor')
   await selected.first().waitFor()
   assert.equal(await selected.count(), count)

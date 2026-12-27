@@ -97,7 +97,6 @@ export default function Minimap({ game, country, onFocus, center }: Props) {
       width={width * 3}
       height={height * 3}
       aria-label="Mini harita / Minimap"
-      tabIndex={0}
       style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', cursor: 'crosshair' }}
       onPointerDown={(e) => {
         if (!e.isPrimary || e.button !== 0) return
@@ -106,21 +105,6 @@ export default function Minimap({ game, country, onFocus, center }: Props) {
       }}
       onPointerMove={(e) => {
         if (e.currentTarget.hasPointerCapture(e.pointerId)) navigate(e)
-      }}
-      onKeyDown={(e) => {
-        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
-        e.preventDefault()
-        e.stopPropagation()
-        onFocus({
-          x: Math.min(
-            width,
-            Math.max(0, origin.x + (e.key === 'ArrowLeft' ? -5 : e.key === 'ArrowRight' ? 5 : 0)),
-          ),
-          y: Math.min(
-            height,
-            Math.max(0, origin.y + (e.key === 'ArrowUp' ? -5 : e.key === 'ArrowDown' ? 5 : 0)),
-          ),
-        })
       }}
     />
   )

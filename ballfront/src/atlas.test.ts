@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { borders, nations, regions, regionWeight, sectorValue } from './atlas'
-import { groundRegion } from './scene/walkground'
+import { groundRegion } from './scene/region-index'
 import { createGame, command } from './engine'
 
 test('9,365 playable sectors are spread across all 35 countries without changing the world budget', () => {

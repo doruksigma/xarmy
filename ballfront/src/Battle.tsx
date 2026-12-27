@@ -37,8 +37,6 @@ import { Partners, TeamDialog, Calendar } from './Council'
 import Scene from './Scene'
 import { whenGraphicsReady } from './graphics'
 import { DisplayButton } from './Display'
-import { WalkButton, WalkControls } from './WalkControls'
-import { newWalk, zoomWalker } from './scene/walk'
 import CountrySwitch from './CountrySwitch'
 import { Icon, Dialog, Flag, SettingsView } from './Base'
 import { Army, CommandDeck } from './Command'
@@ -194,8 +192,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
   const [read, seen] = useState(0),
     [guide, teach] = useState(tutorial),
     [settings, setup] = useState(false)
-  const walker = useMemo(() => newWalk(capital), [capital])
-  const [walking, setWalking] = useState(!mission && !g.scenario)
   const [council, showCouncil] = useState<'team' | 'date'>()
   const pending = g.history?.pending?.id
   const invitation = coop?.incoming
@@ -240,20 +236,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
   const place = regions[selected],
     p = g.provinces[selected]
   function focusRegion(id: number) {
-    if (walking) {
-      // Keep the avatar's position and heading controls when looking at an army.
-      const dx = walker.pose.x - regions[id].x
-      const dy = walker.pose.y - regions[id].y
-      if (Math.hypot(dx, dy) > 0.05) {
-        const turn = Math.atan2(dx, dy) - walker.azimuth
-        walker.orbit = {
-          azimuth: walker.azimuth + Math.atan2(Math.sin(turn), Math.cos(turn)),
-          tilt: 0.225,
-          distance: walker.distance,
-        }
-      }
-      return
-    }
     go({ ...regions[id], zoom: Math.min(72, Math.max(27, innerWidth / 19)), key: performance.now() })
   }
   const common: Common = { game: g, country, lang, selected, select, focus: focusRegion }
@@ -290,8 +272,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
   function visit(id: number, units?: number[]) {
     open(undefined)
     pop(false)
-    walker.recenter = false
-    setWalking(false)
     if (units) setLayer('supply')
     highlight({ id, units })
     go({ ...regions[id], zoom: Math.min(86, Math.max(42, innerWidth / 17)), key: performance.now() })
@@ -320,26 +300,9 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     setTarget(undefined)
     pop(false)
   }
-  function toggleWalk() {
-    if (blocked) return
-    // The map is only a camera toggle. Preserve the joystick, keys and active orders.
-    if (walking) {
-      go({ x: walker.pose.x, y: walker.pose.y, key: performance.now() })
-      walker.recenter = true
-    }
-    pop(false)
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    setWalking(!walking)
-  }
   function homeView() {
-    if (!walking && g.operation) go({ ...missionFocus(g.operation), key: performance.now() })
-    else if (!walking) focusRegion(capital)
-    else {
-      const reset = newWalk(capital)
-      // The WebGL model holds the same mutable pose across renders.
-      Object.assign(walker.pose, reset.pose)
-      Object.assign(walker, reset, { pose: walker.pose, deckHeight: walker.deckHeight })
-    }
+    if (g.operation) go({ ...missionFocus(g.operation), key: performance.now() })
+    else focusRegion(capital)
   }
   function choose(selection: number[]) {
     clear()
@@ -397,10 +360,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       if (e.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName))
         return
       if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return
-      if ((e.code === 'KeyM' || e.code === 'KeyV') && !document.querySelector('.shade')) {
-        toggleWalk()
-        return
-      }
       if (e.key === 'Escape') {
         if (council) return closeCouncil()
         if (officer !== undefined && !paused) return inspect(undefined)
@@ -414,7 +373,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [menu, paused, capital, walking, blocked, officer, council])
+  }, [menu, paused, capital, blocked, officer, council])
   const members = squad === undefined ? undefined : allIds
   function squadOrder(id: number, action: 'guard' | 'attack', border?: string) {
     // Dispatch from the clicked card's soldiers, even if another commander
@@ -543,13 +502,10 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     setIds([u.id])
   }
   function focusPoint(pt: Point) {
-    walker.recenter = false
-    setWalking(false)
     go({ ...pt, key: performance.now() })
   }
   function magnify(by: number) {
-    if (walking) zoomWalker(walker, 1 / by)
-    else scale({ key: performance.now(), by })
+    scale({ key: performance.now(), by })
   }
   const exit = () => socket.emit('leave')
   const info = () => {
@@ -655,7 +611,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     <main
       className={
         'battle ' +
-        (walking ? 'following ' : '') +
         (panel ? (right ? 'hasPanel rightPanel ' : 'hasPanel ') : '') +
         (showDeck ? 'hasDeck ' : '')
       }
@@ -663,17 +618,14 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       <Scene
         game={g}
         mode="play"
-        walker={walker}
-        walking={walking}
         blocked={blocked}
-        onWalk={toggleWalk}
         lang={lang}
         quality={quality}
         country={country}
         layer={layer}
         pickingRegion={aim === 'move' || !!target}
         unitIds={visibleIds}
-        selected={walking ? undefined : (flash?.id ?? selected)}
+        selected={flash?.id ?? selected}
         onRegion={point}
         onUnit={unit}
         onCommander={() => {}}
@@ -734,7 +686,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           </button>
         )}
         <div className="viewButtons">
-          <WalkButton lang={lang} walking={walking} toggle={toggleWalk} />
           <DisplayButton lang={lang} />
           <Icon click={() => dialog(true)} label={t('Menü', 'Menu')}>
             <Menu />
@@ -744,7 +695,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       {coop && !room.training && (!panel || !(panel in tools)) && !finished && (
         <Partners coop={coop} country={country} open={() => showCouncil('team')} />
       )}
-      {!blocked && <WalkControls walk={walker} map={!walking} lang={lang} game={g} />}
       <nav className="rail glass">
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map((k) => {
           const Glyph = tabs[k]
@@ -803,11 +753,9 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
             <Plus />
           </Icon>
         </div>
-        {!walking && (
-          <div className="mini glass">
-            <Minimap game={g} country={country} center={center} onFocus={focusPoint} />
-          </div>
-        )}
+        <div className="mini glass">
+          <Minimap game={g} country={country} center={center} onFocus={focusPoint} />
+        </div>
         {layers && (
           <div className="modes glass stack">
             {views.map((v) => (
@@ -838,9 +786,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
                 {instruction}
                 <X />
               </button>
-              {walking && (aim || target) && (
-                <button onClick={toggleWalk}>{t('Haritada seç', 'Pick on map')}</button>
-              )}
               {(aim === 'guard' || aim === 'attack') && (
                 <button className={aim === 'attack' ? 'danger' : 'success'} onClick={() => deploy()}>
                   {operation
@@ -866,7 +811,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
               {Math.ceil(config.victory - g.victory.held)}s
             </b>
           )}
-          {flash && !walking && (
+          {flash && (
             <b className="frontFocus" data-region={flash.id}>
               {provinceLabel(flash.id) || '#' + (flash.id + 1)}
             </b>
@@ -1003,7 +948,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       {showDeck && (
         <CommandDeck
           {...common}
-          framing={walker}
           inspect={inspect}
           visit={visit}
           groups={groups}

@@ -18,8 +18,6 @@ Haritada başlangıçtaki fiilî denetim gösterilir. Paris ve Fransa’nın Atl
 
 **Kurgusal kısa görevler** tek oyunculudur. Trakya Hattı’nda kara bağlantısını koru. Kafkas Kalkanı, Batı Muhafızı, Kutup Nöbeti ve Ren Köprüleri’nde hedef şehri iki dalgaya karşı savun. Saar Taarruzu, Adriyatik Kapısı, Karadeniz Köprübaşı ve İberya Akını’nda hedefi ele geçirip belirtilen süre boyunca elde tut. Üssünü kaybetme. İlk ordu kartındaki kalkan konuşlanma, kılıç taarruz emri verir. Süreler oyun saatiyle ilerler.
 
-Karakter kamerasında **Güç** görünen kara birliklerinin can ve moral ağırlıklı güç payını gösterir. **İşgal** gerçek ele geçirme ilerlemesidir. Çatışma kadrajın dışında kalırsa görüş verisindeki en yakın etkin cephe özetlenir. Savaş sisindeki eski tahminler canlı göstergeye girmez.
-
 ## Birlikleri yönetme
 
 - **Üretim** panelinde piyade, motorize piyade, tank, ağır tank veya topçu seç. **Üretime al** düğmesi seçtiğin 1–10 birliği hemen sahaya çıkarır. Kaynak bedeli ve güvenli tesis şartı geçerlidir. Uçak ve gemi kuyrukları doluyken de kara birlikleri üretebilirsin. Eski kayıtlardaki bedeli ödenmiş kara birlikleri, tesis güvenliyse oyun devam eder etmez çıkar.
@@ -39,14 +37,13 @@ Karttaki madalya, orduya bağlı askerlerin seviyesini, moralini, ikmalini ve al
 
 **Savaşlar → Cephelerim** görünür işgalleri yön, rakip ve kara komşuluğuna göre ayırır. Satıra dokunarak taktik kamerayı merkezle. Karttaki kopuk bağlantı işareti ikmalsiz askerleri ikmal haritasında gösterir. Bu işlemler ordunun emrini değiştirmez. **Dünya savaşları** sekmesi diğer savaşlara ve diplomasiye gider.
 
-## Karakterle gezinti
+## Taktik harita
 
-1936 seferi başkentin yanında, beyaz karakterin arkasındaki takip kamerasıyla başlar. Karakteri ve orduları her iki görünümde de yönetebilirsin. Karakter denizin üzerinde yürür. Kara ordularının denizi geçmesi için yine liman ve çıkarma emri gerekir. Karakterin konumu o anki oyun ekranına özeldir. Sefer sürer, ordu emirleri ve görüş alanı değişmez.
+1936 seferi seçtiğin ülkenin başkentinde açılır. Özel operasyonlar kendi hedef bölgelerinde başlar.
 
-- Her iki görünümde de **WASD** ile yürü, **Shift** ile koş, **Boşluk** ile zıpla. Telefonda hareket kolunu, koşma ve zıplama düğmelerini ve kamera sürüklemeyi aynı anda kullanabilirsin. Koşmak için tavşan simgesini basılı tut. Yukarı ok zıplatır.
-- Sağ fare tuşunu basılı tutup sürükleyerek kamerayı karakterin çevresinde döndür. Telefonda bir parmakla sürükle. Tekerlekle veya iki parmakla göz hizasından kıta görünümüne kadar yakınlaştırıp uzaklaştır. En yakın görünümde karakterin gözünden bakarsın. Uzakta turkuaz halka yerini gösterir. **F** ile başkente ve başlangıç kamerasına dön. **Q/E** ile de kamerayı döndürebilirsin.
-- Birliğe veya şehir etiketine dokunarak seçim yap. Ordu seçiliyken zemine dokunmak emir verir. Seçim yoksa dokunduğun toprağın güncel sahibinin diplomasi paneli açılır. Kendi toprağında bölge ve üs işlemlerini de buradan yönetebilirsin. Hareket eden birliklerin kesikli sarı okları her iki kamerada da görünür. Seçimi kaldırdığında oklar askerler durana kadar kalır.
-- **Harita** veya **M** ile taktik haritayı aç. Sağ fare tuşuyla sürükleyerek kaydır. Yön tuşları hareket ettirmez. **M** veya **Karakter** ile takip kamerasına dön. **V** eski kısayol olarak çalışır. Asker seçimi ve basılı hareket tuşları korunur. **F** karakteri başkente getirir, taktik haritada kamerayı başkente götürür. **Esc** menüyü açar.
+- Haritayı sağ fare tuşuyla veya tek parmakla sürükle. Tekerlekle veya iki parmakla yakınlaştır. Kamerayı **Q/E** ile ya da iki parmağını döndürerek çevir.
+- Birlik seçip hedefe dokunarak emir ver. Birlik seçili değilken başka bir ülkeye dokunarak diplomasiyi aç. Kesikli sarı oklar seçim kalktıktan sonra da yürüyüş bitene kadar rotayı gösterir.
+- Mini haritada gitmek istediğin yere dokun. **F** başkente veya operasyon bölgesine döner. **Esc** menüyü açar.
 - Sitede **Tam ekran** düğmesi ana menüde, oyun çubuğunda ve ayarlarda bulunur. Mobilde maça girerken tarayıcıdan tam ekran ve yatay yön istenir. Tarayıcı izin vermese bile oyun alanı sayfayı kaplar ve telefonu dik tutarken yatay gösterilir. Tarayıcı çubuğu görünür kalabilir. **Tam ekrandan çık** ile site gezinme çubuğuna dönebilirsin.
 
 1936 haritasında 35 ülkeye dağılmış **9.365 kara bölgesi** var. Başlangıçta Yugoslavya 290, Romanya 292, Almanya 390, Türkiye 364 bölge yönetir. Her kara bölgesinin taban getirisi eşittir. Şehir ve bina katkıları ayrıca hesaplanır. 1941'de aynı bölgeler dönemin işgal durumuna göre el değiştirir.
@@ -140,7 +137,6 @@ node tools/fronts-browser.mjs
 node tools/academy.mjs
 node tools/thrace-browser.mjs
 node tools/site-browser.mjs
-node tools/keyboard.mjs
 node tools/history-browser.mjs
 node tools/operations-browser.mjs
 node tools/local-saves.mjs

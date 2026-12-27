@@ -1,6 +1,5 @@
 import { cities1941 } from '../occupation1941'
 import { garrisonPin, selectionSight } from './insignia'
-import { mapWalkerSize } from './walk'
 import { nation, regions, nations, states1941 } from '../atlas'
 import { battleSnapshot } from './battles'
 import { stats } from '../balance'
@@ -182,7 +181,6 @@ export function paintHUD(
   poses: Map<number, Pose>,
   models: Set<number>,
   clock: number,
-  avatar?: Point,
 ) {
   const dpr = Math.min(window.devicePixelRatio || 1, props.quality === 0 ? 1 : 1.5)
   const w = Math.round(v.sw * dpr),
@@ -203,9 +201,6 @@ export function paintHUD(
     z = v.zoom
   const drawProvinces = z >= 32 && props.mode === 'play'
   const blocked: number[] = []
-  const walkerSize = mapWalkerSize(v)
-  const actor = avatar && z >= 14 ? locate(avatar.x, avatar.y, v, GROUND + walkerSize * 0.5) : undefined
-  if (actor) blocked.push(actor.x, actor.y, z * walkerSize * 0.36 + 4, z * walkerSize * 0.58 + 4)
   const shown = new Set<string>()
   const occupiedCities = new Map<number, number>()
   // Keep nearby city text away from troops and their strength badges.
@@ -275,18 +270,10 @@ export function paintHUD(
       }
       if (occupied) {
         const below = Math.max(p.y + 6, occupied) + 12
-        const half = Math.max(48, (r.city?.length || 0) * 4 + 24)
-        let x = p.x
-        if (
-          actor &&
-          Math.abs(below - actor.y) < z * walkerSize * 0.57 + 10 &&
-          Math.abs(x - actor.x) < half + z * walkerSize * 0.36
-        )
-          x = actor.x + (actor.x >= x ? -1 : 1) * (half + z * walkerSize * 0.36)
         const cityName = (r.capital ? '★ ' : '') + (r.city || '')
-        plaque(c, x, below, country, cityName, true)
+        plaque(c, p.x, below, country, cityName, true)
         if (drawProvinces)
-          blocked.push(x, below, Math.max(48, c.measureText(r.city || '').width / 2 + 24), 12)
+          blocked.push(p.x, below, Math.max(48, c.measureText(r.city || '').width / 2 + 24), 12)
         continue
       }
       const y = p.y - (r.capital ? 0.77 : 0.4) * z * v.lift
@@ -515,15 +502,4 @@ export function paintHUD(
     title(c, p.x, p.y - 11 - age * 24, '−' + Math.round(s.damage), '#ffbd69', 14)
   }
   c.globalAlpha = 1
-  if (avatar && z < 14) {
-    const p = locate(avatar.x, avatar.y, v)
-    c.beginPath()
-    c.arc(p.x, p.y, 8, 0, 2 * Math.PI)
-    c.lineWidth = 4
-    c.strokeStyle = '#102c45'
-    c.stroke()
-    c.lineWidth = 2
-    c.strokeStyle = '#79fcdb'
-    c.stroke()
-  }
 }

@@ -678,11 +678,6 @@
   position: static;
   width: 36px;
 }
-.hud .viewButtons :is(.walkEnter,.walkExit) {
-  padding: 0 9px;
-  gap: 6px;
-  border-color: #fad58d91;
-}
 .hud > button:first-child > span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -696,11 +691,8 @@
   .hud > .day {margin-left: auto;}
   .hud > button:first-child {max-width: 16%;}
   .hud > div { gap: 4px; }
-  .hud .viewButtons :is(.walkEnter,.walkExit) kbd { display: none; }
 }
 @media (max-width: 750px) {
-  .hud .viewButtons :is(.walkEnter,.walkExit) span {display: none;}
-  .hud .viewButtons :is(.walkEnter,.walkExit) {width: 36px; padding: 0;}
   .hud > div { font-size: 13px; }
   .hud .viewButtons { gap: 3px; }
 }

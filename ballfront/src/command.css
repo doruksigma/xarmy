@@ -385,16 +385,6 @@
     max-width: calc(100vw - 2 * (var(--rail) + 2 * var(--gap)));
   }
 }
-@media (max-width: 800px), (max-height: 520px), (any-pointer: coarse) {
-  .hasDeck:has(.squadTile:nth-child(n + 3)) .walkTouch {
-    bottom: calc(var(--deck-height, 56px) + 2 * var(--gap) + 6px);
-  }
-}
-@media (max-width: 1450px) {
-  .hasDeck:has(.squadTile:nth-child(n + 3)) .walkHelp {
-    display: none;
-  }
-}
 .commandDock .squadMedal, .bestOfficer svg, .officer svg {color: var(--gold)}
 .commandDock .squadMedal {position:relative; background:#2e3030}
 .squadMedal b {position:absolute; right:0; bottom:0; font-size:11px; padding:0 2px; border-radius:4px; color:#15263b; background:var(--gold)}

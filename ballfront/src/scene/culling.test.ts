@@ -6,12 +6,11 @@ import {
   BufferGeometry,
   Color,
   Float32BufferAttribute,
-  Fog,
   Frustum,
   InstancedMesh,
   Matrix4,
   MeshBasicMaterial,
-  PerspectiveCamera,
+  OrthographicCamera,
   Vector3,
 } from 'three'
 import { boardVisibility, instanceVisibility } from './culling'
@@ -46,9 +45,8 @@ test('district LOD hides small seams at a distance but promotes changed borders 
     shore = ribbons(),
     foam = ribbons()
   const clip = boardVisibility([], [shore, foam], [lines, ridges])
-  const camera = new PerspectiveCamera(65, 2, 0.1, 100)
-  const fog = new Fog('#fff', 10, 35)
-  clip(camera, 24, fog)
+  const camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 35)
+  clip(camera, 24)
   assert.equal(lines.drawRange.count, 18)
   assert.equal(ridges.drawRange.count, 6)
   assert.equal(lines.index, ridges.index)
@@ -56,23 +54,25 @@ test('district LOD hides small seams at a distance but promotes changed borders 
   assert.equal(shore.drawRange.count, 18)
   assert.equal(lines.index!.array[0], 8)
   const before = lines.index!.version
-  clip(camera, 25, fog)
+  clip(camera, 25)
   assert.equal(lines.index!.version, before)
-  clip(camera, 12, fog)
+  clip(camera, 12)
   assert.equal(lines.drawRange.count, 12)
-  clip(camera, 3, fog)
+  clip(camera, 3)
   assert.equal(lines.drawRange.count, 6)
   const ink = lines.getAttribute('ink')
   for (let i = 0; i < 4; i++) ink.setW(i, -5.5)
   ink.needsUpdate = true
-  clip(camera, 3, fog)
+  clip(camera, 3)
   assert.equal(lines.drawRange.count, 12)
   assert.equal(ridges.drawRange.count, 12)
-  clip(camera, 3, null)
+  camera.far = 100
+  camera.updateProjectionMatrix()
+  clip(camera, 3)
   assert.equal(lines.drawRange.count, 18)
   assert.equal(foam.drawRange.count, 24)
   camera.rotation.y = Math.PI
-  clip(camera, 3, null)
+  clip(camera, 3)
   assert.equal(lines.drawRange.count, 0)
   assert.equal(ridges.drawRange.count, 0)
 })
@@ -85,7 +85,7 @@ test('landmark batches restore the correct colours and transforms after turning 
     return { count: 1, bounds: new Box3(new Vector3(0, 0, z - 1), new Vector3(2, 1, z + 1)) }
   })
   const update = instanceVisibility(mesh, cells)
-  const camera = new PerspectiveCamera(65, 2, 0.1, 100)
+  const camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 100)
   function turn(yaw: number) {
     camera.rotation.y = yaw
     camera.updateMatrixWorld()

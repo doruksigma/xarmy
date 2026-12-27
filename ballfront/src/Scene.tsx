@@ -1,56 +1,29 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { Fog, NoToneMapping, PerspectiveCamera, Vector2, type OrthographicCamera } from 'three'
+import { NoToneMapping, type OrthographicCamera } from 'three'
 import { GraphicsBoundary, GraphicsFrame } from './GraphicsBoundary'
 import { mountGraphics, useGraphicsStatus } from './graphics'
 import { regions } from './atlas'
 import type { Point, SceneProps } from './contract'
 import { reachable } from './ground-routes'
 import { isLand } from './scene/spacing'
-import { Board, frontiers, nearestBorder, closestEdge } from './scene/board'
-import { bindControls, cameraTick, GROUND, locate, unproject, viewState } from './scene/camera'
+import { Board, frontiers, nearestBorder } from './scene/board'
+import { bindControls, cameraTick, unproject, viewState } from './scene/camera'
 import { Parade } from './scene/hero'
 import { Landmarks } from './scene/landmarks'
-import { Sky } from './scene/sky'
 import { Ocean } from './scene/ocean'
 import { useSurface } from './scene/surface'
 import { Forces, type Hit } from './scene/forces'
-import { WalkerModel } from './scene/WalkerModel'
-import {
-  mapWalkerSize,
-  viewDepth,
-  bindMovement,
-  bindWalk,
-  followWalker,
-  stepWalker,
-  walkPoint,
-  type Walk,
-} from './scene/walk'
 import { frameBudget } from './scene/frame-budget'
-import { groundRegion as tile } from './scene/walkground'
+import { groundRegion as tile } from './scene/region-index'
 
-type MapProps = SceneProps & {
-  walker?: Walk
-  walking?: boolean
-  blocked?: boolean
-  onWalk?: () => void
-}
+type MapProps = SceneProps & { blocked?: boolean }
 function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTMLCanvasElement | null> }) {
   const view = useMemo(viewState, [])
   const surface = useSurface(props.quality, props.mode === 'menu')
   const canvas = useThree((s) => s.gl.domElement)
   const g = props.game
-  const { walker, walking, blocked } = props
-  const set = useThree((s) => s.set)
-  const get = useThree((s) => s.get)
-  const fog = useMemo(() => new Fog('#c9e2ed', 7, 35), [])
-  const follow = useMemo(() => new PerspectiveCamera(52, 1, 0.055, 68), [])
-  useLayoutEffect(() => {
-    if (!walking) return
-    const previous = get().camera
-    set({ camera: follow })
-    return () => set({ camera: previous })
-  }, [walking, follow, set, get])
+  const { blocked } = props
   const frontier = useMemo(() => {
     if (!g || !props.unitIds?.length || props.pickingRegion) return []
     const selected = new Set(props.unitIds)
@@ -74,49 +47,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
   hot.current = { props, frontier }
   useEffect(() => {
     if (props.mode === 'menu' || blocked) return
-    return bindMovement(view, walker, () => !!hot.current.props.walking, canvas)
-  }, [props.mode, view, walker, blocked, canvas])
-  useEffect(() => {
-    if (props.mode === 'menu' || blocked) return
     hits.current.length = 0
-    if (walking && walker) {
-      setHover(undefined)
-      return bindWalk(canvas, walker, (p, touch) => {
-        const { props: state, frontier: edges } = hot.current
-        // City labels and troops are drawn in screen coordinates. Exact hits
-        // outrank the extra tap radius on touchscreens.
-        let hit: Hit | undefined
-        let best = Infinity
-        for (const candidate of hits.current) {
-          const d = Math.hypot(candidate.x - p.x, candidate.y - p.y)
-          if (d > Math.max(candidate.radius, touch ? 18 : 8)) continue
-          const score = d + (d > candidate.radius ? 100 : 0)
-          if (score < best) {
-            hit = candidate
-            best = score
-          }
-        }
-        if (hit) {
-          if (hit.id < 0 || state.pickingRegion) state.onRegion(hit.region)
-          else state.onUnit(hit.id)
-          return
-        }
-        const ndc = new Vector2((p.x * 2) / canvas.clientWidth - 1, 1 - (p.y * 2) / canvas.clientHeight)
-        const ground = walkPoint(follow, ndc)
-        if (!ground) return
-        const id = tile(ground)
-        if (id === undefined) return
-        const distance = Math.hypot(
-          ground.x - follow.position.x,
-          ground.y - follow.position.z,
-          follow.position.y - GROUND,
-        )
-        const radius = Math.min(1.6, ((touch ? 20 : 10) * distance) / (canvas.clientHeight * follow.zoom))
-        const border = closestEdge(ground, edges, radius)
-        if (border) state.onRegion(border.region, border.country)
-        else state.onRegion(id)
-      })
-    }
     function click(p: Point, touch: boolean) {
       const { props: state, frontier: edges } = hot.current
       if (state.mode === 'play') {
@@ -128,29 +59,6 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
           if (d < Math.max(candidate.radius, touch ? 19 : 9) && d < best) {
             best = d
             hit = candidate
-          }
-        }
-        if (
-          !hit &&
-          state.walker &&
-          state.onWalk &&
-          !state.pickingRegion &&
-          !state.unitIds?.length &&
-          view.zoom >= 14
-        ) {
-          const { x, y } = state.walker.pose
-          const projected = locate(
-            x,
-            y,
-            view,
-            GROUND + state.walker.pose.elevation + state.walker.pose.jump + mapWalkerSize(view) * 0.5,
-          )
-          if (
-            Math.hypot(projected.x - p.x, projected.y - p.y) <
-            Math.max(touch ? 20 : 11, view.zoom * mapWalkerSize(view) * 0.4)
-          ) {
-            state.onWalk()
-            return
           }
         }
         const id = tile(unproject(p, view))
@@ -198,18 +106,8 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
         canvas.style.cursor = id !== undefined ? 'pointer' : 'grab'
       },
     )
-  }, [props.mode, view, canvas, walker, walking, blocked, follow])
-  useFrame((_, dt) => {
-    if (walker && !blocked) stepWalker(walker, dt, walking ? undefined : view)
-  }, -5)
+  }, [props.mode, view, canvas, blocked])
   useFrame(({ camera, size, clock }, dt) => {
-    if (walking && walker) {
-      followWalker(walker, follow, size.width / size.height)
-      const depth = viewDepth(follow)
-      fog.near = Math.max(7, depth * 1.48)
-      fog.far = Math.max(35, depth * 2.5 + 15)
-      return
-    }
     cameraTick(
       view,
       props,
@@ -222,31 +120,17 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
   }, -3)
   return (
     <>
-      <color attach="background" args={[walking ? '#c9e2ed' : '#287e9b']} />
-      {walking && <primitive attach="fog" object={fog} />}
-      {walking && <Sky surface={surface} />}
-      {walker && <WalkerModel pose={walker.pose} map={walking ? undefined : view} />}
+      <color attach="background" args={['#287e9b']} />
       <hemisphereLight args={['#eef6ff', '#92a9d1', 1.46]} />
       <directionalLight position={[-6, 8, 4]} color="#fff0d8" intensity={2.84} />
-      <directionalLight
-        position={[4, 3, -5]}
-        color={walking ? '#cbecff' : '#ffe1a1'}
-        intensity={walking ? 1.84 : 2.2}
-      />
+      <directionalLight position={[4, 3, -5]} color="#ffe1a1" intensity={2.2} />
       <Ocean surface={surface} />
       <Board surface={surface} props={props} front={frontier} hovered={hover} />
-      <Landmarks avatar={walker?.pose} quality={props.quality} game={g} />
+      <Landmarks quality={props.quality} game={g} />
       {props.mode === 'menu' ? (
         <Parade v={view} country={props.country} />
       ) : (
-        <Forces
-          avatar={walker?.pose}
-          walk={walking ? walker : undefined}
-          view={view}
-          props={props}
-          hits={hits}
-          overlay={overlay}
-        />
+        <Forces view={view} props={props} hits={hits} overlay={overlay} />
       )}
     </>
   )

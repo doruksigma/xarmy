@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createGame } from '../engine'
 import { locate, viewState } from './camera'
-import { advancePose, closeFormation, poseFor, separate, visualStacks } from './spacing'
+import { advancePose, poseFor, separate, visualStacks } from './spacing'
 import { nation, regions } from '../atlas'
 
 const g = createGame()
@@ -54,7 +54,7 @@ test('one marker per stationary army and province, including AI, except explicit
   assert.equal([...visualStacks([...soldiers, { ...soldiers[0], id: 12, owner: 'france' }])].length, 3)
 })
 
-test('one, ten and twenty land troops share one size in both cameras, including LOD changes', () => {
+test('one, ten and twenty land troops share one size across zoom and detail levels', () => {
   const view = { ...viewState(), sw: 844, sh: 390, x: site.x, y: site.y }
   for (const count of [1, 10, 20]) {
     const members = Array.from({ length: count }, (_, i) => ({ ...troops[i % 10], id: i + 1 }))
@@ -68,8 +68,6 @@ test('one, ten and twenty land troops share one size in both cameras, including 
         assert.equal(p.size, diameter / zoom)
       }
     }
-    closeFormation(poses, [p.entity.id], new Map(), 1)
-    assert.equal(p.size, 0.85)
     assert.equal(p.members.length, count)
   }
 })
@@ -143,25 +141,4 @@ test('a stalled order cannot shake a soldier, and steps stop with actual movemen
   const end = p.stride
   for (let i = 0; i < 120; i++) advancePose(p, 1 / 60, k)
   assert.equal(p.stride, end)
-})
-
-test('garrisons stay still through repeated updates and depart without a one-frame jump', () => {
-  const u = { ...troops[0], x: site.x, y: site.y }
-  const p = poseFor([u])
-  const poses = new Map([[u.id, p]])
-  const slots = new Map<number, number>()
-  const next = () => closeFormation(poses, [u.id], slots, 0.15)
-  next()
-  const start = { ...p.render }
-  const gap = () => Math.hypot(p.render.x - site.x, p.render.y - site.y)
-  const distance = gap()
-  assert.ok(distance > 1)
-  for (let i = 0; i < 180; i++) next()
-  assert.deepEqual(p.render, start)
-  p.entity.tx = site.x + 1
-  next()
-  assert.ok(gap() > distance * 0.8 && gap() < distance)
-  for (let i = 0; i < 120; i++) next()
-  assert.equal(gap(), 0)
-  assert.equal(p.entity.x, site.x)
 })

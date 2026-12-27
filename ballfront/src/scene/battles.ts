@@ -1,6 +1,6 @@
 import type { Game } from '../contract'
 import { land } from '../contract'
-import { groundRegion } from './walkground'
+import { groundRegion } from './region-index'
 
 // A balance of visible fighting strength, never a forecast. The server has
 // already removed unseen units and shots from this player's snapshot.
@@ -41,27 +41,20 @@ export function localBattles(g: Game, country: string) {
   return result
 }
 
-type Battles = { seat: string; shares: Map<number, number>; active: number[]; fronts: number[] }
+type Battles = { seat: string; shares: Map<number, number>; active: number[] }
 const cache = new WeakMap<Game, Battles>()
 
-// Both cameras share this index. Reprojecting labels during a drag must never
-// scan thousands of provinces, or include stale sightings as ongoing battles.
+// Cache battle labels per snapshot and seat to avoid rescanning the atlas during a drag.
 export function battleSnapshot(game: Game, seat: string) {
   const old = cache.get(game)
   if (old?.seat === seat) return old
   const shares = localBattles(game, seat)
-  const fronts = [...shares.keys()]
   const active: number[] = []
   for (let i = 0; i < game.provinces.length; i++) {
     const p = game.provinces[i]
-    if (p.visible === false) {
-      if (p.estimated) active.push(i)
-    } else if (p.capture) {
-      active.push(i)
-      if ((p.attacker === seat || p.owner === seat) && !shares.has(i)) fronts.push(i)
-    }
+    if (p.visible === false ? p.estimated : p.capture) active.push(i)
   }
-  const data = { seat, shares, active, fronts }
+  const data = { seat, shares, active }
   cache.set(game, data)
   return data
 }

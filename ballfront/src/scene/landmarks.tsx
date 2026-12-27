@@ -3,7 +3,6 @@ import { useFrame } from '@react-three/fiber'
 import {
   BoxGeometry,
   Box3,
-  Fog,
   Frustum,
   Matrix4,
   Vector3,
@@ -17,9 +16,7 @@ import {
   MeshBasicMaterial,
   MeshLambertMaterial,
   Object3D,
-  PerspectiveCamera,
   PlaneGeometry,
-  BufferGeometry,
   Float32BufferAttribute,
 } from 'three'
 import { facade, belfry, airstrip, foundry, harbour, encampment, pillbox, crossing } from './hamlets'
@@ -27,13 +24,8 @@ import { summit, spruce, broadleaf, project, weathering } from './woodland'
 import { regions, rivers, regionWeight } from '../atlas'
 import { instanceVisibility } from './culling'
 import type { Game, Point, Region } from '../contract'
-import { Kit } from '../models/geometry'
 import { GROUND } from './camera'
 import { contains } from '../ground-routes'
-import { groundRegion } from './walkground'
-import { overWater, viewDepth } from './walk'
-import { pixelsPerUnit } from './surface'
-import type { WalkerPose } from './WalkerModel'
 
 // One object per tile would make even a zoomed-out view prohibitively
 // expensive. Shared meshes batch every seed, with an extra detail pass
@@ -47,25 +39,9 @@ function penumbra() {
   return disc
 }
 
-// One strip includes both verges and a pair of worn tracks. The road
-// network is scenery only; political outlines stay visible above the roads.
-function lane() {
-  const road = new Kit(false)
-  for (const [offset, width, tint] of [
-    [-0.45, 0.1, '#a78058'],
-    [-0.314, 0.172, '#ead099'],
-    [0, 0.456, '#dbb17b'],
-    [0.314, 0.172, '#ead099'],
-    [0.45, 0.1, '#a78058'],
-  ] as const)
-    road.add(new PlaneGeometry(width, 1), tint, [offset, 0, 0], [-Math.PI / 2, 0, 0])
-  return road.finish()
-}
-
 const shape = {
   cube: () => new BoxGeometry(),
   facade,
-  lane,
   belfry,
   crossing,
   foundry,
@@ -114,7 +90,7 @@ function kit() {
     const batches: ReturnType<typeof instanceVisibility>[] = []
     for (const [name, buckets] of data) {
       const geometry = shape[name]()
-      if (name !== 'shade') project(geometry, name === 'lane' ? 14 : 1)
+      if (name !== 'shade') project(geometry)
       const material =
         name === 'shade'
           ? new MeshBasicMaterial({ transparent: true, opacity: 0.68, depthWrite: false, vertexColors: true })
@@ -164,96 +140,7 @@ function free({ group }: { group: Group }) {
     }
 }
 
-// Build only local approaches to neighbouring towns, once per atlas.
-// Check both sides of the lane against the coast so tracks never cross water.
-function avenues() {
-  const road = kit()
-  const land = (x: number, y: number) => {
-    const r = groundRegion({ x, y })
-    return r !== undefined && regions[r].terrain !== 'sea'
-  }
-  // Keep the same town approaches when the two urban districts become
-  // separated by additional sectors of their own province.
-  const roads = new Map<number, Set<number>>()
-  for (const r of regions) {
-    const a = r.parent ?? r.id
-    if (!regions[a].city) continue
-    let links = roads.get(a)
-    if (!links) roads.set(a, (links = new Set()))
-    for (const id of r.neighbors) {
-      const b = regions[id].parent ?? id
-      if (a !== b && regions[b].city) links.add(b)
-    }
-  }
-  for (const [id, links] of roads) {
-    const town = regions[id]
-    const next = Array.from(links, (id) => regions[id]).filter(
-      (r) => r.city && r.home === town.home && (town.capital || (!r.capital && r.id > town.id)),
-    )
-    const length = (p: Region) => Math.hypot(p.x - town.x, p.y - town.y)
-    next.sort((a, b) => length(a) - length(b))
-    for (const destination of next.slice(0, town.capital ? 4 : 1)) {
-      const extent = length(destination)
-      if (extent < 1.3 || extent > 6) continue
-      const dx = (destination.x - town.x) / extent,
-        dz = (destination.y - town.y) / extent
-      let clear = true
-      for (let d = 0.2; d < extent; d += 0.16) {
-        const x = town.x + dx * d,
-          z = town.y + dz * d
-        if (!land(x + dz * 0.08, z - dx * 0.08) || !land(x - dz * 0.08, z + dx * 0.08)) {
-          clear = false
-          break
-        }
-      }
-      if (!clear) continue
-      const a = Math.atan2(dx, dz)
-      road.part(
-        'lane',
-        town.x + (dx * extent) / 2,
-        0.004,
-        town.y + (dz * extent) / 2,
-        0.18,
-        1,
-        extent,
-        '#fff9eb',
-        a,
-      )
-      for (let i = 0; i < 3; i++) {
-        const d = 0.76 + i * 0.31
-        if (d > extent - 0.6) break
-        const side = ((i + town.id) % 2 ? 1 : -1) * 0.23
-        const px = town.x + dx * d + dz * side,
-          pz = town.y + dz * d - dx * side
-        if (!land(px, pz)) continue
-        const h = 0.23 + 0.055 * ((town.id + i) % 3)
-        road.part('cube', px, 0.064, pz, 0.034, 0.13, 0.034, '#644334')
-        road.part('foliage', px, 0.115 + h * 0.48, pz, 0.18, h, 0.18, i % 2 ? '#6e9d44' : '#388959', a)
-        road.shade(px, pz, 0.24)
-      }
-    }
-  }
-  return road.done()
-}
-
-function decorate(quality: number, play: boolean) {
-  // Store a compact walking surface for the same mountains we draw.
-  // Sample nearby peaks instead of raycasting against the entire atlas.
-  const peaks = new Map<number, { x: number; z: number; h: number; w: number }[]>()
-  function elevation(p: Point) {
-    const cell = Math.floor(p.x) + Math.floor(p.y) * 512
-    let highest = 0
-    for (let j = -1; j <= 1; j++)
-      for (let i = -1; i <= 1; i++) {
-        const group = peaks.get(cell + i + j * 512)
-        if (!group) continue
-        for (const peak of group) {
-          const d = Math.hypot(peak.x - p.x, (peak.z - p.y) / 0.88)
-          highest = Math.max(highest, peak.h * (1 - Math.max(0, d - 0.09) / (peak.w * 0.55)))
-        }
-      }
-    return highest
-  }
+function decorate(quality: number) {
   const main = kit(),
     fine = kit(),
     hi = quality > 0
@@ -279,10 +166,6 @@ function decorate(quality: number, play: boolean) {
       if (mountain) {
         const h = 0.43 + 0.91 * rand(),
           w = h * (1.19 + 0.51 * rand())
-        const cell = Math.floor(x) + Math.floor(z) * 512
-        const group = peaks.get(cell) ?? []
-        group.push({ x, z, h, w })
-        peaks.set(cell, group)
         k.shade(x, z, w * 1.1)
         k.part(
           h > 0.72 ? 'snow' : 'peak',
@@ -355,7 +238,7 @@ function decorate(quality: number, play: boolean) {
       main.part('crossing', p.x, 0, p.y, 1, 1, 1, '#ffffff', a)
     }
   }
-  return { main: main.done(), fine: fine.done(), streets: play ? avenues() : undefined, elevation }
+  return { main: main.done(), fine: fine.done() }
 }
 
 const eligible = regions.filter((r) => r.city || r.capital || r.port)
@@ -451,12 +334,8 @@ function vapour() {
   return texture
 }
 
-export function Landmarks({ quality, game, avatar }: { quality: number; game?: Game; avatar?: WalkerPose }) {
-  const play = !!avatar
-  const scenery = useMemo(() => decorate(quality, play), [quality, play])
-  useFrame(() => {
-    if (avatar) avatar.elevation = overWater(avatar) ? 0.014 - GROUND : scenery.elevation(avatar)
-  }, -4)
+export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
+  const scenery = useMemo(() => decorate(quality), [quality])
   const key = useMemo(() => facilityRows(game), [game?.provinces])
   const buildings = useMemo(() => facilities(key), [key])
   const smoke = useMemo(() => {
@@ -472,7 +351,6 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
     () => () => {
       free(scenery.main)
       free(scenery.fine)
-      if (scenery.streets) free(scenery.streets)
     },
     [scenery],
   )
@@ -493,35 +371,20 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
       matrix: new Matrix4(),
       last: new Matrix4(),
       zoom: -1,
-      horizon: -1,
     }),
     [scenery, buildings],
   )
-  useFrame(({ clock, camera, size, scene }) => {
-    const zoom = pixelsPerUnit(camera, size.height)
-    const perspective = camera instanceof PerspectiveCamera
-    const horizon = perspective && scene.fog instanceof Fog ? Math.max(0, camera.far - scene.fog.far) : 0
+  useFrame(({ clock, camera }) => {
+    const { zoom } = camera
     view.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    if (view.zoom !== zoom || view.horizon !== horizon || !view.matrix.equals(view.last)) {
+    if (view.zoom !== zoom || !view.matrix.equals(view.last)) {
       view.last.copy(view.matrix)
       view.zoom = zoom
-      view.horizon = horizon
       const frustum = view.clip.setFromProjectionMatrix(view.matrix)
-      frustum.planes[4].constant -= horizon
       scenery.main.group.visible = zoom > 6
       buildings.batch.group.visible = zoom > 11
       if (scenery.main.group.visible) scenery.main.clip(frustum)
       if (buildings.batch.group.visible) buildings.batch.clip(frustum)
-      // Window trim, local roads and extra branches become subpixel at
-      // distance. Keep the city and mountain silhouettes out to the fog.
-      if (perspective) {
-        const detail = Math.max(15, viewDepth(camera) * 1.32)
-        frustum.planes[4].constant -= Math.max(0, camera.far - horizon - detail)
-      }
-      if (scenery.streets) {
-        scenery.streets.group.visible = perspective && zoom > 25
-        if (scenery.streets.group.visible) scenery.streets.clip(frustum)
-      }
       scenery.fine.group.visible = quality > 0 && zoom > 19
       if (scenery.fine.group.visible) scenery.fine.clip(frustum)
     }
@@ -550,7 +413,6 @@ export function Landmarks({ quality, game, avatar }: { quality: number; game?: G
     <>
       <primitive object={scenery.main.group} />
       <primitive object={scenery.fine.group} />
-      {scenery.streets && <primitive object={scenery.streets.group} />}
       <primitive object={buildings.batch.group} />
       <primitive object={smoke} />
     </>

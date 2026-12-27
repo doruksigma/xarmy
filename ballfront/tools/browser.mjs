@@ -1,6 +1,7 @@
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
+import { capital, checkCenter, mapReady } from './map-browser.mjs'
 
 const solo = process.env.BF_SOLO === '1'
 const url = process.env.BF_URL || 'http://127.0.0.1:4173'
@@ -44,13 +45,10 @@ async function screenshot(p, name) {
   await frames(p)
   await p.screenshot({ path: dir + '/' + name + '.png' })
 }
-async function checkOrbit(p) {
+async function checkPan(p, home) {
   const { width, height } = p.viewportSize()
-  const bearing = p.locator('.walkBearing')
-  await bearing.filter({ hasText: /\d+°/ }).waitFor({ state: 'attached' })
-  const before = await bearing.textContent()
+  await checkCenter(p, home)
   async function drag(button) {
-    // Keep the entire gesture on the scene, clear of the HUD and the stick.
     await p.mouse.move(width * 0.29, height * 0.51)
     await p.mouse.down({ button })
     await p.mouse.move(width * 0.64, height * 0.51, { steps: 4 })
@@ -58,13 +56,11 @@ async function checkOrbit(p) {
   }
   await drag('left')
   await frames(p)
-  assert.equal(await bearing.textContent(), before)
+  await checkCenter(p, home)
   await drag('right')
-  await p.waitForFunction((initial) => {
-    const next = document.querySelector('.walkBearing')?.textContent
-    return next && /\d+°/.test(next) && next !== initial
-  }, before)
-  await p.locator('.walkExit').waitFor()
+  await checkCenter(p, home, true)
+  await p.keyboard.press('f')
+  await checkCenter(p, home)
 }
 try {
   const p = await page(true)
@@ -80,22 +76,11 @@ try {
   const code = solo ? 'SOLO' : await p.locator('.roomCode').textContent()
   if (!solo) assert.match(code, /^[A-F0-9]{6}$/)
   console.log(solo ? 'Quick play active' : 'Private room with default name created')
-  // The first command in a new match must move the avatar, with no view toggle.
-  const place = p.locator('.walkPlace')
-  await p.locator('.walkExit').waitFor()
-  await place.filter({ hasText: 'Ankara' }).waitFor()
-  // The HUD can mount before the Three canvas has finished binding input.
-  await p.locator('.battle canvas[tabindex="0"]:not(.mini canvas)').first().waitFor()
-  await p.keyboard.down('d')
-  try {
-    await place.filter({ hasNotText: 'Ankara' }).waitFor()
-  } finally {
-    await p.keyboard.up('d')
-  }
-  await p.keyboard.press('f')
-  await place.filter({ hasText: 'Ankara' }).waitFor()
-  await screenshot(p, 'character')
-  console.log('Character camera and immediate WASD movement passed')
+  const home = capital('turkey')
+  await mapReady(p)
+  await checkCenter(p, home)
+  await screenshot(p, 'map')
+  console.log('Tactical map opened at the capital')
   const troops = p.locator('.troopStrip button.soldier')
   const selected = p.locator('.troopStrip button.soldier[aria-pressed="true"]')
   const role = p.locator('.ballLocation')
@@ -121,15 +106,9 @@ try {
   await role.filter({ hasText: '1. Ordu' }).waitFor()
   const active = await dock.boundingBox()
   assert.ok(active.width <= p.viewportSize().width && active.height <= 56, JSON.stringify(active))
-  await checkOrbit(p)
+  await checkPan(p, home)
   await role.filter({ hasText: '1. Ordu' }).waitFor()
-  await p.keyboard.press('f')
-  await p.keyboard.press('m')
-  await p.locator('.mapWalk .walkStick').waitFor()
-  await role.filter({ hasText: '1. Ordu' }).waitFor()
-  await p.keyboard.press('m')
-  await p.locator('.walkExit').waitFor()
-  console.log('Right-button orbit, left drag and map toggle retained army selection')
+  console.log('Left drag, right-button pan and capital shortcut retained army selection')
   await advisor.tap()
   await selected.nth(9).waitFor()
   assert.equal(await selected.count(), 10)
@@ -137,31 +116,12 @@ try {
   await button(p, 'Seçimi kaldır').tap()
   await role.waitFor({ state: 'hidden' })
   console.log('Compact dock and initial commander with ten assigned troops passed')
-  await p.locator('.walkExit').waitFor()
-  await place.filter({ hasText: 'Ankara' }).waitFor()
   assert.equal(await troops.count(), 0)
-  const stick = await p.locator('.walkStick').boundingBox()
-  assert.ok(stick)
-  const input = await p.context().newCDPSession(p)
-  const left = { x: stick.x + stick.width / 2, y: stick.y + stick.height / 2, id: 0 }
-  const right = { ...left, x: left.x + stick.width * 0.4 }
-  await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [left] })
-  await input.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [right] })
-  try {
-    await place.filter({ hasNotText: 'Ankara' }).waitFor()
-  } finally {
-    await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    await input.detach()
-  }
-  await p.keyboard.press('f')
-  await place.filter({ hasText: 'Ankara' }).waitFor()
-  await p.locator('.walkExit').tap()
-  await p.locator('.mapWalk .walkStick').waitFor()
   await advisor.tap()
   await troops.first().waitFor()
   assert.deepEqual(await troops.evaluateAll((nodes) => nodes.map((n) => n.dataset.stack)), starting)
   await advisor.tap()
-  console.log('Touch walk, capital return and original stack passed')
+  console.log('Original stack retained')
   await button(p, 'Ordu').tap()
   const armies = p.locator('.armyRow')
   await armies.first().waitFor()
@@ -199,7 +159,7 @@ try {
   await button(p, 'Tüm sınırlara').tap()
   await role.getByText(/Sınırı koru/).waitFor()
   await button(p, 'Başkent').tap()
-  await frames(p)
+  await checkCenter(p, home)
   // Pan in the open map area without depending on the location of a particular border.
   const touch = await p.context().newCDPSession(p)
   const { width, height } = p.viewportSize()
@@ -211,7 +171,8 @@ try {
   await drag('touchStart', 0.32)
   await drag('touchMove', 0.66)
   await drag('touchEnd')
-  await frames(p)
+  await touch.detach()
+  await checkCenter(p, home, true)
   await role.getByText(/Sınırı koru/).waitFor()
   await p.locator('.toast').waitFor({ state: 'hidden' })
   await screenshot(p, 'front')
@@ -236,16 +197,16 @@ try {
     await button(p, 'Menü').tap()
     await p.getByText('Oyun duraklatıldı', { exact: true }).waitFor()
     await button(p, 'Devam et').tap()
-    await p.locator('.walkEnter').tap()
-    await p.locator('.walkExit').waitFor()
+    await mapReady(p)
     await p.keyboard.press('Escape')
     await p.getByText('Oyun duraklatıldı', { exact: true }).waitFor()
     await button(p, 'Devam et').tap()
-    await p.locator('.walkExit').waitFor()
+    await mapReady(p)
     console.log('Solo pause and resume passed')
   } else {
     await p.reload()
     await p.waitForSelector('.hud')
+    await mapReady(p)
     assert.equal(await p.locator('.roomCode').textContent(), code)
     await button(p, 'Ordu').tap()
     await p.locator('.armyRow').filter({ hasText: 'Sınırı koru' }).first().waitFor()
@@ -265,8 +226,8 @@ try {
     await button(guest, 'Start campaign').click()
     await guest.waitForSelector('.hud')
     assert.equal(await guest.locator('.roomCode').textContent(), code)
-    await guest.locator('.walkExit').waitFor()
-    await checkOrbit(guest)
+    await mapReady(guest)
+    await checkPan(guest, capital('germany'))
     await button(p, 'Sohbet').tap()
     await button(guest, 'Chat').click()
     await guest.getByPlaceholder('Message').fill('Berlin 1936')

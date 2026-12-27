@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { mapReady } from './map-browser.mjs'
 import atlas from '../src/atlas.json' with { type: 'json' }
 
 const url = new URL('/games/ballfront', process.env.BF_SITE || 'http://127.0.0.1:3000')
@@ -93,12 +94,12 @@ try {
   await tap(mission)
   await hud.waitFor()
   await frame().waitForFunction(() => window.ready)
-  await button('Karakter').waitFor()
+  await mapReady(game)
   await game.locator('.squadSelect').first().tap()
   await button('Sınıra dağıt').waitFor()
   if (process.env.BF_SHOT) await page.screenshot({ path: process.env.BF_SHOT })
   assert.match(await hud.innerText(), /Edirne/)
-  for (const element of [game.locator('.walkStick'), button('Sınıra dağıt'), button('Otomatik saldır')]) {
+  for (const element of [button('Başkent'), button('Sınıra dağıt'), button('Otomatik saldır')]) {
     await element.tap({ trial: true })
   }
   await tap('Menü')

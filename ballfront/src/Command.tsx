@@ -130,7 +130,6 @@ const inventory = {
 const manual = { move: MapPin, defend: Shield, advance: ChevronsRight, stop: OctagonPause, retreat: Undo2 }
 type DeckProps = Common &
   Groups & {
-    framing: { deckHeight: number }
     selectedGroups: Unit[][]
     pickBall: (head: number) => void
     visit: (id: number, units: number[]) => void
@@ -647,7 +646,6 @@ function CommanderCards({
 }
 
 export function CommandDeck({
-  framing,
   game,
   country,
   lang,
@@ -701,18 +699,16 @@ export function CommandDeck({
     const element = deck.current!
     const parent = element.parentElement!
     function resize() {
-      framing.deckHeight = element.offsetHeight
-      parent.style.setProperty('--deck-height', framing.deckHeight + 'px')
+      parent.style.setProperty('--deck-height', element.offsetHeight + 'px')
     }
     resize()
     const observer = new ResizeObserver(resize)
     observer.observe(element)
     return () => {
       observer.disconnect()
-      framing.deckHeight = 0
       parent.style.removeProperty('--deck-height')
     }
-  }, [framing])
+  }, [])
   const members = selectedGroups.flat()
   const single = selectedGroups.length === 1
   const u = members[0],

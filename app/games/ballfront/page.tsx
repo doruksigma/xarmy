@@ -15,10 +15,8 @@ export default function BallfrontPage() {
     <section className={styles.stage} data-ballfront-stage="" aria-labelledby="ballfront-title">
       <h1 className="sr-only" id="ballfront-title">{title}</h1>
       <p className="sr-only" id="ballfront-controls">
-        Karakteri WASD veya hareket koluyla yürüt. Sağ fare tuşunu basılı
-        tutup sürükleyerek etrafa bak. Shift ile koş, boşlukla zıpla.
-        M ile taktik haritayı aç veya karaktere dön.
-        Haritayı sağ fare tuşuyla veya dokunarak sürükle. Birliğini seç ve
+        Haritayı sağ fare tuşuyla veya tek parmakla sürükle.
+        Fare tekerleğiyle ya da iki parmakla yakınlaştır. Birliğini seç ve
         hareket edeceği yere dokun. Sarı oklar yürüyüş rotasını gösterir.
         Seçim yokken toprağa dokunarak diplomasiyi aç. Mobilde yatay oyna. Tam ekran düğmesi
         oyun çubuğunda ve ana menüde bulunur.
