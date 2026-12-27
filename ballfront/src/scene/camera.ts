@@ -311,14 +311,14 @@ export function bindControls(
 }
 
 // Leave no held keys or pending tap after a rotation or tab switch.
-export function resetOnInterrupt(reset: () => void, signal: AbortSignal) {
+export function resetOnInterrupt(reset: () => void, signal: AbortSignal, layout = reset) {
   window.addEventListener('blur', reset, { signal })
   window.addEventListener('orientationchange', reset, { signal })
-  window.addEventListener('resize', reset, { signal })
+  window.addEventListener('resize', layout, { signal })
   // The iframe can stay 844×390 when its parent stops rotating it.
   const page = window.frameElement?.ownerDocument
   page?.defaultView?.matchMedia('(orientation: portrait)').addEventListener?.('change', reset, { signal })
-  page?.addEventListener('fullscreenchange', reset, { signal })
+  page?.addEventListener('fullscreenchange', layout, { signal })
   window.screen.orientation?.addEventListener?.('change', reset, { signal })
   document.addEventListener('visibilitychange', reset, { signal })
 }

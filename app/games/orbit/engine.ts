@@ -20,6 +20,12 @@ const keys = [
   "ArrowLeft",
   "ArrowRight",
 ];
+function keyCode(e: KeyboardEvent) {
+  return (!e.code || e.code === "Unidentified") && /^[wasd]$/i.test(e.key)
+    ? "Key" + e.key.toUpperCase()
+    : e.code;
+}
+
 export class Engine {
   readonly world: Universe;
   private readonly audio = new FlightAudio();
@@ -68,7 +74,7 @@ export class Engine {
       options,
     );
     window.addEventListener("keydown", this.press, options);
-    window.addEventListener("keyup", (e) => this.keys.delete(e.code), options);
+    window.addEventListener("keyup", (e) => this.keys.delete(keyCode(e)), options);
     root.addEventListener("pointerdown", this.down, options);
     root.addEventListener("pointermove", this.move, options);
     root.addEventListener("pointerup", this.release, options);
@@ -94,13 +100,18 @@ export class Engine {
     this.audio.engine(0, false);
   };
   private press = (e: KeyboardEvent) => {
-    if (!this.flight || this.paused || !keys.includes(e.code)) return;
+    const code = keyCode(e);
+    if (!this.flight || this.paused || !keys.includes(code) || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
+    if (e.repeat && (!/^Key[WASD]$/.test(code) || document.hidden || !document.hasFocus())) return;
+    this.keys.add(code);
     if (e.repeat) return;
-    this.keys.add(e.code);
-    if (e.code === "KeyQ") this.flight.pulse();
-    if (e.code === "KeyE") this.flight.lock();
-    if (e.code === "KeyR") this.flight.cycle();
+    // A fresh W press can leave an autopilot stop. Holding W still allows docking.
+    if (code === "KeyW" && this.flight.time > 0 && this.flight.distance < 110 && Math.abs(this.flight.speed) < 1)
+      this.flight.assist = false;
+    if (code === "KeyQ") this.flight.pulse();
+    if (code === "KeyE") this.flight.lock();
+    if (code === "KeyR") this.flight.cycle();
   };
   private down = (e: PointerEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>("[data-press]");

@@ -326,6 +326,12 @@ export function keyOwner(code: string, map?: View, walk?: Walk) {
   if (/^Shift(Left|Right)$|^Space$/.test(code)) return walk
 }
 
+function movementCode(e: KeyboardEvent) {
+  return (!e.code || e.code === 'Unidentified') && /^[wasd]$/i.test(e.key)
+    ? 'Key' + e.key.toUpperCase()
+    : e.code
+}
+
 export function bindMovement(map?: View, walk?: Walk, following?: () => boolean) {
   const controller = new AbortController()
   const { signal } = controller
@@ -346,12 +352,14 @@ export function bindMovement(map?: View, walk?: Walk, following?: () => boolean)
     'keydown',
     (e) => {
       if (e.defaultPrevented || editing(e.target) || e.ctrlKey || e.altKey || e.metaKey) return
-      const owner = keyOwner(e.code, following?.() ? undefined : map, walk)
+      const code = movementCode(e)
+      const owner = keyOwner(code, following?.() ? undefined : map, walk)
       if (!owner) return
       e.preventDefault()
-      if (e.repeat) return
-      if (e.code === 'Space' && walk) jump(walk)
-      owner.keys.add(e.code)
+      // Reacquire continuous movement after a panel or focus change, never repeat jumps.
+      if (e.repeat && (!/^Key[WASD]$/.test(code) || document.hidden || !document.hasFocus?.())) return
+      if (code === 'Space' && walk) jump(walk)
+      owner.keys.add(code)
     },
     { signal },
   )
@@ -360,12 +368,19 @@ export function bindMovement(map?: View, walk?: Walk, following?: () => boolean)
   window.addEventListener(
     'keyup',
     (e) => {
-      map?.keys.delete(e.code)
-      walk?.keys.delete(e.code)
+      const code = movementCode(e)
+      map?.keys.delete(code)
+      walk?.keys.delete(code)
     },
     { signal },
   )
-  resetOnInterrupt(reset, signal)
+  // Layout changes invalidate pointer coordinates, not physical keyboard state.
+  resetOnInterrupt(reset, signal, () => {
+    if (walk) {
+      walk.stick.x = walk.stick.y = 0
+      walk.sprint = false
+    }
+  })
   return () => {
     controller.abort()
     reset()

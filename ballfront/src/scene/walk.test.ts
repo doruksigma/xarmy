@@ -503,3 +503,32 @@ test('bare land taps select the projected province without setting the character
     off()
   })
 })
+
+test('WASD survives resize and recovers held keys on return without a second press', () => {
+  const win = Object.assign(new EventTarget(), { screen: {} })
+  let active = true
+  const doc = Object.assign(new EventTarget(), { hasFocus: () => active })
+  const previous = { window: globalThis.window, document: globalThis.document }
+  Object.assign(globalThis, { window: win, document: doc })
+  try {
+    const w = start()
+    const detach = bindMovement(viewState(), w)
+    const key = (type: string, repeat = false) =>
+      win.dispatchEvent(Object.assign(new Event(type), { key: 'w', code: 'Unidentified', repeat }))
+    key('keydown')
+    win.dispatchEvent(new Event('resize'))
+    assert.ok(w.keys.has('KeyW'))
+    active = false
+    win.dispatchEvent(new Event('blur'))
+    key('keydown', true)
+    assert.equal(w.keys.size, 0)
+    active = true
+    key('keydown', true)
+    assert.ok(w.keys.has('KeyW'))
+    key('keyup')
+    assert.equal(w.keys.size, 0)
+    detach()
+  } finally {
+    Object.assign(globalThis, previous)
+  }
+})
