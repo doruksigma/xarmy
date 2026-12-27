@@ -94,8 +94,8 @@ export function stepWalker(w: Walk, delta: number, map?: View) {
   const held = (code: string, alt?: string) => +(w.keys.has(code) || (!!alt && w.keys.has(alt)))
   const p = w.pose
   if (!map) updateOrbit(w, dt, (held('KeyQ') - held('KeyE')) * dt * 2.1)
-  const side = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft') + w.stick.x
-  const back = held('KeyS', 'ArrowDown') - held('KeyW', 'ArrowUp') + w.stick.y
+  const side = held('KeyD') - held('KeyA') + w.stick.x
+  const back = held('KeyS') - held('KeyW') + w.stick.y
   // The perspective orbit and strategic map can have different headings.
   const bearing = map?.angle ?? w.azimuth
   const sin = Math.sin(bearing),
@@ -120,14 +120,8 @@ export function stepWalker(w: Walk, delta: number, map?: View) {
       motion = Math.min(1, moved / (dt * WALK_SPEED))
     }
   }
-  // Follow only direct movement. A map drag, a pending tap or deliberate
-  // arrow-key pan takes priority so the ground cannot shift under an order.
-  if (
-    map &&
-    (distance || p.jump || w.vertical || w.recenter) &&
-    !map.drag &&
-    !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => map.keys.has(k))
-  ) {
+  // Keep the ground still under a pending selection or drag.
+  if (map && (distance || p.jump || w.vertical || w.recenter) && !map.drag) {
     if (w.recenter) map.tz = Math.max(map.tz, clamp(map.sh * 0.11, 32, 62))
     w.recenter = false
     // Project the feet above the army tray on short landscape screens.
@@ -318,11 +312,10 @@ export function bindWalk(
   }
 }
 
-// Give each key exactly one owner. In the country picker both sets of
-// movement keys pan. In a match WASD always belongs to the character.
+// Only the character receives movement keys. Map panning uses pointer drag.
 export function keyOwner(code: string, map?: View, walk?: Walk) {
-  if (/^Key[WASD]$/.test(code)) return walk ?? map
-  if (/^Key[QE]$|^Arrow(Up|Down|Left|Right)$/.test(code)) return map ?? walk
+  if (/^Key[WASD]$/.test(code)) return walk
+  if (/^Key[QE]$/.test(code)) return map ?? walk
   if (/^Shift(Left|Right)$|^Space$/.test(code)) return walk
 }
 
@@ -353,6 +346,10 @@ export function bindMovement(map?: View, walk?: Walk, following?: () => boolean)
     (e) => {
       if (e.defaultPrevented || editing(e.target) || e.ctrlKey || e.altKey || e.metaKey) return
       const code = movementCode(e)
+      if (/^Arrow(Up|Down|Left|Right)$/.test(code || e.key)) {
+        e.preventDefault()
+        return
+      }
       const owner = keyOwner(code, following?.() ? undefined : map, walk)
       if (!owner) return
       e.preventDefault()

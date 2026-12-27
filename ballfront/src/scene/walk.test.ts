@@ -40,7 +40,7 @@ test('walking follows the direction of the orbit and diagonal speed is bounded',
 test('keyboard and touch movement agree across frame rates, including sprint', () => {
   const a = start(),
     b = start()
-  a.keys.add('ArrowLeft')
+  a.keys.add('KeyA')
   a.keys.add('ShiftRight')
   b.stick.x = -1
   b.sprint = true
@@ -90,17 +90,17 @@ test('perspective picking and follow stay aligned after changing aspect, zoom an
   }
 })
 
-test('WASD always controls the walker while map arrows and orbit remain independent', () => {
+test('WASD always controls the walker independently of camera rotation', () => {
   const w = start()
   const v = viewState()
   assert.equal(keyOwner('KeyW', v, w), w)
   assert.equal(keyOwner('ShiftRight', v, w), w)
   assert.equal(keyOwner('Space', v, w), w)
-  assert.equal(keyOwner('ArrowLeft', v, w), v)
+  assert.equal(keyOwner('ArrowLeft', v, w), undefined)
   assert.equal(keyOwner('KeyE', v, w), v)
-  assert.equal(keyOwner('ArrowRight', undefined, w), w)
+  assert.equal(keyOwner('ArrowRight', undefined, w), undefined)
   assert.equal(keyOwner('KeyQ', undefined, w), w)
-  assert.equal(keyOwner('KeyW', v), v)
+  assert.equal(keyOwner('KeyW', v), undefined)
   assert.equal(keyOwner('KeyV', v, w), undefined)
 })
 
@@ -126,11 +126,6 @@ test('map stick and keyboard share the current map heading and track only active
   assert.ok(w.pose.y < still.ty)
   assert.equal(v.ty, still.ty)
   v.drag = false
-  v.keys.add('ArrowLeft')
-  stepWalker(w, 1 / 30, v)
-  assert.equal(v.tx, still.tx)
-  assert.equal(v.ty, still.ty)
-  v.keys.clear()
   w.stick.x = 0
   stepWalker(w, 1 / 30, v)
   assert.equal(v.ty, still.ty)
@@ -160,8 +155,8 @@ test('orientation, page visibility, focus loss and unmount cancel held input and
       w.stick.x = 1
       w.sprint = true
       key('KeyD')
-      key('ArrowLeft')
-      assert.ok(w.keys.has('KeyD') && v.keys.has('ArrowLeft'))
+      key('KeyQ')
+      assert.ok(w.keys.has('KeyD') && v.keys.has('KeyQ'))
       target.dispatchEvent(new Event(name))
       key('KeyD', true)
       assert.equal(v.keys.size + w.keys.size, 0)
@@ -302,22 +297,25 @@ test('a walking joystick, one-finger orbit and pinch zoom are independent of ord
   })
 })
 
-test('a view switch keeps WASD held and keyup clears the original arrow-key owner', () => {
+test('arrow keys never move the character or pan the map, even while switching views', () => {
   inputHarness((win) => {
-    const w = start(),
-      map = viewState()
+    const w = start()
+    const map = viewState()
     let following = true
     const off = bindMovement(map, w, () => following)
-    const key = (type: string, code: string) => win.dispatchEvent(Object.assign(new Event(type), { code }))
+    const key = (type: string, code: string) =>
+      win.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { code }))
+    for (following of [true, false]) {
+      for (const code of ['ArrowUp', 'ArrowLeft', 'ArrowRight', 'ArrowDown']) {
+        assert.equal(key('keydown', code), false)
+        assert.equal(w.keys.size + map.keys.size, 0)
+        key('keyup', code)
+      }
+    }
     key('keydown', 'KeyW')
-    key('keydown', 'ArrowRight')
-    assert.ok(w.keys.has('KeyW') && w.keys.has('ArrowRight'))
-    following = false
-    key('keyup', 'ArrowRight')
-    key('keydown', 'ArrowLeft')
-    assert.ok(w.keys.has('KeyW') && !w.keys.has('ArrowRight') && map.keys.has('ArrowLeft'))
     following = true
-    key('keyup', 'ArrowLeft')
+    key('keydown', 'ArrowRight')
+    assert.deepEqual([...w.keys], ['KeyW'])
     key('keyup', 'KeyW')
     assert.equal(w.keys.size + map.keys.size, 0)
     off()

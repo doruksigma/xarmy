@@ -142,13 +142,7 @@ export function cameraTick(
       v.increment = props.zoom.key
       v.tz *= props.zoom.by
     }
-    const down = (k: string, q?: string) => +(v.keys.has(k) || (!!q && v.keys.has(q)))
-    const vx = down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft'),
-      vy = down('KeyS', 'ArrowDown') - down('KeyW', 'ArrowUp')
-    const speed = (Math.min(w, h) * 0.7 * dt) / v.zoom
-    v.az += (down('KeyE') - down('KeyQ')) * dt * 1.7
-    v.tx += speed * (vx * v.cos + vy * v.sin)
-    v.ty += speed * (vy * v.cos - vx * v.sin)
+    v.az += (Number(v.keys.has('KeyE')) - Number(v.keys.has('KeyQ'))) * dt * 1.7
     confine(v)
     const k = v.drag || reduceMotion() ? 1 : 1 - Math.exp(-dt * 14)
     v.x += (v.tx - v.x) * k

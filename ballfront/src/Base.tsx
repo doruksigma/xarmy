@@ -141,8 +141,8 @@ export function SettingsView() {
       </p>
       <p className="note">
         {t(
-          'M ile taktik haritayı açıp kapat. Haritayı sağ tuşla sürükle veya ok tuşlarıyla kaydır. Karakterini iki görünümde de yönetebilirsin.',
-          'Press M to toggle the tactical map. Right-drag or use the arrow keys to pan it. You can control your character in both views.',
+          'M ile taktik haritayı açıp kapat. Haritayı sağ fare tuşuyla sürükle. Karakterini iki görünümde de yönetebilirsin.',
+          'Press M to toggle the tactical map. Drag with the right mouse button to pan. You can control your character in both views.',
         )}
       </p>
     </>

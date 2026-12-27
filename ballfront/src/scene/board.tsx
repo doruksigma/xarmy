@@ -419,7 +419,8 @@ export function Board({
         (mode === 'play' && p?.visible === false && id !== country ? 2 : 0) |
         (hovered === r.id ? 4 : 0) |
         (mode === 'play' && selected === r.id ? 8 : 0) |
-        (layer === 'political' || layer === 'terrain' || mode !== 'play' ? 0 : 16)
+        // Keep country colors at every zoom unless the player explicitly selects terrain.
+        (layer === 'terrain' || mode === 'menu' ? 0 : 16)
       if (land.tints[r.id] === tint && land.flags[r.id] === flags) continue
       land.tints[r.id] = tint
       land.flags[r.id] = flags
