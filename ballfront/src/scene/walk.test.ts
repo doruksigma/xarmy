@@ -530,3 +530,48 @@ test('WASD survives resize and recovers held keys on return without a second pre
     Object.assign(globalThis, previous)
   }
 })
+
+test('a complete WASD tap between frames changes the actual position once, even on alternate layouts', () => {
+  inputHarness((win) => {
+    const w = start()
+    w.azimuth = 0
+    const off = bindMovement(viewState(), w, () => true)
+    for (const [code, key, keyCode, dx, dy] of [
+      ['KeyW', 'z', 0, 0, -1],
+      ['KeyQ', 'a', 0, -1, 0],
+      ['Unidentified', 'S', 0, 0, 1],
+      ['', '', 68, 1, 0],
+    ] as const) {
+      const before = { ...w.pose }
+      for (const type of ['keydown', 'keyup']) {
+        win.dispatchEvent(Object.assign(new Event(type), { code, key, keyCode }))
+      }
+      stepWalker(w, 1 / 60)
+      assert.equal(Math.sign(w.pose.x - before.x), dx)
+      assert.equal(Math.sign(w.pose.y - before.y), dy)
+      const after = { ...w.pose }
+      stepWalker(w, 1 / 60)
+      assert.equal(dist(w.pose, after), 0)
+    }
+    off()
+  })
+})
+
+test('interrupts discard queued taps and holding W keeps moving without keyboard repeat events', () => {
+  inputHarness((win) => {
+    const w = start()
+    const off = bindMovement(viewState(), w, () => true)
+    const key = (type: string) => win.dispatchEvent(Object.assign(new Event(type), { code: 'KeyW' }))
+    const before = { ...w.pose }
+    key('keydown')
+    key('keyup')
+    win.dispatchEvent(new Event('blur'))
+    stepWalker(w, 1 / 60)
+    assert.equal(dist(before, w.pose), 0)
+    key('keydown')
+    for (let frame = 0; frame < 60; frame++) stepWalker(w, 1 / 60)
+    assert.ok(Math.abs(dist(before, w.pose) - WALK_SPEED) < 0.00001)
+    key('keyup')
+    off()
+  })
+})

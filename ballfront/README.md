@@ -140,6 +140,7 @@ node tools/fronts-browser.mjs
 node tools/academy.mjs
 node tools/thrace-browser.mjs
 node tools/site-browser.mjs
+node tools/keyboard.mjs
 node tools/history-browser.mjs
 node tools/operations-browser.mjs
 node tools/local-saves.mjs

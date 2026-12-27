@@ -3,6 +3,7 @@ import { height, regions, width } from '../atlas'
 import type { Point } from '../contract'
 import { GROUND, resetOnInterrupt, type View } from './camera'
 import { groundRegion, spawnWalker, walkStep } from './walkground'
+import { Drive, movementCode } from './drive'
 import type { WalkerPose } from './WalkerModel'
 
 export const WALKER_SIZE = 3.5
@@ -31,12 +32,14 @@ export function overWater(p: Point) {
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n))
 export function newWalk(capital: number) {
   const pose: WalkerPose = { ...spawnWalker(capital), yaw: 0, jump: 0, stride: 0, speed: 0, elevation: 0 }
+  const drive = new Drive()
   const city = regions[capital]
   if (pose.y <= city.y || Math.abs(pose.x - city.x) > 1)
     pose.yaw = Math.atan2(pose.x - city.x, pose.y - city.y)
   return {
     pose,
-    keys: new Set<string>(),
+    drive,
+    keys: drive.held,
     stick: { x: 0, y: 0 },
     sprint: false,
     deckHeight: 0,
@@ -52,7 +55,7 @@ export function newWalk(capital: number) {
 export type Walk = ReturnType<typeof newWalk>
 
 export function stopWalk(w: Walk) {
-  w.keys.clear()
+  w.drive.clear()
   w.stick.x = w.stick.y = w.pose.speed = 0
   w.sprint = false
   w.orbit = undefined
@@ -90,45 +93,38 @@ function updateOrbit(w: Walk, dt: number, keyboard: number) {
 }
 
 export function stepWalker(w: Walk, delta: number, map?: View) {
+  if (!(delta > 0)) return
   const dt = Math.min(0.1, delta)
-  const held = (code: string, alt?: string) => +(w.keys.has(code) || (!!alt && w.keys.has(alt)))
-  const p = w.pose
-  if (!map) updateOrbit(w, dt, (held('KeyQ') - held('KeyE')) * dt * 2.1)
-  const side = held('KeyD') - held('KeyA') + w.stick.x
-  const back = held('KeyS') - held('KeyW') + w.stick.y
-  // The perspective orbit and strategic map can have different headings.
+  const { pose: p, drive, keys } = w
+  if (!map) updateOrbit(w, dt, (Number(keys.has('KeyQ')) - Number(keys.has('KeyE'))) * dt * 2.1)
   const bearing = map?.angle ?? w.azimuth
-  const sin = Math.sin(bearing),
-    cos = Math.cos(bearing)
-  const dx = side * cos + back * sin,
-    dy = back * cos - side * sin
-  const distance = Math.hypot(dx, dy)
-  const speed = w.sprint || held('ShiftLeft', 'ShiftRight') ? RUN_SPEED : WALK_SPEED
-  const travel = dt * speed * Math.min(1, distance)
+  const moving = drive.sample(dt, w.stick, bearing)
   let motion = 0
-  if (travel > 0) {
-    const next = walkStep(p, (dx * travel) / distance, (dy * travel) / distance)
-    const x = next.x - p.x,
-      y = next.y - p.y
-    const moved = Math.hypot(x, y)
-    if (moved > 0.0001) {
-      const turn = Math.atan2(-x, -y) - p.yaw
-      p.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 19))
-      p.stride += moved * 0.82
+  if (moving) {
+    const run = w.sprint || keys.has('ShiftLeft') || keys.has('ShiftRight')
+    const speed = run ? RUN_SPEED : WALK_SPEED
+    const next = walkStep(p, drive.x * speed, drive.y * speed)
+    const dx = next.x - p.x
+    const dy = next.y - p.y
+    const moved = Math.hypot(dx, dy)
+    if (moved > 0) {
       p.x = next.x
       p.y = next.y
+      const turn = Math.atan2(-dx, -dy) - p.yaw
+      p.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 19))
+      p.stride += moved * 0.82
       motion = Math.min(1, moved / (dt * WALK_SPEED))
     }
   }
   // Keep the ground still under a pending selection or drag.
-  if (map && (distance || p.jump || w.vertical || w.recenter) && !map.drag) {
+  if (map && (moving || p.jump || w.vertical || w.recenter) && !map.drag) {
     if (w.recenter) map.tz = Math.max(map.tz, clamp(map.sh * 0.11, 32, 62))
     w.recenter = false
     // Project the feet above the army tray on short landscape screens.
     const clearance = clamp(w.deckHeight + 28 - map.sh / 2, 0, Math.max(0, map.sh / 2 - 92))
     const rise = (p.elevation * map.lift - clearance / map.tz) / map.elevation
-    map.tx = p.x - rise * sin
-    map.ty = p.y - rise * cos
+    map.tx = p.x - rise * Math.sin(bearing)
+    map.ty = p.y - rise * Math.cos(bearing)
   }
   p.speed += (motion - p.speed) * (1 - Math.exp(-dt * 17))
   if (w.vertical || p.jump) {
@@ -319,59 +315,64 @@ export function keyOwner(code: string, map?: View, walk?: Walk) {
   if (/^Shift(Left|Right)$|^Space$/.test(code)) return walk
 }
 
-function movementCode(e: KeyboardEvent) {
-  return (!e.code || e.code === 'Unidentified') && /^[wasd]$/i.test(e.key)
-    ? 'Key' + e.key.toUpperCase()
-    : e.code
-}
-
-export function bindMovement(map?: View, walk?: Walk, following?: () => boolean) {
+export function bindMovement(map?: View, walk?: Walk, following?: () => boolean, canvas?: HTMLCanvasElement) {
   const controller = new AbortController()
   const { signal } = controller
+  const capture = { capture: true, signal }
   const reset = () => {
     map?.keys.clear()
     if (walk) stopWalk(walk)
   }
   const editing = (target: EventTarget | null) =>
-    (target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true],[aria-modal=true]')
-  window.addEventListener(
-    'focusin',
-    (e) => {
-      if (editing(e.target)) reset()
-    },
-    { signal },
-  )
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      if (e.defaultPrevented || editing(e.target) || e.ctrlKey || e.altKey || e.metaKey) return
-      const code = movementCode(e)
-      if (/^Arrow(Up|Down|Left|Right)$/.test(code || e.key)) {
-        e.preventDefault()
-        return
-      }
-      const owner = keyOwner(code, following?.() ? undefined : map, walk)
-      if (!owner) return
+    (target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable=false]),[aria-modal=true]')
+  const down = (e: KeyboardEvent) => {
+    if (editing(e.target) || document.hidden || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return
+    const code = movementCode(e)
+    if (code === 'Arrow') {
       e.preventDefault()
-      // Reacquire continuous movement after a panel or focus change, never repeat jumps.
-      if (e.repeat && (!/^Key[WASD]$/.test(code) || document.hidden || !document.hasFocus?.())) return
-      if (code === 'Space' && walk) jump(walk)
-      owner.keys.add(code)
-    },
-    { signal },
-  )
-  // A camera switch can happen while a key is held. Release the original
-  // owner too, without cancelling WASD when switching to the map.
-  window.addEventListener(
-    'keyup',
-    (e) => {
+      return
+    }
+    const owner = keyOwner(code, following?.() ? undefined : map, walk)
+    if (!owner) return
+    const movement = /^Key[WASD]$/.test(code)
+    if (e.defaultPrevented && !movement) return
+    e.preventDefault()
+    if (movement) e.stopPropagation()
+    if (e.repeat && (!movement || !document.hasFocus?.())) return
+    if (walk && owner === walk) {
+      if (code === 'Space' && !walk.keys.has(code)) jump(walk)
+      walk.drive.press(code, e.timeStamp)
+    } else owner.keys.add(code)
+  }
+  const up = (e: KeyboardEvent) => {
+    const code = movementCode(e)
+    map?.keys.delete(code)
+    walk?.drive.release(code, e.timeStamp)
+  }
+  window.addEventListener('keydown', down, capture)
+  window.addEventListener('keyup', up, capture)
+  window.addEventListener('focusin', (e) => {
+    if (editing(e.target)) reset()
+  }, capture)
+
+  // In the site iframe a full-screen change or removing a focused button can
+  // leave keyboard focus on the host body. Reclaim only a game movement key.
+  const frame = window.frameElement
+  const page = frame?.ownerDocument
+  if (walk && canvas && frame?.closest('[data-ballfront-stage]') && page?.defaultView) {
+    const host = page.defaultView
+    host.addEventListener('keydown', (e) => {
+      if (e.target !== page.body && e.target !== page.documentElement && e.target !== frame) return
+      if (e.metaKey || e.altKey || e.ctrlKey || e.isComposing || document.hidden) return
       const code = movementCode(e)
-      map?.keys.delete(code)
-      walk?.keys.delete(code)
-    },
-    { signal },
-  )
-  // Layout changes invalidate pointer coordinates, not physical keyboard state.
+      if (code === 'Arrow') return e.preventDefault()
+      if (!/^Key[WASD]$/.test(code) || editing(document.activeElement)) return
+      canvas.focus({ preventScroll: true })
+      down(e)
+    }, capture)
+    host.addEventListener('keyup', up, capture)
+    host.addEventListener('blur', reset, { signal })
+  }
   resetOnInterrupt(reset, signal, () => {
     if (walk) {
       walk.stick.x = walk.stick.y = 0

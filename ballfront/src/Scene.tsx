@@ -74,8 +74,8 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
   hot.current = { props, frontier }
   useEffect(() => {
     if (props.mode === 'menu' || blocked) return
-    return bindMovement(view, walker, () => !!hot.current.props.walking)
-  }, [props.mode, view, walker, blocked])
+    return bindMovement(view, walker, () => !!hot.current.props.walking, canvas)
+  }, [props.mode, view, walker, blocked, canvas])
   useEffect(() => {
     if (props.mode === 'menu' || blocked) return
     hits.current.length = 0
