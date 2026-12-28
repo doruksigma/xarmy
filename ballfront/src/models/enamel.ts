@@ -95,7 +95,9 @@ export function enamel(material: MeshStandardMaterial) {
             outgoingLight *= (1. - .59*visor) * (1. - .44*recess);
             outgoingLight *= mix(vec3(.36,.36,.54),vec3(1.),smoothstep(-.434,-.16,vMini.y));
           #else
-            outgoingLight *= mix(vec3(.31,.34,.42),vec3(1.),smoothstep(.034,.335,vMini.y));
+            if (vHull > .15 && vHull < .5) {
+              outgoingLight *= mix(vec3(.65,.66,.74),vec3(1.),smoothstep(-.44,-.20,vMini.y));
+            } else outgoingLight *= mix(vec3(.31,.34,.42),vec3(1.),smoothstep(.034,.335,vMini.y));
             if(vHull > .5) {
               // Sun occlusion from the turret and the track guards. Bound to
               // hull coordinates so the miniature never drags a shadow trail.

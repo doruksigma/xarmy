@@ -31,6 +31,7 @@ for (const op of operations) {
       [op.base, op.target, op.reserve],
     )
     const own = g.units.filter((u) => u.owner === country && landBall(u))
+    const initial = g.units.filter((u) => u.owner === enemy).length
     assert.equal(own.length, 10)
     assert.ok(own.every((u) => u.region === m.base))
     assert.equal(g.units.filter((u) => u.owner === enemy && landBall(u)).length, 10)
@@ -54,7 +55,9 @@ for (const op of operations) {
     assert.ok(command(g, country, { type: 'diplomacy', action: 'peace', target: enemy }))
     if (op.kind === 'take') assert.equal(deploy('attack'), null)
     const prepared = g.countries[enemy].stats.produced
-    assert.ok(prepared > 10)
+    const room = Math.floor(g.provinces.filter((p) => p.owner === enemy).length / 20) - initial
+    assert.ok(prepared > 0 && prepared <= room)
+    if (prepared < room) assert.equal(affordableBatch(g.countries[enemy], 'infantry'), 0)
     for (let i = 0; i < op.duration * 10 + 1 && !g.winners; i++) {
       if (i % (config.day * 10) === 0) {
         let qty = affordableBatch(g.countries[country], 'infantry')
@@ -87,7 +90,10 @@ test('a single opening order no longer holds Kars against sustained, paid waves'
   const g = start(op)
   const { country, enemy } = op
   const own = g.units.filter((u) => u.owner === country && landBall(u))
-  assert.equal(command(g, country, { type: 'balls', ids: columnIds([own]), order: 'guard', border: enemy }), null)
+  assert.equal(
+    command(g, country, { type: 'balls', ids: columnIds([own]), order: 'guard', border: enemy }),
+    null,
+  )
   step(g, op.prep)
   const firstNewId = g.nextId
   step(g, config.day)

@@ -1,10 +1,10 @@
 import { timeline } from './calendar'
 import { nation, countriesFor, regions } from './atlas'
 import { aiProfiles as profiles, config, stats } from './balance'
-import { land, skills, techs } from './contract'
+import { skills, techs } from './contract'
 import type { Building, Command, Game, Kind, Region, Unit } from './contract'
 import { allied, atWar, blocked, opponents } from './diplomacy'
-import { affordableBatch } from './recruit'
+import { affordableBatch, botSlots, isSoldier } from './recruit'
 import { maxBatch, researchCost } from './economy'
 import { aiNavy } from './navy'
 import { sight } from './vision'
@@ -12,7 +12,7 @@ import { releaseForAI } from './garrison'
 import { dist, reachable } from './ground-routes'
 
 type Action = (cmd: Command) => string | null
-const isGround = (u: Unit) => !u.embarked && (land as readonly Kind[]).includes(u.kind)
+const isGround = (u: Unit) => !u.embarked && isSoldier(u.kind)
 const strength = (u: Unit) => ((stats[u.kind].attack * u.hp) / stats[u.kind].hp) * (0.3 + 0.007 * u.morale)
 
 // Cache geography only. Re-read sovereignty and visible defenders at planning
@@ -44,9 +44,15 @@ function inspect(g: Game, id: string) {
   const enemyPower = new Map<string, number>(),
     strengthByProvince = new Map<number, number>()
   const forces: Unit[] = []
+  let deployed = 0,
+    support = 0
   for (const u of g.units) {
+    if (u.hp <= 0) continue
     if (u.owner === id) {
-      if (isGround(u)) forces.push(u)
+      deployed++
+      if (isSoldier(u.kind)) {
+        if (!u.embarked) forces.push(u)
+      } else support++
     } else if (canSee(u) && !allies.has(u.owner)) {
       const value = strength(u)
       strengthByProvince.set(u.region, (strengthByProvince.get(u.region) ?? 0) + value)
@@ -56,7 +62,7 @@ function inspect(g: Game, id: string) {
   const territory = new Map<string, number>()
   for (const r of regions) {
     const owner = g.provinces[r.id].owner
-    if (!owner) continue
+    if (!owner || r.terrain === 'sea') continue
     territory.set(owner, (territory.get(owner) ?? 0) + 1)
     if (owner === id) {
       home.push(r)
@@ -87,7 +93,7 @@ function inspect(g: Game, id: string) {
       }
     }
   const power = forces.reduce((sum, u) => sum + strength(u), 0)
-  return { territory, home, forces, peers, coast, enemyPower, strengthByProvince, power }
+  return { territory, home, forces, deployed, support, peers, coast, enemyPower, strengthByProvince, power }
 }
 type Intel = ReturnType<typeof inspect>
 
@@ -204,9 +210,10 @@ function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
     if (!province.attacker && !province.build[building]) fortify(job.region, building)
   }
   if (!site('barracks')) fortify(center.id, 'barracks')
-  // Fund the infantry line first. Spend surplus on equipment, technology
-  // and support, never reserve a fixed share of the army for future turns.
-  const surplus = () => c.money - Math.floor(c.people / stats.infantry.people) * stats.infantry.cost
+  const slots = botSlots(c, home.length, intel.deployed, intel.support)
+  // Stop reserving cash for infantry once the quota has been filled.
+  const surplus = () =>
+    slots.free ? c.money - Math.floor(c.people / stats.infantry.people) * stats.infantry.cost : c.money
   const opening = g.elapsed <= profile.period + 0.2
   if (!opening && surplus() >= 300 && (!site('factory') || round % 8 === 1)) {
     fortify(
@@ -223,27 +230,36 @@ function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
     const key = secure.find((r) => r.city && r.neighbors.some((n) => atWar(g, id, g.provinces[n].owner)))
     if (key) fortify(key.id, 'fort')
   }
+  if (!slots.free) return
   const produce = (kind: Kind, count: number) => {
-    const qty = Math.min(count, affordableBatch(c, kind))
+    const ground = isSoldier(kind)
+    const qty = Math.min(count, slots.free, ground ? Infinity : slots.support, affordableBatch(c, kind))
     if (!qty || (stats[kind].duration && c.queue.length >= profile.queue)) return false
     const building = stats[kind].building
     let place = site(building)
     if (!place && building !== 'port' && !fortify(center.id, building)) place = center
-    return !!place && act({ type: 'produce', region: place.id, kind, qty }) === null
+    if (!place || act({ type: 'produce', region: place.id, kind, qty }) !== null) return false
+    slots.free -= qty
+    if (!ground) slots.support -= qty
+    return true
   }
-  if (!opening && forces.length >= config.capacity && surplus() >= 450) {
+  // Reserve at most one available place for a support order before the
+  // instant ground batches fill this turn. Never strand a place if it fails.
+  if (slots.support && forces.length >= config.capacity) {
     const support = (['fighter', 'bomber', 'destroyer', 'submarine'] as const)[round % 4]
-    if (surplus() >= stats[support].cost) produce(support, 1)
+    const reserved = Math.min(maxBatch, slots.free - 1) * stats.infantry.cost
+    if (c.money >= reserved + stats[support].cost) produce(support, 1)
   }
 
+  if (!slots.free) return
   // Tanks use half the manpower of infantry. On a cash-rich, manpower-poor
   // turn they actually increase the number of troops we can field.
   const armor = forces.filter((u) => u.kind === 'tank' || u.kind === 'heavy').length
   const guns = forces.filter((u) => u.kind === 'artillery').length
   if (guns * 10 < forces.length && surplus() >= 265) produce('artillery', 1)
   if (!opening && armor * 6 < forces.length && surplus() >= 610 && round % 3 === 0) produce('heavy', 1)
-  // Limit work per planning tick on a large inherited treasury, not total strength.
-  for (let batch = 0; batch < 8; batch++) {
+  // Bound work per planning tick even with a large inherited treasury.
+  for (let batch = 0; batch < 8 && slots.free; batch++) {
     const tanks = Math.floor(surplus() / (stats.tank.cost - stats.infantry.cost / 2))
     if (tanks > 0 && produce('tank', tanks)) continue
     if (!opening && round % 3 === 1 && surplus() >= 80 && produce('motor', Math.floor(surplus() / 80)))
@@ -447,6 +463,16 @@ function deploy(g: Game, id: string, intel: Intel, round: number, act: Action) {
 
 // Stagger countries over the full interval so a busy room never asks every
 // general to plan on one tick. The schedule is reproducible from game time.
+// Socket.IO detects a dropped connection immediately. Leave the old
+// orders running during a short reconnect, before a bot can regroup them.
+// The Next transport already grants 15 seconds through its heartbeat.
+const handovers = new WeakMap<Game, Map<string, number>>()
+export function reserveOrders(g: Game, country: string) {
+  let deadlines = handovers.get(g)
+  if (!deadlines) handovers.set(g, (deadlines = new Map()))
+  deadlines.set(country, g.elapsed + 3)
+}
+
 export function aiStep(g: Game, dt: number, dispatch: (g: Game, id: string, cmd: Command) => string | null) {
   const period = profiles[g.difficulty].period
   const nations = countriesFor(g)
@@ -457,6 +483,11 @@ export function aiStep(g: Game, dt: number, dispatch: (g: Game, id: string, cmd:
     const index = turn % nations.length
     const id = nations[index].id
     if (g.players[id] || g.countries[id].fallen) continue
+    const handover = handovers.get(g)
+    if (handover?.has(id)) {
+      if (g.elapsed < handover.get(id)!) continue
+      handover.delete(id)
+    }
     const round = Math.floor(turn / nations.length)
     const act: Action = (cmd) => dispatch(g, id, cmd)
     for (const pending of [...g.settlements])

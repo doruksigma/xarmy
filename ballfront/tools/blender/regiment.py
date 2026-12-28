@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from generate import export, require
 from recipes import sentry
+from figurines import fittings
 
 
 def crest(root, mat):
@@ -77,6 +78,7 @@ def main():
                 v.co = Vector((x*scale, y*scale, z-drop))
             obj.data.update()
     crest(root, shell.data.materials[0])
+    fittings(root)
     # The runtime uses planar sphere UVs. Omit unused default UV layers.
     for obj in root.children:
         for layer in list(obj.data.uv_layers):

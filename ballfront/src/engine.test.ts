@@ -332,7 +332,6 @@ test('an unoccupied seat spends real funds, assigns troops, initiates diplomacy 
     c = g.countries[tr]
   delete g.players[tr]
   const issued: Command[] = [],
-    opening = c.money,
     human = g.countries[de].money,
     income = g.countries[de].income
   const run = () =>
@@ -342,9 +341,12 @@ test('an unoccupied seat spends real funds, assigns troops, initiates diplomacy 
       if (!error) issued.push(cmd)
       return error
     })
+  let available = c.money
   for (let i = 0; i < 600; i++) {
     g.elapsed += 0.2
+    const before = c.money
     stepEconomy(g, 0.2)
+    available += c.money - before
     run()
   }
   for (const type of ['produce', 'build', 'research', 'reinforce', 'order', 'diplomacy'])
@@ -352,7 +354,7 @@ test('an unoccupied seat spends real funds, assigns troops, initiates diplomacy 
       issued.some((c) => c.type === type),
       type,
     )
-  assert.ok(c.money < opening && c.money >= 0)
+  assert.ok(c.money < available && c.money >= 0)
   assert.equal(g.countries[de].money, human + income * 12)
   assert.ok(g.commanders.every((c) => g.units.filter((u) => u.commander === c.id).length <= config.capacity))
   g.players[tr] = 'test'

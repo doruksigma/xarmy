@@ -186,10 +186,11 @@ export function setPath(entity: Entity, path: number[], point: Point) {
 
 /** Use a shared edge, not a line through unrelated polygons, and distribute
  * columns across the opening. A bridge without a shared edge has one lane. */
+const lanes = 11
 export function gateway(entity: Entity, from: number, to: number): Point {
   const edge = crossings(from, to)[0]
   if (!edge) return ferry(from, to)[1]
-  return mix(edge.a, edge.b, 0.08 + ((entity.id * 7) % 11) * 0.084)
+  return mix(edge.a, edge.b, 0.08 + ((entity.id * 7) % lanes) * 0.084)
 }
 
 // Build a navigation mesh only for provinces actually traversed. The dual
@@ -346,6 +347,30 @@ function ferry(a: number, b: number) {
 type Step = Point & { into?: number }
 type Track = Point & { path: number[]; region: number; tx?: number; ty?: number; steps: Step[] }
 const tracks = new WeakMap<Entity, Track>()
+
+// A site poll rehydrates all entities. Between two ordinary land crossings
+// only the two edges and the formation lane determine the bends. Keep two
+// bounded generations of this static geometry, never orders or live positions.
+let segments = new Map<number, Step[]>()
+let older = new Map<number, Step[]>()
+function traverse(e: Entity, prev: number, from: number, to: number, start: Point) {
+  const key = ((prev * regions.length + from) * regions.length + to) * lanes + (e.id % lanes)
+  const known = segments.get(key)
+  if (known) return known
+  let leg = older.get(key)
+  if (!leg) {
+    const via = gateway(e, from, to)
+    leg = bends(regions[from], start, via)
+    leg.push({ ...via, into: to })
+  }
+  if (segments.size >= 8192) {
+    older = segments
+    segments = new Map()
+  }
+  segments.set(key, leg)
+  return leg
+}
+
 function itinerary(e: Entity) {
   const old = tracks.get(e)
   if (
@@ -359,23 +384,31 @@ function itinerary(e: Entity) {
   )
     return old
   const steps: Step[] = []
-  let from = e.region,
+  let previous = -1,
+    from = e.region,
     p: Point = e
   for (const to of e.path) {
-    let via: Point
     if (crossings(from, to).length) {
-      via = gateway(e, from, to)
-      steps.push(...bends(regions[from], p, via))
+      if (previous >= 0) {
+        const leg = traverse(e, previous, from, to, p)
+        steps.push(...leg)
+        p = leg[leg.length - 1]
+      } else {
+        const via = gateway(e, from, to)
+        steps.push(...bends(regions[from], p, via), { ...via, into: to })
+        p = via
+      }
+      previous = from
     } else {
       const [start, finish] = ferry(from, to)
       // Rehydrating halfway across a strait must not send the boat back.
       if (dist(p, start) + dist(p, finish) > dist(start, finish) + epsilon)
         steps.push(...bends(regions[from], p, start), start)
-      via = finish
+      steps.push({ ...finish, into: to })
+      p = finish
+      previous = -1
     }
-    steps.push({ ...via, into: to })
     from = to
-    p = via
   }
   if (e.tx !== undefined && e.ty !== undefined) {
     const target = { x: e.tx, y: e.ty }

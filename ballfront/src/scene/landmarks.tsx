@@ -22,6 +22,7 @@ import {
 import { facade, belfry, airstrip, foundry, harbour, encampment, pillbox, crossing } from './hamlets'
 import { summit, spruce, broadleaf, project, weathering } from './woodland'
 import { regions, rivers, regionWeight } from '../atlas'
+import { townStyle, useArchitecture, type Architecture, type Miniature } from './architecture'
 import { instanceVisibility } from './culling'
 import type { Game, Point, Region } from '../contract'
 import { GROUND } from './camera'
@@ -56,9 +57,9 @@ const shape = {
   roof: () => new ConeGeometry(0.707, 1, 4).rotateY(Math.PI / 4),
   foliage: broadleaf,
 }
-type Form = keyof typeof shape
+type Form = keyof typeof shape | Miniature
 type Item = { x: number; y: number; z: number; w: number; h: number; d: number; c: string; yaw: number }
-function kit() {
+function kit(assets?: Architecture) {
   // Keep batches local so a close view does not submit every tree in Europe.
   const data = new Map<Form, Map<number, Item[]>>()
   function part(
@@ -89,7 +90,10 @@ function kit() {
       point = new Vector3()
     const batches: ReturnType<typeof instanceVisibility>[] = []
     for (const [name, buckets] of data) {
-      const geometry = shape[name]()
+      // Each batch owns its GPU buffers. Rebuilding a captured city's
+      // facilities must never dispose the shared source or another batch.
+      const geometry =
+        name in shape ? shape[name as keyof typeof shape]() : assets![name as Miniature].clone()
       if (name !== 'shade') project(geometry)
       const material =
         name === 'shade'
@@ -140,9 +144,10 @@ function free({ group }: { group: Group }) {
     }
 }
 
-function decorate(quality: number) {
-  const main = kit(),
-    fine = kit(),
+function decorate(quality: number, assets?: Architecture) {
+  const main = kit(assets),
+    distant = kit(),
+    fine = kit(assets),
     hi = quality > 0
   let seed = 87239
   const rand = () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -168,9 +173,9 @@ function decorate(quality: number) {
           w = h * (1.19 + 0.51 * rand())
         k.shade(x, z, w * 1.1)
         k.part(
-          h > 0.72 ? 'snow' : 'peak',
+          assets ? (h > 0.72 ? 'Glacier' : 'Foothills') : h > 0.72 ? 'snow' : 'peak',
           x,
-          h * 0.5,
+          assets ? 0 : h * 0.5,
           z,
           w,
           h,
@@ -183,8 +188,24 @@ function decorate(quality: number) {
           w = h * (0.56 + 0.14 * rand())
         const tone = rand() > 0.6 ? '#42633e' : rand() > 0.5 ? '#284938' : '#698039'
         k.shade(x, z, w * 1.47)
+        const pine = forest || rand() > 0.45
+        if (assets) {
+          const width = w * (pine ? 1.12 : 1.39)
+          k.part(
+            pine ? 'Fir' : 'Orchard',
+            x,
+            0,
+            z,
+            width,
+            h,
+            width,
+            tone === '#42633e' ? '#ffefd7' : tone === '#284938' ? '#c1cccf' : '#ffffff',
+            yaw,
+          )
+          continue
+        }
         k.part('cube', x, h * 0.17, z, w * 0.144, h * 0.34, w * 0.144, '#57422f')
-        if (forest || rand() > 0.45) {
+        if (pine) {
           k.part('pine', x, h * 0.631, z, w, h * 0.947, w, tone, yaw)
         } else k.part('foliage', x, h * 0.62, z, w * 1.25, h * 0.77, w * 1.25, tone, yaw)
       }
@@ -192,22 +213,48 @@ function decorate(quality: number) {
     if (!r.city && !r.capital) continue
     const x = r.x,
       z = r.y
-    const count = r.capital ? 7 : 3
-    main.shade(x, z, r.capital ? 1.01 : 0.62)
-    for (let i = 0; i < count; i++) {
-      const t = i * 2.38,
-        rad = Math.sqrt(i) * 0.24
-      const px = x + Math.cos(t) * rad,
-        pz = z + Math.sin(t) * rad
-      const h = (0.19 + rand() * 0.19) * (r.capital ? 1.25 : 0.86),
-        w = 0.15 + 0.09 * rand(),
-        c = rand() < 0.5 ? '#d8af81' : '#fff0d7'
-      const yaw = (rand() - 0.5) * 0.42
-      const k = i > 3 ? fine : main
-      k.part('cube', px, h * 0.5, pz, w, h, w, c, yaw)
-      k.part('roof', px, h + 0.061, pz, w * 1.14, 0.128, w * 1.14, rand() > 0.46 ? '#ad5136' : '#635951', yaw)
+    const { landmark, house } = townStyle(r)
+    main.shade(x, z, r.capital ? 1.01 : 0.65)
+    // Two staggered streets with a clear rear quarter for civic monuments.
+    // Keep the same footprint for both LODs to avoid a jump when zooming.
+    const plan = r.capital
+      ? [
+          [-0.252, 0.015],
+          [0.237, -0.076],
+          [0, -0.09],
+          [-0.153, 0.264],
+          [0.143, 0.224],
+        ]
+      : [
+          [-0.168, 0.083],
+          [0.125, 0.12],
+          [0.097, -0.148],
+        ]
+    const yaw = (rand() - 0.5) * 0.29
+    for (const [i, [dx, dz]] of plan.entries()) {
+      const px = x + dx,
+        pz = z + dz
+      const h = (0.273 + rand() * 0.13) * (r.capital ? 1.19 : 0.92)
+      const w = 0.207 + 0.033 * rand()
+      const c = rand() < 0.5 ? '#d8af81' : '#fff0d7'
+      const clay = (r.id + i) % 3 === 0
+      const coarse = assets ? distant : main
+      coarse.part('cube', px, h * 0.35, pz, w, h * 0.7, w, c, yaw)
+      coarse.part(
+        'roof',
+        px,
+        h * 0.85,
+        pz,
+        w * 1.12,
+        h * 0.3,
+        w * 1.12,
+        !clay && house === 'Mansard' ? '#485968' : '#ac5535',
+        yaw,
+      )
       if (hi) {
-        fine.part('facade', px, 0, pz, w, h, w, '#ffffff', yaw)
+        if (assets)
+          fine.part(clay ? 'Townhouse' : house, px, 0, pz, w, h, w, i % 2 ? '#fff2de' : '#ffffff', yaw)
+        else fine.part('facade', px, 0, pz, w, h * 0.7, w, '#ffffff', yaw)
         fine.shade(px, pz, w * 1.58)
       }
     }
@@ -221,13 +268,21 @@ function decorate(quality: number) {
         if (!contains(r, { x: px, y: pz })) continue
         const h = i === 1 ? 0.39 : 0.27
         fine.shade(px, pz, 0.21)
-        fine.part('cube', px, 0.055, pz, 0.035, 0.11, 0.035, '#633927')
-        fine.part('foliage', px, h / 2 + 0.061, pz, 0.153, h, 0.15, i === 1 ? '#397a4b' : '#659347')
+        if (assets) fine.part('Fir', px, 0, pz, 0.16, h, 0.165, i === 1 ? '#cee9d8' : '#ffffff', i)
+        else {
+          fine.part('cube', px, 0.055, pz, 0.035, 0.11, 0.035, '#633927')
+          fine.part('foliage', px, h / 2 + 0.061, pz, 0.153, h, 0.15, i === 1 ? '#397a4b' : '#659347')
+        }
       }
     }
-    if (r.capital) {
-      main.shade(x - 0.27, z - 0.21, 0.41)
-      main.part('belfry', x - 0.27, 0, z - 0.21, 0.196, 0.68, 0.196, '#ffffff')
+    if (landmark) {
+      const px = x - 0.304,
+        pz = z - 0.341
+      main.shade(px, pz, 0.48)
+      if (assets) {
+        const size = r.capital ? 0.831 : 0.698
+        main.part(landmark, px, 0, pz, size, size, size, '#ffffff', -0.14)
+      } else main.part('belfry', px, 0, pz, 0.196, 0.68, 0.196, '#ffffff')
     }
   }
   for (const line of rivers) {
@@ -235,10 +290,10 @@ function decorate(quality: number) {
       const p = line[i],
         q = line[i - 1],
         a = Math.atan2(q.x - p.x, q.y - p.y)
-      main.part('crossing', p.x, 0, p.y, 1, 1, 1, '#ffffff', a)
+      main.part(assets ? 'Viaduct' : 'crossing', p.x, 0, p.y, 1, 1, 1, '#ffffff', a)
     }
   }
-  return { main: main.done(), fine: fine.done() }
+  return { main: main.done(), distant: distant.done(), fine: fine.done() }
 }
 
 const eligible = regions.filter((r) => r.city || r.capital || r.port)
@@ -266,8 +321,8 @@ function facilityRows(game?: Game) {
     }
   return rows.join('/')
 }
-function facilities(key: string) {
-  const { part, shade, done } = kit()
+function facilities(key: string, assets?: Architecture) {
+  const { part, shade, done } = kit(assets)
   const chimneys: Point[] = []
   for (const row of key ? key.split('/') : []) {
     const [id, factory, barracks, armor, field, port, fort] = row.split(',').map(Number)
@@ -280,27 +335,27 @@ function facilities(key: string) {
         const pier = shoreline(r, water),
           a = Math.atan2(water.x - x, water.y - z)
         shade(pier.x, pier.y, 0.26)
-        part('harbour', pier.x, 0, pier.y, 1, 1, 1, '#ffffff', a)
+        part(assets ? 'Lighthouse' : 'harbour', pier.x, 0, pier.y, 1, 1, 1, '#ffffff', a)
       }
     }
     if (field) {
       shade(x + 0.78, z, 0.37)
-      part('airstrip', x + 0.57, 0, z, 1, 1, 1, '#ffffff')
+      part(assets ? 'Aerodrome' : 'airstrip', x + 0.57, 0, z, 1, 1, 1, '#ffffff')
     }
     if (factory || armor) {
       const w = 0.33 + 0.027 * (factory + armor)
       shade(x - 0.57, z + 0.15, w * 1.33)
-      part('foundry', x - 0.57, 0, z + 0.15, w, 1, 1, '#ffffff')
+      part(assets ? 'Ironworks' : 'foundry', x - 0.57, 0, z + 0.15, assets ? w / 0.4 : w, 1, 1, '#ffffff')
       chimneys.push({ x: x - 0.57 - 0.26 * w, y: z + 0.12 })
     }
     if (barracks) {
       shade(x + 0.24, z - 0.46, 0.36)
-      part('encampment', x + 0.24, 0, z - 0.46, 1, 1, 1, '#ffffff')
+      part(assets ? 'Barracks' : 'encampment', x + 0.24, 0, z - 0.46, 1, 1, 1, '#ffffff')
     }
     if (fort) {
       const h = 0.14 + 0.039 * fort
       shade(x, z + 0.52, 0.41)
-      part('pillbox', x, 0, z + 0.52, 1, h, 1, '#ffffff')
+      part(assets ? 'Bastion' : 'pillbox', x, 0, z + 0.52, 1, assets ? h / 0.24 : h, 1, '#ffffff')
     }
   }
   return { batch: done(), chimneys }
@@ -335,9 +390,10 @@ function vapour() {
 }
 
 export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
-  const scenery = useMemo(() => decorate(quality), [quality])
+  const assets = useArchitecture(quality > 0)
+  const scenery = useMemo(() => decorate(quality, assets), [quality, assets])
   const key = useMemo(() => facilityRows(game), [game?.provinces])
-  const buildings = useMemo(() => facilities(key), [key])
+  const buildings = useMemo(() => facilities(key, assets), [key, assets])
   const smoke = useMemo(() => {
     const mesh = new InstancedMesh(
       new PlaneGeometry(1, 1),
@@ -350,6 +406,7 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
   useEffect(
     () => () => {
       free(scenery.main)
+      free(scenery.distant)
       free(scenery.fine)
     },
     [scenery],
@@ -387,6 +444,8 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
       if (buildings.batch.group.visible) buildings.batch.clip(frustum)
       scenery.fine.group.visible = quality > 0 && zoom > 19
       if (scenery.fine.group.visible) scenery.fine.clip(frustum)
+      scenery.distant.group.visible = scenery.main.group.visible && !scenery.fine.group.visible
+      if (scenery.distant.group.visible) scenery.distant.clip(frustum)
     }
     smoke.visible = quality > 0 && zoom > 20
     if (!smoke.visible) return
@@ -412,6 +471,7 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
   return (
     <>
       <primitive object={scenery.main.group} />
+      <primitive object={scenery.distant.group} />
       <primitive object={scenery.fine.group} />
       <primitive object={buildings.batch.group} />
       <primitive object={smoke} />

@@ -54,7 +54,7 @@ export function menuComposition(v: View) {
   const aspect = v.sw / v.sh
   return {
     x: narrow ? 0.51 : 0.692,
-    y: narrow ? Math.min(0.303, 0.198 + aspect * 0.175) : 0.625,
+    y: narrow ? Math.min(0.342, 0.225 + aspect * 0.18) : 0.774,
     scale: Math.min(narrow ? 0.78 : 1.08, aspect / (narrow ? 1.06 : 1.42)),
   }
 }
@@ -114,7 +114,7 @@ export function cameraTick(
     const t = reduceMotion() ? 0 : clock
     const center = menuComposition(v)
     v.zoom = clamp(h / 22, 13, 97)
-    v.pitch = 0.628 + 0.018 * Math.cos(t * 0.11)
+    v.pitch = 0.312 + 0.008 * Math.cos(t * 0.11)
     v.angle = -0.14 + 0.12 * Math.sin(t * 0.12)
     v.sin = Math.sin(v.angle)
     v.cos = Math.cos(v.angle)

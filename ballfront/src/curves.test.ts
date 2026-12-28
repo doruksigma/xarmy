@@ -90,3 +90,30 @@ test('explicit ferry links remain traversable after a mid-crossing snapshot', ()
   }
   assert.ok(links > 0)
 })
+
+test('restored multi-province marches share only exact land crossings in the same lane', () => {
+  let tested = 0
+  for (const b of regions) {
+    if (!landAt(b.id)) continue
+    const neighbors = b.neighbors.filter((id) => crossings(b.id, id).length)
+    if (neighbors.length < 3) continue
+    const [a, c, d] = neighbors.map((id) => regions[id])
+    for (const id of [1, 2, 12, 23]) {
+      const from = id === 23 ? d : a
+      const e = { ...unit(from, c), id, path: [b.id, c.id] }
+      // Each one-edge march starts at an arbitrary point, bypassing the
+      // crossing cache. Compare the two independent legs to the full route.
+      const first = landWaypoints({ ...e, path: [b.id], tx: undefined, ty: undefined })
+      const gate = first[first.length - 1]
+      const second = landWaypoints({ ...e, x: gate.x, y: gate.y, region: b.id, path: [c.id] })
+      const expected = [...first, ...second]
+      const restored = structuredClone(e)
+      assert.deepEqual(landWaypoints(e), expected)
+      march(e, travelTime(e, 1) + 0.01, 1)
+      assert.deepEqual(landWaypoints(restored), expected)
+      assert.equal(e.region, c.id)
+    }
+    if (++tested === 80) break
+  }
+  assert.equal(tested, 80)
+})

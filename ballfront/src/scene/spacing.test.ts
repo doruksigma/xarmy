@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createGame } from '../engine'
 import { locate, viewState } from './camera'
-import { advancePose, poseFor, separate, visualStacks } from './spacing'
+import { advancePose, poseFor, samplePose, separate, visualStacks } from './spacing'
 import { nation, regions } from '../atlas'
 
 const g = createGame()
@@ -60,7 +60,11 @@ test('one, ten and twenty land troops share one size across zoom and detail leve
     const members = Array.from({ length: count }, (_, i) => ({ ...troops[i % 10], id: i + 1 }))
     const p = poseFor(members)
     const poses = new Map([[p.entity.id, p]])
-    for (const [zoom, diameter] of [[5, 9], [20, 22], [80, 68]]) {
+    for (const [zoom, diameter] of [
+      [5, 9],
+      [20, 22],
+      [80, 68],
+    ]) {
       view.zoom = zoom
       for (const models of [new Set<number>(), new Set(poses.keys())]) {
         separate(poses, view, models)
@@ -142,3 +146,79 @@ test('a stalled order cannot shake a soldier, and steps stop with actual movemen
   for (let i = 0; i < 120; i++) advancePose(p, 1 / 60, k)
   assert.equal(p.stride, end)
 })
+
+test('duplicate acknowledgements do not restart motion or change heading', () => {
+  const p = poseFor([troops[0]])
+  const dest = { ...p.entity, x: p.x + 1 }
+  samplePose(p, [dest], 0.5)
+  const start = p.x
+  for (let i = 1; i <= 30; i++) {
+    samplePose(p, [{ ...dest, hp: 90 }], 0.35)
+    advancePose(p, 1 / 60, 0.2)
+    assert.ok(Math.abs(p.x - (start + i / 30)) < 1e-6)
+    assert.equal(p.travelYaw, Math.PI / 2)
+  }
+  assert.equal(p.x, dest.x)
+})
+
+for (const fps of [30, 60]) {
+  test(`passing troops follow the march through cities and head-on traffic at ${fps} fps`, () => {
+    const dt = 1 / fps
+    for (const region of [site, regions.find((r) => !r.city && r.home === 'turkey')!])
+      for (const incoming of [false, true])
+        for (const count of [1, 4]) {
+          const v = {
+            ...viewState(),
+            sw: 844,
+            sh: 390,
+            x: region.x,
+            y: region.y,
+            zoom: 48,
+            lift: 0.6,
+            elevation: 0.8,
+          }
+          const make = (id: number, x: number, y: number) =>
+            poseFor([
+              {
+                ...troops[0],
+                id,
+                x: region.x + x,
+                y: region.y + y,
+                region: region.id,
+                separate: true,
+              },
+            ])
+          const lead = make(1, -2, 0)
+          const others = Array.from({ length: count }, (_, i) => make(i + 2, incoming ? 2 : 0, i * 0.12))
+          const poses = new Map([lead, ...others].map((p) => [p.entity.id, p]))
+          const models = new Set(poses.keys())
+          for (let i = 0; i < fps * 7; i++) {
+            if (i % (fps / 2) === 0 && i < fps * 4) {
+              const x = -2 + i / fps + 0.5
+              samplePose(lead, [{ ...lead.entity, x: region.x + x }], 0.5)
+              if (incoming) for (const p of others) samplePose(p, [{ ...p.entity, x: region.x - x }], 0.5)
+            }
+            const previous = [lead, ...others].map((p) => p.screen)
+            for (const p of poses.values()) advancePose(p, dt, 1 - Math.exp(-dt * 12))
+            separate(poses, v, models, dt)
+            if (i < fps / 2) continue
+            const distance = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+              Math.hypot(a.x - b.x, a.y - b.y)
+            if (i < fps * 4) {
+              assert.ok(lead.screen.x >= previous[0].x - 0.001, 'a passing marker never reverses the march')
+              assert.ok(distance(lead.screen, previous[0]) <= 255 * dt, 'no side-to-side teleport')
+              if (count === 1) assert.ok(distance(lead.screen, others[0].screen) > lead.radius * 1.7)
+            }
+            if (!incoming || i > fps * 6)
+              others.forEach((p, j) => {
+                assert.ok(distance(p.screen, previous[j + 1]) < 0.05, 'a stationary column remains steady')
+              })
+            const projected = locate(lead.render.x, lead.render.y, v, lead.height + lead.size * 0.42)
+            assert.ok(distance(projected, lead.screen) < 0.0001)
+          }
+          assert.equal(lead.x, region.x + 2)
+          assert.equal(lead.gait, 0)
+          assert.equal(lead.pass, 0)
+        }
+  })
+}

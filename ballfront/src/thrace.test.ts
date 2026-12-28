@@ -3,6 +3,7 @@ import test from 'node:test'
 import { nation, regions } from './atlas'
 import { landBall, stacks } from './balls-view'
 import { config, stats } from './balance'
+import { conquer } from './diplomacy'
 import { command, createGame, step } from './engine'
 import { claimGarrison } from './garrison'
 import { landAt, landPath } from './ground-routes'
@@ -47,10 +48,10 @@ test('real city positions, no duplicate army, launch over land under ordinary wa
   const c = g.countries[rival]
   const { money, people } = c
   step(g, 0.1)
-  const raised = Math.floor(people / stats.infantry.people)
-  assert.equal(c.stats.produced, raised)
-  assert.equal(c.money, money - raised * stats.infantry.cost)
-  assert.equal(c.people, people - raised * stats.infantry.people)
+  // Bulgaria starts above its nine-slot quota. Keep the opening roster and funds.
+  assert.equal(c.stats.produced, 0)
+  assert.equal(c.money, money)
+  assert.equal(c.people, people)
   step(g, 59.8)
   assert.equal(m.warAt, undefined)
   assert.deepEqual(g.wars, [])
@@ -63,6 +64,33 @@ test('real city positions, no duplicate army, launch over land under ordinary wa
   assert.ok(attackers.length && attackers.every((u) => u.path.every(landAt)))
   step(g, 8)
   assert.ok(attackers.some((u) => u.region !== m.burgaz && regions[u.region].home === player))
+})
+
+test('Bulgarian troops are replaced up to the live land cap after casualties', () => {
+  const g = start()
+  const c = g.countries[rival]
+  const lost = g.units.filter((u) => u.owner === rival && landBall(u)).slice(-6)
+  g.units = g.units.filter((u) => !lost.includes(u))
+  const before = c.money
+  step(g, 0.1)
+  assert.equal(c.stats.produced, 2)
+  assert.equal(c.money, before - 2 * stats.infantry.cost)
+  assert.equal(g.units.filter((u) => u.owner === rival).length, 9)
+})
+
+test('Thrace recomputes its production allowance when either side captures territory', () => {
+  const g = war()
+  const c = g.countries[rival]
+  const gains = regions.filter((r) => !r.city && r.home === player).slice(0, 87)
+  for (const r of gains) conquer(g, r.id, rival)
+  step(g, 0.1)
+  assert.equal(c.stats.produced, 1) // 193 + 87 = 280 provinces
+  for (const r of gains) conquer(g, r.id, player)
+  const lost = g.units.filter((u) => u.owner === rival && landBall(u)).slice(-6)
+  g.units = g.units.filter((u) => !lost.includes(u))
+  step(g, 0.1)
+  assert.equal(c.stats.produced, 2)
+  assert.equal(g.units.filter((u) => u.owner === rival).length, 9)
 })
 
 test('no orders loses, reinforcing the Bulgarian frontier holds for five minutes', () => {
@@ -81,16 +109,24 @@ test('no orders loses, reinforcing the Bulgarian frontier holds for five minutes
     for (let i = 0; i < 3600 && !g.winners; i++) {
       if (defend && i % (10 * config.day) === 0)
         assert.equal(
-          command(g, player, { type: 'produce', region: g.thrace!.istanbul, kind: 'infantry', qty: i ? 2 : 10 }),
+          command(g, player, {
+            type: 'produce',
+            region: g.thrace!.istanbul,
+            kind: 'infantry',
+            qty: i ? 2 : 10,
+          }),
           null,
         )
       step(g, 0.1)
     }
-    assert.ok(g.countries[rival].stats.produced > 18)
+    const alive = g.units.filter((u) => u.owner === rival).length
+    const limit = Math.floor(g.provinces.filter((p) => p.owner === rival).length / 20)
+    assert.ok(alive <= Math.max(13, limit))
     assert.equal(g.countries.greece.stats.produced, 0)
     assert.deepEqual(g.wars, [[rival, player]])
-    assert.ok(g.countries[rival].stats.lost > 0)
     if (defend) {
+      assert.ok(g.countries[rival].stats.lost > 0)
+      assert.ok(g.countries[rival].stats.produced > 0)
       assert.deepEqual(g.winners, [player])
       assert.ok(Math.abs(g.elapsed - 60 - defenseDuration) < 1e-6)
     } else {

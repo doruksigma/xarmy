@@ -52,6 +52,12 @@ Eski bir sefer açıldığında oyun kayıtlı haritayı otomatik olarak dönü�
 
 Oyun, ekranın yenileme hızını izler. Hedef 120 Hz destekli cihazlarda 120 FPS. Yoğun sahnelerde üç boyutlu görüntünün çözünürlüğü otomatik ayarlanır. Menü, yazılar ve dokunma alanları aynı ölçekte kalır. Uzaklaştığında küçük iç sınırlar sadeleşir. Eyalet ayrıntılarını görmek için haritaya yaklaş.
 
+## Görüntü ve hareket
+
+Askerler karşılaşınca aynı taraftan geçişlerini tamamlar. Oyun, birliklerin gerçek rotalarını değiştirmeden ekrandaki aralığı düzenler. Model, sayaç ve dokunma alanı birlikte hareket eder. Yinelenen sunucu onayları yürüyüş animasyonunu yeniden başlatmaz.
+
+Blender 3.6 ile hazırlanan komutan, sancak, piyade, dokuz araç, bölgesel mimari, bitki örtüsü ve dağların üretim adımları [Blender kılavuzunda](tools/blender/README.md) yer alır. Menüdeki Alp manzarası önceden işlenir. Bayrak, karakterler ve araçlar Three.js ile hareket eder. Uzakta ve düşük kalitede daha hafif modeller kullanılır.
+
 ## Otomatik hava desteği
 
 Hava kuvvetleri panelinde başlangıçta açık olan **Otomatik hava desteği** bütün üslerde geçerlidir. Kara birliklerin ateş açtığında menzildeki en yakın hazır bombardıman uçağı çatışmaya gider. Hedef bölgeye ulaştığında 12 saniye boyunca o bölgeye yapılan kara saldırılarının gücünü %20 artırır. Uçak birliklere doğrudan hasar vermez ve aynı bölgede birden fazla uçağın bonusları toplanmaz. **Yakın destek** emriyle önceden bölge seçebilirsin. Avcılar düşman uçaklarını önler veya bombardıman uçaklarına eşlik eder. Otomatik uçuşları kapatınca devam eden görevler tamamlanır. Fabrika ve havaalanı saldırılarını oyuncu yönetir.
@@ -60,7 +66,7 @@ Hava kuvvetleri panelinde başlangıçta açık olan **Otomatik hava desteği** 
 
 Sitede **Hızlı Oyun** için başlangıç zorluğu **Kolay**. Ülke seçiminde **Bot** listesinden kolay, normal veya zor seçip **Tek oyunculu** ile başla. Kayıtlı maçın ve çevrim içi odanın zorluğu korunur. Botlar üretimde başkente kara bağlantısı bulunan tesislere öncelik verir.
 
-Botlar tüm zorluklarda para, insan gücü ve petrol yettiğince birlik üretir. Barışta da üretirler. Yeni askerler aynı karar turunda önce ulaşabildikleri orduların boşluklarını doldurur, sonra en fazla onarlı gruplar hâlinde cepheye gider. İkmal kesilirse botlar koridor açmaya veya kaybettikleri başkenti geri almaya çalışır. Özel görevlerde düşman, mevcut hazırlık süresinde ve savaş sırasında kendi kaynaklarıyla takviye toplar. Tarafsız ülkeler göreve karışmaz.
+Bot başına üretim sınırı, kontrol ettiği kara eyaleti sayısının 20’ye bölümünün aşağı yuvarlanmış değeridir. Örneğin 390 eyalette sınır 19 birliktir. Denizde taşınanlar, uçaklar, gemiler ve sıradaki siparişler aynı toplamdan düşülür. Uçak ve gemiler birlikte bu kontenjanın en fazla altıda birini kullanabilir. Başlangıçta, ülke devrinde veya toprak kaybında sınırı aşan birlikler silinmez. Bot ancak kontenjan açıldığında tekrar sipariş verir. Bu kural insan oyuncuları sınırlamaz. Botlar kaynak ve kontenjan varsa barışta da üretirler. Yeni askerler aynı karar turunda önce ulaşabildikleri orduların boşluklarını doldurur, sonra en fazla onarlı gruplar hâlinde cepheye gider. İkmal kesilirse botlar koridor açmaya veya kaybettikleri başkenti geri almaya çalışır. Özel görevlerde düşman, mevcut hazırlık süresinde ve savaş sırasında kendi kaynaklarıyla takviye toplar. Tarafsız ülkeler göreve karışmaz.
 
 Botlar kolayda 16, normalde 10, zorda 6 oyun saniyesinde bir karar verir. İlk serbest savaş hazırlığı en erken sırasıyla 44, 26 ve 14 saniye sonra başlar. Gerekçe 60 saniye sürer. Farklı ülkeler aynı anda hazırlanabilir. Bot, yeni bir savaşı yalnızca kendisinden daha az kara bölgesi kontrol eden bir komşuya karşı başlatır. İlan öncesinde sınırı, toprak sayısını ve görünür savunmayı tekrar kontrol eder. Oyuncu istediği büyüklükte bir ülkeye savaş açabilir. Savunma, karşı saldırılar ve senaryoların zorunlu muharebeleri bu karşılaştırmadan bağımsızdır. Ayarlar `src/balance.ts` dosyasındadır.
 
@@ -94,6 +100,10 @@ Edirne düşer veya kara yolu kesilirse 45 oyun saniyesi içinde bağlantıyı g
 
 ### Çevrim içi odalar
 
+Next sunucusu aynı odada 8 milisaniye içinde gelen durum sorgularını tek işlemde hesaplar. Emirleri ayrı işler. Rota denetiminin son durumunu odanın özel kaydıyla saklar. Arazi ve liman değişikliklerini kontrol eder, her sorguda sakin cephelerin rotalarını yeniden çizmez. Değişmeyen kara geçişlerinin geometrisini iki sınırlı önbellekte tutar.
+
+Her istemci yalnızca kendi görüşünden üretilen durumu alır. Aynı sunucu örneğindeki sonraki sorgularda geçerli sürüm anahtarıyla değişen bölgeler, ülkeler ve birlik alanları gönderilir. Sunucu değişirse, yanıt kaybolursa veya oyuncu yeniden bağlanırsa tam görünüm döner. Geçici önbellek sunucu örneği başına en fazla 64 görünüm saklar ve 30 saniye kullanılmayanları sonraki sorguda kaldırır. Eski istemciler tam görünüm alabilir.
+
 **Oyuna Katıl** veya **Sunucu Oluştur** ile çevrim içi oynanır. **Menü** içinde **Ülke seç** listesinden boş bir ülkeyi seç ve **Ülke değiştir** düğmesine bas. Sefer devam eder ve önceki ülkeyi yapay zekâ devralır. Özel oda için davet kodunu ve varsa şifreyi paylaş. Site sürümünde komutları Next.js API'si doğrular ve oyun simülasyonunu sunucu istekleriyle ilerletir.
 
 **Ortak yönetim** için iki oyuncu da aynı odaya farklı boş ülkelerden girer. Sağ üstteki isim düğmesini aç ve arkadaşının yanındaki **Ülkeye davet et** düğmesine dokun. 90 saniye içinde kabul ederse ikiniz de davet edenin ülkesini, kaynaklarını ve ordularını yönetirsiniz. Önceki ülkeyi bot devralır. Her oyuncu ayrı bir yer kullanır. Bir ülkeyi en çok iki oyuncu paylaşır ve oda sınırı 30 kişidir. Oyunculardan biri ülke değiştirir veya ayrılırsa diğeri yönetimi sürdürür.
@@ -106,6 +116,8 @@ Vercel gibi birden fazla sunucu örneği çalıştıran ortamlarda ortak oda ve 
 Anahtarları istemciye aktarma. Redis yapılandırılmadığında veriler tek Node.js sürecinin belleğinde tutulur. Sunucu yeniden başladığında kaybolur ve farklı süreçlerdeki oyuncular aynı odayı göremeyebilir.
 
 ## Bağımsız Socket.IO sunucusu
+
+Kısa bağlantı kesintisinde orduya verilen emirler üç oyun saniyesi korunur. Oyuncu dönmezse bot sonraki karar turunda yönetimi devralır.
 
 `ballfront/` içinde `npm ci` çalıştır. Geliştirmede `npm run dev`, yayında `npm run build` ardından `npm start` kullan. Varsayılan adres `http://localhost:4173`, sağlık kontrolü `/healthz`. Ters vekilde `/socket.io/` için WebSocket desteği aç ve `BF_ORIGIN` değerini sitenin dış adresine ayarla. Dinleme adresini `HOST` ve `PORT` belirler.
 
@@ -139,6 +151,7 @@ node tools/fronts-browser.mjs
 node tools/academy.mjs
 node tools/thrace-browser.mjs
 node tools/site-browser.mjs
+node tools/site-load.mjs
 node tools/history-browser.mjs
 node tools/operations-browser.mjs
 node tools/local-saves.mjs

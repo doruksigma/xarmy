@@ -273,6 +273,53 @@ type Planning = {
 }
 const plans = new WeakMap<Game, Planning>()
 
+// A serverless room gets a new object on every read. Remember the previous
+// review, including pending territory changes, without exposing it to clients.
+export interface PlanningCheckpoint {
+  atlas: number
+  next: number
+  dirty: [number, string, number][]
+  transit: [string, string][]
+  signatures: [number, string][]
+}
+export function checkpoint(g: Game): PlanningCheckpoint | undefined {
+  const p = plans.get(g)
+  if (!p) return
+  const dirty: PlanningCheckpoint['dirty'] = []
+  for (let i = 0; i < g.provinces.length; i++) {
+    const cell = g.provinces[i]
+    if (cell.owner !== p.owners[i] || Number(!!cell.build.port) !== p.ports[i])
+      dirty.push([i, p.owners[i], p.ports[i]])
+  }
+  return {
+    atlas: g.provinces.length,
+    next: p.next,
+    dirty,
+    transit: [...p.transit],
+    signatures: [...p.signatures],
+  }
+}
+export function restorePlanning(g: Game, previous?: PlanningCheckpoint) {
+  if (!previous || previous.atlas !== g.provinces.length) return
+  const owners = new Array<string>(previous.atlas)
+  const ports = new Uint8Array(previous.atlas)
+  for (let i = 0; i < previous.atlas; i++) {
+    owners[i] = g.provinces[i].owner
+    ports[i] = g.provinces[i].build.port ? 1 : 0
+  }
+  for (const [i, owner, port] of previous.dirty) {
+    owners[i] = owner
+    ports[i] = port
+  }
+  plans.set(g, {
+    owners,
+    ports,
+    next: previous.next,
+    transit: new Map(previous.transit),
+    signatures: new Map(previous.signatures),
+  })
+}
+
 /** Respond only to material changes in the assigned theater, and only once
  * per second. Quiet armies stay put, even when another war changes the map. */
 function review(g: Game, groups: Map<number, Unit[]>) {

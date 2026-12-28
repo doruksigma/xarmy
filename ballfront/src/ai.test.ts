@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { aiStep } from './ai'
+import { aiStep, reserveOrders } from './ai'
 import { nation, nations, regions } from './atlas'
 import { aiProfiles, config, stats } from './balance'
 import { command, createGame, step } from './engine'
@@ -8,6 +8,7 @@ import { stepDiplomacy } from './diplomacy'
 import { land } from './contract'
 import type { Difficulty, Game } from './contract'
 import { stepEconomy } from './economy'
+import { botSlots, isSoldier } from './recruit'
 import { reachable } from './ground-routes'
 
 // Isolate diplomatic choices from troop production and battle outcomes. The
@@ -111,7 +112,7 @@ function economyTurn(g: Game) {
   )
 }
 
-test('all difficulties keep recruiting past the old peacetime ceilings and harder bots research more', () => {
+test('all difficulties honour the same province cap and harder bots research more', () => {
   const outcomes: { produced: number; research: number; firstResearch: number }[] = []
   for (const difficulty of ['easy', 'normal', 'hard'] as const) {
     const g = controlledCountry(difficulty)
@@ -137,11 +138,11 @@ test('all difficulties keep recruiting past the old peacetime ceilings and harde
       firstResearch,
     })
   }
-  assert.ok(outcomes.every((x) => x.produced >= 40 && x.firstResearch > 0))
+  assert.ok(outcomes.every((x) => x.produced === 6 && x.firstResearch > 0))
   assert.ok(outcomes[0].research < outcomes[1].research && outcomes[1].research < outcomes[2].research)
 })
 
-test('every AI pays for full batches and deploys the starting reserve immediately, including in training', () => {
+test('every AI pays only for available slots across all three arms, including in training', () => {
   for (const difficulty of ['easy', 'normal', 'hard'] as const) {
     const g = createGame(difficulty)
     g.players.turkey = 'human'
@@ -151,11 +152,17 @@ test('every AI pays for full batches and deploys the starting reserve immediatel
     aiStep(g, g.elapsed, command)
     for (const [id, country] of Object.entries(g.countries)) {
       const army = g.units.filter((u) => u.owner === id && u.id >= before)
-      assert.equal(army.length, id === 'turkey' ? 0 : 19, id)
+      const initial = g.units.filter((u) => u.owner === id && u.id < before).length
+      const room = Math.max(0, Math.floor(landCount(g, id) / 20) - initial)
+      const purchases = [...army, ...country.queue.flatMap((job) => Array.from({ length: job.qty }, () => job))]
+      assert.ok(purchases.length <= room, id)
+      if (id === 'turkey') assert.equal(purchases.length, 0)
+      else if (room > purchases.length)
+        assert.ok(country.money < stats.infantry.cost || country.people < stats.infantry.people)
       assert.ok(army.every((u) => u.commander && u.squad))
-      assert.equal(country.money, 2500 - army.reduce((n, u) => n + stats[u.kind].cost, 0))
-      assert.equal(country.people, 1800 - army.reduce((n, u) => n + stats[u.kind].people, 0))
-      assert.equal(country.oil, 350 - army.reduce((n, u) => n + stats[u.kind].oil, 0))
+      assert.equal(country.money, 2500 - purchases.reduce((n, u) => n + stats[u.kind].cost, 0))
+      assert.equal(country.people, 1800 - purchases.reduce((n, u) => n + stats[u.kind].people, 0))
+      assert.equal(country.oil, 350 - purchases.reduce((n, u) => n + stats[u.kind].oil, 0))
     }
     for (const c of g.commanders)
       assert.ok(g.units.filter((u) => u.commander === c.id).length <= config.capacity)
@@ -168,18 +175,95 @@ test('Barbarossa armies above sixty still reinforce, even with no oil, and stop 
   const c = g.countries.ussr
   c.oil = 0
   const first = g.nextId
+  const initial = g.units.filter((u) => u.owner === 'ussr').length
   g.elapsed = aiProfiles.normal.period
   aiStep(g, g.elapsed, command)
   const recruits = g.units.filter((u) => u.id >= first)
-  assert.equal(recruits.length, 18)
+  assert.equal(recruits.length, Math.floor(landCount(g, 'ussr') / 20) - initial)
   assert.ok(recruits.every((u) => u.kind === 'infantry' && u.commander))
-  assert.equal(c.people, 0)
+  assert.equal(c.people, 1800 - recruits.length * stats.infantry.people)
   assert.ok(g.commanders.some((a) => a.owner === 'ussr' && a.order === 'attack'))
   g.players.ussr = 'human'
   stepEconomy(g, 0.2)
   g.elapsed += aiProfiles.normal.period
   aiStep(g, aiProfiles.normal.period, command)
-  assert.equal(c.stats.produced, 18)
+  assert.equal(c.stats.produced, recruits.length)
+})
+
+test('losses, annexation, transfers and human takeover change available recruitment slots', () => {
+  const g = controlledCountry('normal')
+  const id = 'germany'
+  const c = g.countries[id]
+  const cap = () => Math.floor(landCount(g, id) / 20)
+  const troops = () => g.units.filter((u) => u.owner === id)
+  const turn = () => {
+    const dt = aiProfiles[g.difficulty].period
+    g.elapsed += dt
+    aiStep(g, dt, command)
+  }
+  c.money = c.people = c.oil = 100000
+  troops().find((u) => isSoldier(u.kind))!.embarked = true
+  turn()
+  assert.equal(troops().length, cap())
+  const casualty = troops().at(-1)
+  g.units = g.units.filter((u) => u !== casualty)
+  turn()
+  assert.equal(troops().length, cap())
+  const gains = g.provinces.filter((p) => p.owner === 'poland').slice(0, 41)
+  for (const p of gains) p.owner = id
+  turn()
+  assert.equal(troops().length, cap())
+  for (const p of gains) p.owner = 'poland'
+  const inherited = troops().length
+  assert.ok(inherited > cap())
+  for (let i = 0; i < 8; i++) turn()
+  assert.equal(troops().length, inherited)
+  assert.equal(c.queue.length, 0)
+  g.players[id] = 'human'
+  assert.equal(
+    command(g, id, { type: 'produce', kind: 'infantry', region: nation[id].capital, qty: 10 }),
+    null,
+  )
+  assert.equal(troops().length, inherited + 10)
+})
+
+test('ground, air and naval orders share a single cap, including pending batches', () => {
+  assert.equal(botSlots({ queue: [] }, 19, 0).free, 0)
+  assert.equal(botSlots({ queue: [] }, 39, 0).free, 1)
+  assert.equal(botSlots({ queue: [] }, 40, 0).free, 2)
+  const job = { region: 1, duration: 1, remaining: 1 }
+  const quota = botSlots(
+    {
+      queue: [
+        { ...job, kind: 'tank', qty: 2 },
+        { ...job, kind: 'fighter', qty: 1 },
+        { ...job, kind: 'destroyer', qty: 1 },
+      ],
+    },
+    480,
+    19,
+    1,
+  )
+  assert.deepEqual(quota, { free: 1, support: 1 })
+  assert.deepEqual(botSlots({ queue: [] }, 480, 21, 4), { free: 3, support: 0 })
+  assert.deepEqual(botSlots({ queue: [] }, 480, 25), { free: 0, support: 0 })
+
+  const g = controlledCountry('hard', 'ussr')
+  const c = g.countries.ussr
+  c.money = c.people = c.oil = 100000
+  const limit = Math.floor(landCount(g, 'ussr') / 20)
+  let pending = false
+  for (let i = 0; i < 1500; i++) {
+    economyTurn(g)
+    const units = g.units.filter((u) => u.owner === 'ussr')
+    const orders = c.queue.reduce((sum, job) => sum + job.qty, 0)
+    if (orders) pending = true
+    assert.ok(units.length + orders <= limit)
+    assert.ok(units.filter((u) => !isSoldier(u.kind)).length + orders <= Math.floor(limit / 6))
+  }
+  assert.ok(pending)
+  assert.equal(g.units.filter((u) => u.owner === 'ussr').length, limit)
+  assert.equal(c.queue.length, 0)
 })
 
 test('a bot counterattacks instead of endlessly retreating when its capital cuts supply', () => {
@@ -247,4 +331,23 @@ test('two normal AIs can reinforce the German-Czech front and resolve real comba
   assert.ok(regions.filter((r) => r.home === 'germany').every((r) => g.provinces[r.id].owner === 'germany'))
   const mainland = reachable(g, 'germany', nation.germany.capital)
   assert.ok(g.commanders.filter((c) => c.owner === 'germany').every((c) => mainland.has(c.region)))
+})
+
+test('a brief Socket.IO reconnect preserves the split army before AI takeover', () => {
+  const game = createGame()
+  const id = nations[0].id
+  const period = aiProfiles[game.difficulty].period
+  const dt = period / nations.length
+  reserveOrders(game, id)
+  let count = 0
+  const observe = (_: Game, actor: string) => {
+    if (id === actor) count++
+    return 'skip'
+  }
+  game.elapsed = dt
+  aiStep(game, dt, observe)
+  assert.equal(count, 0)
+  game.elapsed += period
+  aiStep(game, dt, observe)
+  assert.ok(count > 0)
 })

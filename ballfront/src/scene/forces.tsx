@@ -12,7 +12,7 @@ import {
 import type { Entity, Game, SceneProps, Shot } from '../contract'
 import { stats } from '../balance'
 import { regions } from '../atlas'
-import { advancePose, separate, poseFor, visualStacks, isLand, type Pose } from './spacing'
+import { advancePose, samplePose, separate, poseFor, visualStacks, isLand, type Pose } from './spacing'
 import { Model } from '../Models'
 import { GROUND, locate, type View } from './camera'
 import { paintHUD, type Hit } from './labels'
@@ -33,7 +33,7 @@ const heading = (u: Entity) => {
       ? 0
       : Math.atan2(u.tx - u.x, u.ty - u.y)
 }
-function updatePoses(g: Game | undefined, poses: Map<number, Pose>) {
+function updatePoses(g: Game | undefined, poses: Map<number, Pose>, interval: number) {
   const living = new Set<number>()
   if (g) {
     for (const members of visualStacks(g.units)) {
@@ -42,12 +42,11 @@ function updatePoses(g: Game | undefined, poses: Map<number, Pose>) {
       let p = poses.get(e.id)
       if (!p) {
         p = poseFor(members)
-        p.yaw = heading(e)
+        p.yaw = p.travelYaw = heading(e)
         poses.set(e.id, p)
       } else {
         if (p.entity.hp > e.hp) p.hit = g.elapsed
-        p.entity = e
-        p.members = members
+        samplePose(p, members, interval)
       }
     }
     // A single spatial key per shooter, independent of target count. Never
@@ -68,7 +67,7 @@ function updatePoses(g: Game | undefined, poses: Map<number, Pose>) {
   }
   for (const id of poses.keys()) if (!living.has(id)) poses.delete(id)
 }
-function vignetteCandidates(view: View, props: SceneProps, poses: Map<number, Pose>) {
+function vignetteCandidates(view: View, props: SceneProps, poses: Map<number, Pose>, models: Set<number>) {
   const list: { key: number; rank: number }[] = []
   const picked = new Set(props.unitIds ?? [])
   if (view.zoom >= 14)
@@ -76,7 +75,11 @@ function vignetteCandidates(view: View, props: SceneProps, poses: Map<number, Po
       const point = locate(p.x, p.y, view, p.height)
       if (point.x < -64 || point.y < -64 || point.x > view.sw + 64 || point.y > view.sh + 64) continue
       const priority = p.members.some((m) => picked.has(m.id)) ? 0 : p.entity.owner === props.country ? 1 : 2
-      const rank = priority * 5000 + Math.abs(point.x - view.sw / 2) + Math.abs(point.y - view.sh / 2)
+      const rank =
+        priority * 5000 +
+        Math.abs(point.x - view.sw / 2) +
+        Math.abs(point.y - view.sh / 2) -
+        (models.has(key) ? 16 : 0)
       list.push({ key, rank })
     }
   return list
@@ -116,9 +119,9 @@ function Miniature({
     obj.position.set(pose.render.x, pose.height, pose.render.y)
     obj.scale.setScalar(pose.size)
     // Faces stay readable as units march in any direction.
-    const yaw = face ? view.angle + 0.18 : active ? heading(pose.entity) : pose.yaw
+    const yaw = face ? view.angle + 0.18 : pose.travelYaw
     const change = Math.atan2(Math.sin(yaw - pose.yaw), Math.cos(yaw - pose.yaw))
-    pose.yaw += change * Math.min(1, dt * 8)
+    pose.yaw += change * (1 - Math.exp(-dt * 8))
     obj.rotation.set(0, pose.yaw, flight ? Math.max(-0.42, Math.min(0.42, -change)) : 0, 'YXZ')
   })
   return (
@@ -237,10 +240,21 @@ export function Forces({ view, props, hits, overlay }: Props) {
   const poses = useMemo(() => new Map<number, Pose>(), [])
   const [roster, setRoster] = useState<number[]>([])
   const models = useMemo(() => new Set(roster), [roster])
-  const last = useRef({ list: -1, hud: -1, camera: '' })
+  const last = useRef({ list: -1, hud: -1, camera: '', sample: 0, time: -1, interval: 0 })
   const game = props.game
   useMemo(() => {
-    updatePoses(game, poses)
+    const tick = last.current
+    if (game && tick.time !== game.elapsed) {
+      const now = performance.now() / 1000
+      const gap = now - tick.sample
+      // Ignore duplicate frames, command bursts and background tabs. Adapt
+      // to polling, Worker or Socket.IO without guessing future positions.
+      if (tick.time >= 0 && tick.time < game.elapsed && gap >= 0.04 && gap < 1.5)
+        tick.interval = tick.interval ? tick.interval * 0.7 + gap * 0.3 : gap
+      tick.sample = now
+      tick.time = game.elapsed
+    }
+    updatePoses(game, poses, tick.interval || 0.12)
   }, [game, poses])
   useFrame(({ clock }, dt) => {
     const t = clock.elapsedTime,
@@ -249,10 +263,10 @@ export function Forces({ view, props, hits, overlay }: Props) {
     for (const p of poses.values()) advancePose(p, dt, k)
     if (t - tick.list > 0.17) {
       tick.list = t
-      const next = vignetteCandidates(view, props, poses)
+      const next = vignetteCandidates(view, props, poses, models)
       if (next.length !== models.size || next.some((id) => !models.has(id))) setRoster(next)
     }
-    separate(poses, view, models)
+    separate(poses, view, models, dt)
     if (!overlay.current) return
     const key = [
       view.x,

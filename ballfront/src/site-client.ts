@@ -2,7 +2,7 @@ import type { OperationCode } from './operation-list'
 import { regions } from './atlas'
 import { LocalSaves, slots, type Slot } from './local-saves'
 export type { SaveCard, Slot } from './local-saves'
-import { unpack, type Reply } from './site-protocol'
+import { mergeSite, unpack, type Reply } from './site-protocol'
 import type { Difficulty } from './contract'
 import type { Campaign } from './protocol'
 type Auth = { name: string; token: string }
@@ -31,6 +31,7 @@ export class SiteClient {
   private leaving = false
   private room?: string
   private lease?: string
+  private baseline?: { revision: string; game: Campaign['game'] }
   private lastChat = 0
   private timer = 0
   private pending: Promise<void> = Promise.resolve()
@@ -82,6 +83,7 @@ export class SiteClient {
     this.ready = false
     this.leaving = false
     this.room = undefined
+    this.baseline = undefined
     this.lease = undefined
     try {
       sessionStorage.removeItem(seatKey)
@@ -178,7 +180,8 @@ export class SiteClient {
       this.worker.postMessage({ op: event, data })
       return
     }
-    if (event === 'resync') event = 'sync'
+    const resync = event === 'resync'
+    if (resync) event = 'sync'
     if (event === 'resume') {
       this.room = String(data)
       try {
@@ -188,7 +191,7 @@ export class SiteClient {
     if (event === 'rooms' && this.room) return
     const id = nonce()
     this.pending = this.pending
-      .then(() => this.request(event, data, id))
+      .then(() => this.request(event, data, id, resync))
       .catch(() => {
         if (this.closed || this.worker) return
         if (event === 'leave') {
@@ -207,13 +210,20 @@ export class SiteClient {
       if (this.room) this.emit('sync')
     }, delay)
   }
-  private async request(op: string, data: unknown, rid: string) {
+  private async request(op: string, data: unknown, rid: string, resync: boolean) {
     if (this.closed || this.worker) return
     if (!this.room && ['leave', 'sync', 'switch', 'coop', 'cmd', 'say', 'report'].includes(op)) return
     if (this.room) clearTimeout(this.timer)
     const start = performance.now()
     const lease = op === 'join' ? rid : this.lease
+    const baseline = op === 'sync' && !resync ? this.baseline : undefined
     const body = JSON.stringify({
+      revision:
+        op === 'sync'
+          ? (baseline?.revision ?? 'new')
+          : ['cmd', 'join', 'resume', 'switch', 'coop', 'say', 'report'].includes(op)
+            ? 'new'
+            : undefined,
       ...this.auth,
       atlas: regions.length,
       code: this.room,
@@ -246,7 +256,17 @@ export class SiteClient {
       if (reply.notice) this.publish('notice', reply.notice)
       return
     }
-    if (reply.game && reply.country && reply.room) {
+    if (reply.patch && !baseline) {
+      this.baseline = undefined
+      throw new Error('Oda yeniden eşitlenmeli.')
+    }
+    const game = reply.game
+      ? unpack(reply.game)
+      : reply.patch && baseline
+        ? mergeSite(baseline.game, reply.patch)
+        : undefined
+    if (game && reply.country && reply.room) {
+      this.baseline = reply.revision ? { revision: reply.revision, game } : undefined
       this.room = reply.room.code
       const changed =
         op === 'join' ||
@@ -261,7 +281,7 @@ export class SiteClient {
           } catch {}
       }
       const s: Campaign = {
-        game: unpack(reply.game),
+        game,
         room: reply.room,
         country: reply.country,
         seq: 1,
@@ -275,6 +295,6 @@ export class SiteClient {
     }
     for (const key of ['rooms', 'rank', 'profile', 'notice', 'ok'] as const)
       if (reply[key] !== undefined) this.publish(key, reply[key])
-    if (this.room && !reply.game?.winners) this.schedule(Math.max(130, 500 - this.duration))
+    if (this.room && !game?.winners) this.schedule(Math.max(130, 500 - this.duration))
   }
 }

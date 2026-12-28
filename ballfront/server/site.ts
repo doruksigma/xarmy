@@ -3,13 +3,15 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { countriesFor, regions } from '../src/atlas'
 import { archive, restore, type Stored } from '../src/campaign-storage'
+import { checkpoint, restorePlanning, type PlanningCheckpoint } from '../src/army'
+import { sendView } from './site-frames'
 import { config } from '../src/balance'
 import { command, createGame, step } from '../src/engine'
-import { visionFor } from '../src/vision'
+import { politicalView, visionFor } from '../src/vision'
 import { claimGarrison, type GarrisonHistory } from '../src/garrison'
 import { assignSquads } from '../src/squads'
 import type { Chat, Player, RoomInfo } from '../src/protocol'
-import { pack, type Reply } from '../src/site-protocol'
+import type { Reply } from '../src/site-protocol'
 import { action, admission, message, name, filter } from './schema'
 import { transact } from './site-storage'
 import { cooperate, member, presence, roster, type Member } from './coop'
@@ -18,6 +20,10 @@ import { cooperate, member, presence, roster, type Member } from './coop'
 // one versioned transaction, regardless of the number or speed of clients.
 const envelope = z.strictObject({
   atlas: z.int().optional(),
+  revision: z
+    .string()
+    .regex(/^(?:[0-9a-f]{24}|new)$/)
+    .optional(),
   token: z.string().regex(/^[0-9a-f]{64}$/),
   name: z.string().max(28),
   op: z.enum([
@@ -62,6 +68,7 @@ type Room = GarrisonHistory & {
   name: string
   private: boolean
   lock?: string
+  planning?: PlanningCheckpoint
   seats: Record<string, Seat>
   clock: number
   listed: number
@@ -162,12 +169,21 @@ function advance(r: Room, now: number) {
 }
 type Change = {
   reply: Reply
+  view?: { room: string; game: ReturnType<typeof visionFor> }
   write?: boolean
   listing?: RoomInfo
   result?: { id: string; won: boolean; captured: number }
   report?: Entry
 }
-function handle(r: Room, input: Input, user: string, nick: string, now: number, joining?: string): Change {
+function handle(
+  r: Room,
+  input: Input,
+  user: string,
+  nick: string,
+  now: number,
+  joining?: string,
+  frame?: ReturnType<typeof politicalView>,
+): Change {
   const op = input.op
   const denied = (notice: string) => ({ reply: fail(notice) })
   let seat = Object.values(r.seats).find((s) => s.user === user)
@@ -272,7 +288,7 @@ function handle(r: Room, input: Input, user: string, nick: string, now: number, 
   res.reply.room = info(r)
   res.reply.country = id
   res.reply.coop = roster(members, seat)
-  res.reply.game = pack(visionFor(g, id))
+  res.view = { room: r.id, game: visionFor(g, id, frame) }
   res.reply.chat = r.chat
     .filter((m) => m.id > Math.max(chatFrom, input.after ?? 0) && m.audience.includes(user))
     .map(({ id, from, channel, name, text }) => ({ id, from, channel, name, text }))
@@ -335,15 +351,64 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
     } else if (password) lock = (await key(password, code, 32)) as Buffer
   }
   if (!code) return invalid()
-  const result = await transact<Stored<Room>, Change>('room:' + code, lifetime, (prev) => {
-    if (initial && prev) return { result: { reply: fail('Biraz bekle') } }
+  const query = { user, nick, input }
+  const result =
+    input.op === 'sync' ? await poll(code, query) : (await runRoom(code, [query], joining, initial, lock))[0]
+  // Only a committed, fog-filtered projection may advance a client's baseline.
+  if (result.view) {
+    const key = [result.view.room, user, result.reply.country].join(':')
+    sendView(result.reply, result.view.game, key, input.revision)
+  }
+  if (result.listing) await list(result.listing)
+  if (result.result) result.reply.profile = await profile(user, nick, result.result)
+  if (result.report)
+    await transact('report:' + user + ':' + code + ':' + result.report.id, 86400 * 30, () => ({
+      next: { sender: result.report!.user, message: result.report!.text, reported: Date.now() },
+      result: null,
+    }))
+  return result.reply
+}
+
+type Query = { user: string; nick: string; input: Input }
+type Poll = Query & { resolve: (reply: Change) => void; reject: (err: unknown) => void }
+const polls = new Map<string, Poll[]>()
+
+// Only passive polls may share a read and a simulation step. Commands always
+// run separately, and each participant still needs a valid seat and lease.
+function poll(code: string, query: Query): Promise<Change> {
+  return new Promise((resolve, reject) => {
+    let batch = polls.get(code)
+    if (!batch) {
+      const group: Poll[] = []
+      batch = group
+      polls.set(code, group)
+      setTimeout(() => {
+        if (polls.get(code) === group) polls.delete(code)
+        runRoom(code, group).then(
+          (results) => group.forEach((q, i) => q.resolve(results[i])),
+          (error) => group.forEach((q) => q.reject(error)),
+        )
+      }, 8)
+    }
+    batch.push({ ...query, resolve, reject })
+    if (batch.length >= config.players) polls.delete(code)
+  })
+}
+
+function runRoom(code: string, queries: Query[], joining?: string, initial?: Room, lock?: Buffer) {
+  const reject = (notice?: string) => ({
+    result: queries.map((): Change => ({ reply: notice ? fail(notice) : { expired: true } })),
+  })
+  const requestedAt = Date.now()
+  return transact<Stored<Room>, Change[]>('room:' + code, lifetime, (prev) => {
+    if (initial && prev) return reject('Biraz bekle')
     // CAS retries must start with an untouched candidate.
     const r = prev ? restore<Room>(prev) : initial && structuredClone(initial)
-    if (!r) return { result: { reply: joining ? fail('Oda bulunamadı') : { expired: true } } }
+    if (!r) return reject(joining ? 'Oda bulunamadı' : undefined)
     if (joining && prev?.lock && (!lock || !timingSafeEqual(lock, Buffer.from(prev.lock, 'hex'))))
-      return { result: { reply: fail('Şifre hatalı') } }
-    if (!joining && !Object.values(r.seats).some((s) => s.user === user))
-      return { result: { reply: { expired: true } } }
+      return reject('Şifre hatalı')
+    const users = new Set(Object.values(r.seats).map((s) => s.user))
+    if (!joining && !queries.some((q) => users.has(q.user))) return reject()
     // Existing rooms used one country key per seat. Assign opaque IDs once,
     // before building a public roster, without changing the active lease.
     let migrated = false
@@ -357,19 +422,19 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
     const now = Date.now(),
       before = r.clock
     assignSquads(r.game)
-    if (now - before >= 300 || input.op !== 'sync') advance(r, now)
-    const change = handle(r, input, user, nick, now, joining)
+    // A competing writer may have already advanced through this poll.
+    const simulate = requestedAt - before >= 300 || queries[0].input.op !== 'sync'
+    if (simulate) {
+      restorePlanning(r.game, r.planning)
+      advance(r, now)
+    }
+    const frame = queries.length > 1 ? politicalView(r.game) : undefined
+    const result = queries.map(({ input, user, nick }) => handle(r, input, user, nick, now, joining, frame))
+    const write = result.some((change) => change.write || (change.view && (migrated || before !== r.clock)))
+    if (write && simulate) r.planning = checkpoint(r.game)
     return {
-      next: change.write || (change.reply.game && (migrated || before !== r.clock)) ? archive(r) : undefined,
-      result: change,
+      next: write ? archive(r) : undefined,
+      result,
     }
   })
-  if (result.listing) await list(result.listing)
-  if (result.result) result.reply.profile = await profile(user, nick, result.result)
-  if (result.report)
-    await transact('report:' + user + ':' + code + ':' + result.report.id, 86400 * 30, () => ({
-      next: { sender: result.report!.user, message: result.report!.text, reported: Date.now() },
-      result: null,
-    }))
-  return result.reply
 }

@@ -22,8 +22,33 @@ async function session(touch) {
   })
   page.setDefaultTimeout(60000)
   page.on('pageerror', (error) => errors.push(error.message))
+  // Observe every poll, including those between UI actions. Reconstruct
+  // province ownership from the same baseline that the iframe received.
+  const seats = new Map()
+  let updates = Promise.resolve()
+  let patches = 0
   page.on('response', (r) => {
-    if (r.url() === api && !r.ok()) errors.push('API ' + r.status())
+    if (r.url() !== api) return
+    if (!r.ok()) errors.push('API ' + r.status())
+    if (!r.request().postDataJSON()?.revision) return
+    updates = updates
+      .then(async () => {
+        const reply = await r.json()
+        if (!reply.revision) return
+        const prev = seats.get(r.request().postDataJSON().revision)
+        if (reply.patch) {
+          assert(prev, 'missing baseline')
+          patches++
+          for (const [id, p] of reply.patch.provinces) prev.set(id, p.owner)
+        }
+        const owners = reply.game ? new Map() : prev
+        if (reply.game) {
+          for (const [p, ids] of reply.game.groups) for (const id of ids) owners.set(id, p.owner)
+          for (const [id, p] of reply.game.provinces) owners.set(id, p.owner)
+        }
+        seats.set(reply.revision, owners)
+      })
+      .catch((err) => errors.push(String(err)))
   })
   await page.route('**/*', (route) =>
     new URL(route.request().url()).origin === site.origin ? route.continue() : route.abort(),
@@ -47,6 +72,11 @@ async function session(touch) {
       act?.(),
     ])
     const reply = await response.json()
+    if (op === 'sync') {
+      await updates
+      assert.ok(seats.has(reply.revision), 'missed reply ' + errors.join('; '))
+      reply.owners = seats.get(reply.revision)
+    }
     assert.equal(reply.notice, undefined, op + ' ' + reply.notice)
     assert(!reply.expired, op + ' expired')
     return reply
@@ -76,7 +106,7 @@ async function session(touch) {
     await button('Menü')
     assert((await request('leave', () => button('Ana menüye dön'))).left)
   }
-  return { page, frame, button, claims, target, request, join, leave }
+  return { page, frame, button, claims, target, request, join, leave, patches: () => patches }
 }
 
 // The wire format groups identical fog-filtered province records.
@@ -106,7 +136,7 @@ try {
   assert.equal(owner(changed.game, id), 'turkey')
   await guest.claims.locator('option[value="' + id + '"]').waitFor({ state: 'attached' })
   const sync = await host.request('sync')
-  assert.equal(owner(sync.game, id), 'turkey')
+  assert.equal(sync.owners.get(id), 'turkey')
   // The selected city now belongs to the host, so the target switches too.
   await host.target.selectOption('bulgaria')
   await host.claims.waitFor()
@@ -128,7 +158,7 @@ try {
   assert.equal(recovered.room.code, code)
   assert.equal(recovered.country, 'turkey')
   assert.equal(recovered.room.count, 2)
-  assert.equal(owner(recovered.game, id), 'turkey')
+  assert.equal(recovered.owners.get(id), 'turkey')
   assert.equal(await host.frame.locator('.graphicsIssue').count(), 0)
   console.log('WebGL loss and retry restored a working canvas and the same online seat')
 
@@ -171,6 +201,7 @@ try {
     alone.coop.players.map((p) => p.id),
     [peer.id],
   )
+  assert(host.patches() && guest.patches(), 'both browsers should receive incremental updates')
   await guest.leave()
   assert.deepEqual(errors, [])
   console.log('Reload restored the same seat and territory, both sessions left cleanly')

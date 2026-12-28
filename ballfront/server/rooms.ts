@@ -3,6 +3,7 @@ import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util'
 import type { Server as Http } from 'node:http'
 import { nations, countriesFor, regions } from '../src/atlas'
+import { reserveOrders } from '../src/ai'
 import { config } from '../src/balance'
 import type { Chat, RoomInfo } from '../src/protocol'
 import { command, createGame, step } from '../src/engine'
@@ -162,6 +163,7 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
           s.until = Date.now() + 120000
         } else r.seats.delete(seatKey)
         presence(r.game, [...r.seats.values()], Date.now())
+        if (reserve && !r.game.players[s.country]) reserveOrders(r.game, s.country)
         if (!count(r)) r.empty = Date.now()
       }
       r = undefined

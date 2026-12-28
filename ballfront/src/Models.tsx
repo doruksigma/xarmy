@@ -17,6 +17,7 @@ import type { Kind } from './contract'
 import { asset, ballGeometry, eyes, hat, paint, pi, weapon } from './models/geometry'
 import { extra, vehicle, levelMarks, treads, treadPhases } from './models/vehicles'
 import { useFieldKit } from './models/field-kit'
+import { useArsenal } from './models/arsenal'
 import { enamel } from './models/enamel'
 import { GraphicsBoundary } from './GraphicsBoundary'
 import { useGraphicsReady } from './graphics'
@@ -151,6 +152,7 @@ export const Model = memo(function Model({
   const flying = kind === 'fighter' || kind === 'bomber'
   const ship = kind === 'destroyer' || kind === 'battleship' || kind === 'submarine'
   const kit = useFieldKit(full && (troop || tank || kind === 'motor'))
+  const arsenal = useArsenal(full && !troop)
   const body = useRef<Group>(null),
     sentry = useRef<Group>(null),
     gaze = useRef<Group>(null)
@@ -219,7 +221,7 @@ export const Model = memo(function Model({
     >
       <mesh geometry={kit?.body ?? ballGeometry(full)} material={face(country)} castShadow={hero} />
       <mesh
-        geometry={kit && !commander ? kit.helmet(country) : hat(commander, full)}
+        geometry={kit ? commander ? kit.commander(country) : kit.helmet(country) : hat(commander, full)}
         material={paint}
         castShadow={hero}
       />
@@ -228,7 +230,7 @@ export const Model = memo(function Model({
       </group>
       {troop && level > 1 && <mesh geometry={levelMarks(kind, Math.min(5, level - 1))} material={paint} />}
       {kind === 'infantry' && (
-        <mesh geometry={weapon(full)} material={paint} position={[0.39, -0.114, 0.162]} />
+        <mesh geometry={kit?.rifle ?? weapon(full)} material={paint} position={[0.39, -0.114, 0.162]} />
       )}
     </group>
   )
@@ -259,7 +261,12 @@ export const Model = memo(function Model({
       )}
       <group ref={body}>
         {!troop && (
-          <mesh geometry={vehicle(kind, full)} material={paint} castShadow={hero} receiveShadow={hero} />
+          <mesh
+            geometry={arsenal?.vehicle(kind) ?? vehicle(kind, full)}
+            material={paint}
+            castShadow={hero}
+            receiveShadow={hero}
+          />
         )}
         {full && ship && (
           <mesh
@@ -268,7 +275,9 @@ export const Model = memo(function Model({
             position={
               kind === 'submarine'
                 ? [0.057, 0.367, -0.032]
-                : [0.051, kind === 'battleship' ? 0.597 : 0.533, 0.029]
+                : arsenal
+                  ? [0.051, kind === 'battleship' ? 0.599 : 0.527, 0.054]
+                  : [0.051, kind === 'battleship' ? 0.597 : 0.533, 0.029]
             }
             scale={[0.104, 0.058, 1]}
           />
@@ -277,8 +286,8 @@ export const Model = memo(function Model({
           <mesh
             geometry={plane}
             material={decal(country)}
-            position={[0.169, 0.37, 0.144]}
-            rotation={[-0.14, 0, 0]}
+            position={arsenal ? [0.176, 0.316, 0.191] : [0.169, 0.37, 0.144]}
+            rotation={arsenal ? [-0.201, 0.093, 0] : [-0.14, 0, 0]}
             scale={[0.122, 0.072, 1]}
           />
         )}
@@ -308,9 +317,17 @@ export const Model = memo(function Model({
               ))}
             {full && <mesh ref={tread} geometry={treads(heavy, 0)} material={paint} />}
             <group ref={turret}>
-              <mesh geometry={extra('turret', full, heavy)} material={paint} castShadow={hero} />
+              <mesh
+                geometry={arsenal?.extra('turret', heavy) ?? extra('turret', full, heavy)}
+                material={paint}
+                castShadow={hero}
+              />
               <group ref={barrel}>
-                <mesh geometry={extra('tankCannon', full, heavy)} material={paint} castShadow={hero} />
+                <mesh
+                  geometry={arsenal?.extra('tankCannon', heavy) ?? extra('tankCannon', full, heavy)}
+                  material={paint}
+                  castShadow={hero}
+                />
                 {firing && (
                   <mesh
                     geometry={ballGeometry(false)}
@@ -329,7 +346,7 @@ export const Model = memo(function Model({
             {(kind === 'fighter' ? [0] : [-0.304, 0.304]).map((x) => (
               <mesh
                 key={x}
-                geometry={extra('propeller', full)}
+                geometry={arsenal?.extra('propeller') ?? extra('propeller', full)}
                 material={paint}
                 position={[x, 0.217, 0.419]}
               />

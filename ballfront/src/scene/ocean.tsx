@@ -16,9 +16,13 @@ const water =
     d = mix(d, 1., smoothstep(.0, .24, -edge));
     float shelf = 1. - smoothstep(.01,.53,d * (.73 + .62*swell.r));
     float sand = 1. - smoothstep(.003,.138,d);
-    vec3 sea = mix(vec3(.004,.024,.073),vec3(.01,.142,.235),swell.r);
+    vec3 sea = mix(vec3(.004,.022,.063),vec3(.009,.131,.251),swell.r);
     vec3 col = mix(sea,vec3(.012,.259,.361),shelf*shelf);
-    col = mix(col,vec3(.092,.566,.512),sand*sand);
+    col = mix(col,vec3(.084,.545,.514),sand*sand);
+    // Contour engraving on the shallow continental shelf.
+    float fathoms = 14. * d;
+    float contour = 1. - smoothstep(.0, .035 + fwidth(fathoms), abs(fract(fathoms) - .5));
+    col += vec3(.028,.047,.039) * contour * shelf * (1.-smoothstep(.015,.08,fwidth(fathoms)));
 
     // Blend long swells with shorter wind ripples. BA encodes the two
     // gradients, so two samples give the surface normal without derivatives.

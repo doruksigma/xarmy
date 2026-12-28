@@ -170,8 +170,8 @@ export const surfaceCommon = `
     vec2 wind = vec2(drift * .0016, drift * .0007);
     float clouds = texture2D(paper, p / 47. - wind).r;
     float sun = 1. - smoothstep(.32,.72, clouds - .09 * clip.y);
-    vec3 shade = vec3(.69,.795,.96);
-    vec3 light = vec3(1.23,1.13,1.015);
+    vec3 shade = vec3(.76,.845,.975);
+    vec3 light = vec3(1.155,1.097,1.036);
     col *= mix(shade, light, sun);
     // Small shafts of warm, raking light and a cool horizon on the title.
     float haze = page * smoothstep(.12,1.,clip.y);
@@ -194,7 +194,19 @@ export const terrainFragment =
     vec2 uv = mat2(.91,.41,-.41,.91) * vPoint;
     vec3 grain = texture2D(paper, uv / 6.).rgb - .5;
     float flecks = dot(grain,vec3(.33,.085,.083)) * (.4 + .6 * detailLevel);
-    vec3 col = vTint * (1. + hills + flecks);
+    // A political map should keep its pigments at close zoom. Etched
+    // shadows and a fine linen grain replace magnified blurry ridges.
+    float ink = 1. - step(.5, vBiome);
+    hills *= 1. - ink * (.28 + detailLevel * .34);
+    vec3 col = vTint * (1. + hills + flecks * .74);
+    if (ink > .5 && detailLevel > .0) {
+      float fibre = texture2D(paper, uv / 2.76).g - .5;
+      float line = uv.x * 23. + uv.y * 6. + 1.2 * grain.r;
+      float hatch = max(0., 1. - fwidth(line) * 2.) * smoothstep(.73,1.,fract(line));
+      float shade = max(0.,-hills);
+      col *= 1. + detailLevel * (fibre * .119 - hatch * shade * 1.37);
+      col = mix(col, vec3(.66,.52,.31), .036);
+    }
     if (vBiome > .5 && detailLevel > 0.) {
       float forest = 1. - step(.5, abs(vBiome - 2.));
       float rock = 1. - step(.5, abs(vBiome - 3.));

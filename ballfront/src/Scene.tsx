@@ -18,9 +18,30 @@ import { frameBudget } from './scene/frame-budget'
 import { groundRegion as tile } from './scene/region-index'
 
 type MapProps = SceneProps & { blocked?: boolean }
+function Atlas({
+  props,
+  frontier,
+  hover,
+}: {
+  props: MapProps
+  frontier: ReturnType<typeof frontiers>
+  hover?: number
+}) {
+  const surface = useSurface(props.quality, false)
+  return (
+    <>
+      <color attach="background" args={['#287e9b']} />
+      <hemisphereLight args={['#eef6ff', '#92a9d1', 1.46]} />
+      <directionalLight position={[-6, 8, 4]} color="#fff0d8" intensity={2.84} />
+      <directionalLight position={[4, 3, -5]} color="#ffe1a1" intensity={2.2} />
+      <Ocean surface={surface} />
+      <Board surface={surface} props={props} front={frontier} hovered={hover} />
+      <Landmarks quality={props.quality} game={props.game} />
+    </>
+  )
+}
 function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTMLCanvasElement | null> }) {
   const view = useMemo(viewState, [])
-  const surface = useSurface(props.quality, props.mode === 'menu')
   const canvas = useThree((s) => s.gl.domElement)
   const g = props.game
   const { blocked } = props
@@ -120,17 +141,13 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
   }, -3)
   return (
     <>
-      <color attach="background" args={['#287e9b']} />
-      <hemisphereLight args={['#eef6ff', '#92a9d1', 1.46]} />
-      <directionalLight position={[-6, 8, 4]} color="#fff0d8" intensity={2.84} />
-      <directionalLight position={[4, 3, -5]} color="#ffe1a1" intensity={2.2} />
-      <Ocean surface={surface} />
-      <Board surface={surface} props={props} front={frontier} hovered={hover} />
-      <Landmarks quality={props.quality} game={g} />
       {props.mode === 'menu' ? (
         <Parade v={view} country={props.country} />
       ) : (
-        <Forces view={view} props={props} hits={hits} overlay={overlay} />
+        <>
+          <Atlas props={props} frontier={frontier} hover={hover} />
+          <Forces view={view} props={props} hits={hits} overlay={overlay} />
+        </>
       )}
     </>
   )
