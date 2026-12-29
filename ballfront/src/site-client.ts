@@ -1,5 +1,5 @@
 import type { OperationCode } from './operation-list'
-import { regions } from './atlas'
+import { world, regions } from './atlas'
 import { LocalSaves, slots, type Slot } from './local-saves'
 export type { SaveCard, Slot } from './local-saves'
 import { mergeSite, unpack, type Reply } from './site-protocol'
@@ -14,7 +14,7 @@ interface Join {
   country: string
   create?: { training?: boolean; difficulty?: string; scenario?: 'barbarossa' }
 }
-const seatKey = 'ballfront:1936:lease'
+const seatKey = world ? 'ballfront:1936:world:lease' : 'ballfront:1936:lease'
 const nonce = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => n.toString(16).padStart(2, '0')).join('')
 
@@ -234,7 +234,7 @@ export class SiteClient {
       after: this.lastChat,
     })
     const query = () =>
-      fetch('/api/ballfront', {
+      fetch(world ? '/api/ballfront?theatre=world' : '/api/ballfront', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         cache: 'no-store',

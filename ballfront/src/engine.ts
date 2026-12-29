@@ -1,3 +1,5 @@
+import { government } from './government'
+import { beginChronicle, stepChronicle, decideChronicle } from './chronicle'
 import { stepHistory, decide } from './history'
 import { barbarossa } from './barbarossa'
 import { stepOperation, resolveOperation } from './operations'
@@ -8,25 +10,13 @@ import { ballAction } from './balls'
 import { cleanStacks } from './stack-physics'
 import { aiStep } from './ai'
 import { armyAction, makeCommander, stepArmy } from './army'
-import type { Command, Country, Difficulty, Game, Kind, Point } from './contract'
+import type { Command, Difficulty, Game, Kind, Point } from './contract'
 import { diplomacyAction, stepDiplomacy } from './diplomacy'
 import { birth, economyAction, stepEconomy, updateIncome } from './economy'
 import { freeSlot, offset } from './ground-front'
 import { navyAction, seaSpawn, stepNavy } from './navy'
 import { spend } from './squad-progress'
 import { assignSquads } from './squads'
-
-function government(): Country {
-  return {
-    money: 2500,
-    people: 1800,
-    oil: 350,
-    income: 0,
-    tech: { infantry: 1, armor: 1, artillery: 1, navy: 1, air: 1, industry: 1, supply: 1 },
-    stats: { produced: 0, lost: 0, captured: 0, wins: 0 },
-    queue: [],
-  }
-}
 
 const roster: Kind[] = [
   'infantry',
@@ -41,7 +31,11 @@ const roster: Kind[] = [
   'artillery',
 ]
 
-export function createGame(difficulty: Difficulty = 'normal', scenario?: Game['scenario']): Game {
+export function createGame(
+  difficulty: Difficulty = 'normal',
+  scenario?: Game['scenario'],
+  compatibility?: 'legacy',
+): Game {
   const nations = scenario === 'barbarossa' ? allNations : original
   const g: Game = {
     elapsed: 0,
@@ -94,7 +88,8 @@ export function createGame(difficulty: Difficulty = 'normal', scenario?: Game['s
     }
   }
   if (scenario === 'barbarossa') barbarossa(g, roster)
-  else g.history = { results: [] }
+  else if (compatibility === 'legacy') g.history = { results: [] }
+  else beginChronicle(g)
   assignSquads(g)
   updateIncome(g)
   return g
@@ -123,7 +118,7 @@ export function command(g: Game, id: string, cmd: Command): string | null {
 function apply(g: Game, id: string, cmd: Command): string | null {
   switch (cmd.type) {
     case 'history':
-      return decide(g, id, cmd)
+      return g.chronicle ? decideChronicle(g, id, cmd) : decide(g, id, cmd)
     case 'squadSkill':
       return spend(g, id, cmd)
     case 'squad':
@@ -176,7 +171,10 @@ export function step(g: Game, dt: number) {
     const quantum = Math.min(0.2, dt)
     dt -= quantum
     g.elapsed += quantum
-    if (!g.operation && !g.thrace && !g.tutorial && !g.scenario) stepHistory(g)
+    if (!g.operation && !g.thrace && !g.tutorial && !g.scenario) {
+      if (g.chronicle) stepChronicle(g)
+      else stepHistory(g)
+    }
     stepEconomy(g, quantum)
     if (g.operation) stepOperation(g)
     else if (g.thrace) attackThrace(g)

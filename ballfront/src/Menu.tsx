@@ -26,14 +26,24 @@ import type { Slot, SaveCard } from './site-client'
 import { Brand, Dialog, Flag, Icon, Leaderboard, Profile, SettingsView, Utilities } from './Base'
 import { expandForPlay } from './Display'
 import { join as joinMatch, resumeLocal, site, socket, toast, useStore } from './store'
-import { nation, nations, regions, allNations, capitalName } from './atlas'
+import './theatres.css'
+import { world, nation, nations, regions, allNations, registry, capitalName } from './atlas'
 import { label, tr } from './labels'
 import { fronts1941, type Scenario } from './calendar'
 import { date } from './protocol'
 import type { Difficulty, SceneProps } from './contract'
 
 type Screen =
-  'operations' | 'east' | 'home' | 'select' | 'rooms' | 'private' | 'create' | 'settings' | 'profile' | 'rank'
+  | 'operations'
+  | 'east'
+  | 'home'
+  | 'select'
+  | 'rooms'
+  | 'private'
+  | 'create'
+  | 'settings'
+  | 'profile'
+  | 'rank'
 type JoinInput = {
   scenario?: Scenario
   mission?: 'THRACE' | OperationCode
@@ -74,7 +84,12 @@ export default function Menu() {
   const east = slots?.find((c) => c.code === 'EAST')
   const solo = slots?.find((card) => card.code === 'SOLO')
   const [replace, confirm] = useState<{ card: SaveCard; input: JoinInput }>()
-  const [screen, show] = useState<Screen>('home'),
+  const searchParams = new URLSearchParams(location.search)
+  const [screen, show] = useState<Screen>(
+      ['select', 'create', 'rooms', 'private'].includes(searchParams.get('page') ?? '')
+        ? (searchParams.get('page') as Screen)
+        : 'home',
+    ),
     [featured, feature] = useState(0)
   const [country, choose] = useState('turkey'),
     [query, search] = useState(''),
@@ -93,7 +108,35 @@ export default function Menu() {
     canPlaySolo = import.meta.env.MODE === 'site' && !code && !create,
     room = rooms.find((r) => r.code === code)
   const previewOwners = select && (room?.scenario ?? scenario) === 'barbarossa' ? owners1941 : undefined
+  const theatre = (
+    <div className="theatre" role="group" aria-label={t('Sefer haritası', 'Theatre')}>
+      {[false, true].map((w) => (
+        <button
+          type="button"
+          key={String(w)}
+          aria-pressed={w === world}
+          onClick={() => {
+            if (world === w) return
+            const url = new URL(world ? '../index.html' : 'world/index.html', location.href)
+            url.searchParams.set('page', screen)
+            location.assign(url)
+          }}
+        >
+          {w ? <Globe2 /> : <Shield />}
+          {w ? t('Dünya', 'World') : t('Avrupa', 'Europe')} <span>1936</span>
+        </button>
+      ))}
+    </div>
+  )
   const close = () => show('home')
+  // The map switch carries a one-time screen hint. Later exits must show the save cards.
+  useEffect(() => {
+    const url = new URL(location.href)
+    if (url.searchParams.has('page')) {
+      url.searchParams.delete('page')
+      history.replaceState(history.state, '', url)
+    }
+  }, [])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.key === 'Escape') {
@@ -220,6 +263,7 @@ export default function Menu() {
           <div className="home">
             <Brand />
             <div className="playOptions">
+              {theatre}
               {temporary && (
                 <div role="status" className="localAlert">
                   {t('Kalıcı depolama kapalı. Kayıtlar geçici.', 'Storage unavailable. Saves are temporary.')}
@@ -271,29 +315,33 @@ export default function Menu() {
                   {t('Özel Oda', 'Private Room')}
                 </button>
               </div>
-              <button
-                className={site ? 'specialOperations' : 'operationEast'}
-                onClick={() => start(site ? 'operations' : 'east')}
-              >
-                <Swords /> {site ? names.operations : names.east}
-                <strong className="push">{site ? operations.length + 2 : 1941}</strong>
-              </button>
-              <div className="practice">
-                <button
-                  className="train"
-                  disabled={disabled}
-                  onClick={() =>
-                    join({
-                      country: 'turkey',
-                      create: { name: 'Academy', difficulty: 'easy', private: true, training: true },
-                    })
-                  }
-                >
-                  <GraduationCap />
-                  {t('Eğitim', 'Training')}
-                  {<ChevronRight className="push" />}
-                </button>
-              </div>
+              {!world && (
+                <>
+                  <button
+                    className={site ? 'specialOperations' : 'operationEast'}
+                    onClick={() => start(site ? 'operations' : 'east')}
+                  >
+                    <Swords /> {site ? names.operations : names.east}
+                    <strong className="push">{site ? operations.length + 2 : 1941}</strong>
+                  </button>
+                  <div className="practice">
+                    <button
+                      className="train"
+                      disabled={disabled}
+                      onClick={() =>
+                        join({
+                          country: 'turkey',
+                          create: { name: 'Academy', difficulty: 'easy', private: true, training: true },
+                        })
+                      }
+                    >
+                      <GraduationCap />
+                      {t('Eğitim', 'Training')}
+                      {<ChevronRight className="push" />}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
           <Utilities show={show} />
@@ -347,6 +395,7 @@ export default function Menu() {
                 )}
               </small>
             )}
+            {!code && !create && theatre}
             <div className="countrySearch">
               <input
                 type="search"
@@ -370,7 +419,12 @@ export default function Menu() {
               )}
             </div>
             <div className="nations">
-              {(room?.scenario === 'barbarossa' ? allNations : nations)
+              {(room?.scenario === 'barbarossa'
+                ? allNations
+                : room
+                  ? registry.filter((n) => nations.includes(n) || room.free.includes(n.id))
+                  : nations
+              )
                 .filter((n) => !create || !scenario || Object.hasOwn(fronts1941, n.id))
                 .filter((n) => n[lang].toLocaleLowerCase(lang).includes(query.toLocaleLowerCase(lang)))
                 .map((n) => (
@@ -640,6 +694,7 @@ export default function Menu() {
                   </label>
                 ) : (
                   <>
+                    {theatre}
                     <label>
                       {t('Senaryo', 'Scenario')}
                       <select
@@ -649,8 +704,8 @@ export default function Menu() {
                           choose(e.target.value ? 'germany' : hero.id)
                         }}
                       >
-                        <option value="">1936 · {t('Avrupa', 'Europe')}</option>
-                        <option value="barbarossa">1941 · Barbarossa</option>
+                        <option value="">1936 · {world ? t('Dünya', 'World') : t('Avrupa', 'Europe')}</option>
+                        {!world && <option value="barbarossa">1941 · Barbarossa</option>}
                       </select>
                     </label>
                     <label>

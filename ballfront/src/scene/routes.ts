@@ -1,4 +1,5 @@
-import { regions } from '../atlas'
+import { regions, width } from '../atlas'
+import { seaDelta } from '../dateline'
 import type { Game, Point, Unit } from '../contract'
 import { groundSpeed } from '../ground-front'
 import { landWaypoints, travelTime } from '../ground-routes'
@@ -93,12 +94,23 @@ export function movementRoutes(
       const land = isLand(u)
       const groundSteps = land ? landWaypoints(u) : undefined
       const steps = groundSteps ?? route.path
-      let a = p.screen
+      let a = p.screen,
+        prev: Point = p
       for (const point of steps) {
         const target = typeof point === 'number' ? regions[point] : point
         const b = locate(target.x, target.y, view, p.height)
+        const dx = seaDelta(prev.x, target.x)
+        if (dx && dx !== target.x - prev.x && !land) {
+          // End the old track at the cut and resume at the opposite edge.
+          // Never draw a trans-Pacific voyage through Africa and Asia.
+          const edge = dx > 0 ? width : 0
+          const y = prev.y + ((edge - prev.x) / dx) * (target.y - prev.y)
+          segment(a, locate(edge, y, view, p.height), view.sw, view.sh, lines)
+          a = locate(width - edge, y, view, p.height)
+        }
         segment(a, b, view.sw, view.sh, lines)
         a = b
+        prev = target
       }
       if (lines.length === base) continue
       const n = lines.length

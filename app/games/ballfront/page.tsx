@@ -3,7 +3,7 @@ import styles from "./game.module.css";
 
 const title = "Ballfront 1936 – World Conquest";
 const description =
-  "1936 Avrupa’sında 35 ülkeden birini seç ve 9.365 kara bölgesi için mücadele et. Kara, hava ve deniz kuvvetlerini yönet, sınırlarını koru ve ittifaklar kur.";
+  "1936’da Avrupa veya Dünya seferini seç. 1945’e uzanan tarihsel olaylarda karar al, ittifaklar kur, kara, hava ve deniz kuvvetlerini yönet.";
 
 export const metadata: Metadata = {
   title: title + " · XARMY",

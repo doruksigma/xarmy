@@ -41,7 +41,10 @@ export async function POST(request: Request) {
     else if (++counter.calls > 60) return reply({ notice: "Biraz bekle" }, 429);
   }
   try {
-    return reply(await siteRequest(body));
+    const handle = new URL(request.url).searchParams.get("theatre") === "world"
+      ? (await import("../../../ballfront/.world-runtime/server/site")).siteRequest
+      : siteRequest;
+    return reply(await handle(body));
   } catch {
     return reply({ notice: "Oda bağlantısı kurulamadı. Lütfen tekrar dene." }, 503);
   }

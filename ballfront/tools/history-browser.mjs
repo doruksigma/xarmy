@@ -4,7 +4,7 @@ import { chromium } from 'playwright-core'
 const url = new URL('/games/ballfront', process.env.BF_SITE || 'http://127.0.0.1:3000')
 assert(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname), 'Use a local Next server')
 
-// Speed up only the wait for the first decision in this isolated browser profile. Advance
+// Speed up only the wait for concurrent decisions in this isolated browser profile. Advance
 // a *closed* save's clock, never its countries, attacks, outcomes or scores.
 function slot({ code, elapsed }) {
   return new Promise((resolve, reject) => {
@@ -82,23 +82,72 @@ try {
   await game.locator('.nations button').filter({ hasText: 'Almanya' }).tap()
   await tap('Tek oyunculu')
   await ready()
+  const calendar = game.locator('.gazette')
+  const upcoming = calendar.locator('.gazetteEntries button')
   await game.locator('.day').tap()
-  assert.equal(await game.locator('.calendarEntry').count(), 10)
-  await tap('Kapat')
+  await calendar.waitFor()
+  assert.ok((await upcoming.count()) > 50)
+  assert.equal(await upcoming.filter({ hasText: 'Pearl Harbor' }).count(), 0)
+  assert.equal(await upcoming.filter({ hasText: 'Avusturya ilhakı' }).count(), 1)
+  const closeCalendar = () => calendar.locator('header button').tap()
+  await closeCalendar()
   await exit()
-  await read('SOLO', 399)
+  const date = (Date.UTC(1938, 2, 12) - Date.UTC(1936, 0, 1)) / 86400000 / 2
+  const initial = await read('SOLO', date)
+  assert.ok(initial.game.chronicle)
   await page.reload({ waitUntil: 'domcontentloaded' })
   await tap('Sefere devam et')
   await ready()
   await tap('Devam et')
-  await game.locator('.historyYes').waitFor()
-  assert.match(await game.locator('.crisis').innerText(), /Avusturya/)
-  await tap('Hayır')
-  await game.locator('.crisis').waitFor({ state: 'hidden' })
+  // Several German proposals are now due together. Earlier votes must
+  // neither suppress Austria nor multiply after a save and reload.
+  const title = calendar.locator('.gazetteArticle h2')
+  const yes = calendar.locator('.historyYes')
+  const no = calendar.locator('.historyNo')
+  await yes.waitFor()
+  assert.match(await title.innerText(), /Ren Bölgesi/)
+  assert.ok(await calendar.locator('.gazetteMap canvas').isVisible())
+  assert.equal(await calendar.locator('.gazetteParties img').count(), 2)
+  await yes.tap()
+  await title.filter({ hasText: 'Roma-Berlin' }).waitFor()
+  await no.tap()
+  const austria = title.filter({ hasText: 'Avusturya ilhakı' })
+  await austria.waitFor()
+  if (process.env.BF_HISTORY_SHOT) await page.screenshot({ path: process.env.BF_HISTORY_SHOT })
+  await closeCalendar()
+  await exit()
+  const waiting = (await read('SOLO')).game.chronicle
+  assert.equal(waiting.outcomes.rhineland.result, 'accepted')
+  assert.equal(waiting.outcomes['rome-berlin'].result, 'declined')
+  assert.deepEqual(
+    waiting.pending.map((p) => p.event),
+    ['anschluss'],
+  )
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await tap('Sefere devam et')
+  await ready()
+  await tap('Devam et')
+  await austria.waitFor()
+  await no.tap()
+  await calendar.waitFor({ state: 'hidden' })
+  await game.locator('.dispatchAlert').waitFor()
+  await game.locator('.day').tap()
+  await austria.waitFor()
+  assert.match(
+    (await calendar.locator('.gazetteOutcome').innerText()).toLocaleLowerCase('tr-TR'),
+    /reddedildi/,
+  )
+  await closeCalendar()
   await exit()
   const solo = await read('SOLO')
-  assert.equal(solo.game.history.results[0], 'declined')
-  console.log('Germany campaign calendar, restored Austrian question and rejection passed')
+  const h = solo.game.chronicle
+  assert.equal(h.outcomes.anschluss.result, 'declined')
+  assert.deepEqual(h.outcomes.anschluss.votes, [{ country: 'germany', human: true, accept: false }])
+  assert.equal(Object.keys(h.outcomes).length, h.cursor)
+  assert.deepEqual(h.outcomes.rhineland, waiting.outcomes.rhineland)
+  assert.equal(h.pending.length, 0)
+  assert.ok(!solo.game.countries.austria.fallen)
+  console.log('European schedule, concurrent votes, resumed Austrian decision and outcome journal passed')
   await game.locator('.specialOperations').tap()
   assert.equal(await game.locator('.opCard').count(), 10)
   await game.locator('.operationEast').tap()

@@ -31,6 +31,7 @@ const labels: Record<string, [string, string]> = {
   defense: ['Savunma', 'Defense'],
   speed: ['Hız', 'Speed'],
   morale: ['Moral', 'Morale'],
+  sovereignty: ['Egemenlik', 'Sovereignty'],
   political: ['Siyasi', 'Political'],
   terrain: ['Arazi', 'Terrain'],
   diplomacy: ['Diplomasi', 'Diplomacy'],

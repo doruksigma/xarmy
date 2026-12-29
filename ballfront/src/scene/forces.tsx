@@ -12,6 +12,7 @@ import {
 import type { Entity, Game, SceneProps, Shot } from '../contract'
 import { stats } from '../balance'
 import { regions } from '../atlas'
+import { seaDelta } from '../dateline'
 import { advancePose, samplePose, separate, poseFor, visualStacks, isLand, type Pose } from './spacing'
 import { Model } from '../Models'
 import { GROUND, locate, type View } from './camera'
@@ -28,7 +29,7 @@ const moving = (u: Entity) => u.path.length > 0 || u.tx !== undefined
 const heading = (u: Entity) => {
   const p = regions[u.path[0]]
   return p
-    ? Math.atan2(p.x - u.x, p.y - u.y)
+    ? Math.atan2(seaDelta(u.x, p.x), p.y - u.y)
     : u.tx === undefined || u.ty === undefined
       ? 0
       : Math.atan2(u.tx - u.x, u.ty - u.y)

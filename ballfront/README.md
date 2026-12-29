@@ -1,16 +1,27 @@
 # Ballfront 1936 – World Conquest
 
-Avrupa, Türkiye, Kuzey Afrika ve Sovyetler Birliği'nin batısını kapsayan, WebGL 2 ile çalışan gerçek zamanlı strateji oyunu. Oda başına en fazla 30 oyuncu katılır. Boş ülkeleri yapay zekâ yönetir.
+**Oyuna Katıl** ekranında **Avrupa** veya **Dünya** haritasını seç, ülkeni ara ve bir sefer başlat. Harita seçimi tek oyunculu kayıtları ve sunucu listesini değiştirir. Aynı odaya katılmak için aynı haritayı seçin. Oda başına 30 oyuncu katılabilir. Boş ülkeleri yapay zekâ yönetir. Oyun WebGL 2 gerektirir.
 
-## Tarih ve senaryolar
+| 1 Ocak 1936 | Oynanabilir yönetim | Kara bölgesi | Takvimdeki olay |
+| --- | ---: | ---: | ---: |
+| Avrupa ve çevresi | 35 | 9.365 | 171 |
+| Dünya | 93 | 6.120 | 262 |
 
-**1936** seferinde üstteki tarihe dokunarak tarihî kararları ve sıradaki olayın kalan süresini gör. Bir oyun saniyesi iki takvim günüdür. Hava ve deniz üretimi ile 10 saniyelik gelir döngüsü simülasyon süresini kullanır. İlk karar 12 Mart 1938’de, yaklaşık 6 dakika 41 saniye sonra gelir. Karar vermek için 45 oyun saniyesi vardır. Pencereyi kapatırsan tarihe tekrar dokun. Süre dolunca karar reddedilir.
+Dünya haritası 17 bağlı yönetim, 964 şehir işareti ve 389 liman içerir. Pasifik'te deniz rotaları tarih çizgisini geçebilir. Bazı koloniler ve küçük adalar yöneten ülkeyle birlikte temsil edilir. Kara bölgeleri taktik oyun için oluşturulmuştur. [Avrupa haritasının](tools/MAP-SOURCES.md) ve [Dünya haritasının](tools/WORLD-SOURCES.md) kaynakları, yaklaşık sınırları ve üretim adımları belgelenmiştir.
 
-Avusturya ilhakı, Münih Anlaşması, I. Viyana Kararı, Prag’ın işgali, Polonya Seferi, üç Benelüks ülkesi, II. Viyana Kararı ve Barbarossa sırayla değerlendirilir. Ülkeler varlığını korumalı ve kara sınırını paylaşmalıdır. Tarihî toprak devirlerinde iki taraf da onay verir. Yapay zekâ teklifleri %90 olasılıkla kabul eder. Oyuncu kararı kayıttan yükleyerek kabul olasılığını yeniden çekemez. Savaş kararları doğrudan ilan sayılır ve anlaşmaları aşamaz. Yapay zekâ savaş sayısı sınırını ve bekleme süresini korur. Olayların sonucu oyuncuya ve haritaya göre değişir.
+## 1936–1945 seferi
+
+Her iki haritada da tek sefer kuralı geçerlidir. Oyuncular ve botlar tarihsel teklifleri kabul veya reddedebilir. Üstteki tarihe dokunarak **Günlük**, **Takvim** ve bekleyen kararları aç. Olayları yıla göre süz ve **Haritada göster** düğmesiyle bölgeye git. Dünya takvimi Avrupa'daki 171 olayı da kapsar. [Takvimin tamamı](tools/CHRONICLE.md) ve [tarihsel kaynaklar](tools/HISTORY-SOURCES.md) çevrim dışı incelenebilir.
+
+Bir oyun saniyesi iki takvim günüdür. İlk olay 7 Mart 1936'da Ren Bölgesi'nde değerlendirilir. Yerel maç durunca takvim durur. Çevrim içi maçta simülasyon sunucuda sürer. Her karar için 45 oyun saniyesi vardır. Bildirimi kapatırsan tarihe dokunarak geri dön. Zaman aşımında teklif reddedilir. Geçerli bir antlaşma veya önceki bir ret sonraki olayın uygulanmasını engelleyebilir. Gerekçe ve sonuç günlükte kalır.
+
+Bir muharebe haberi tek başına toprak kazandırmaz. Bazı harekâtlar savaş başlatabilir veya mevcut birliklere emir verebilir. Botlar sahadaki güçlerini, görünür tehditleri, ilişkileri ve sürmekte olan savaşları hesaba katar. İşgalde askerî denetim değişir. Egemenlik önceki devlette kalır. İlhak, bağımsızlık veya toprak devri egemenliği de değiştirebilir. Eski Avrupa kayıtlarında geçmiş tarihler tekrar oynatılmaz.
+
+Takvim girdileri `src/chronicle-data.ts` içinde tutulur. `src/chronicle-types.ts` ortak etki ve karar türlerini, `src/schedule.ts` harita kapsamını, `src/chronicle.ts` koşullar ile oyları, `src/chronicle-land.ts` bölge kurallarını yönetir. Yeni bir olay eklerken benzersiz kimlik, tarih, metinler, katılımcılar ve önkoşulları tanımla. Toprak değişiminde bölge eşlemesini ve üçüncü taraf kontrolünü sına. Takvim dizinini yenilemek için `ballfront/` içinde `node --import tsx tools/chronicle-index.mjs` çalıştır.
 
 ### Özel Operasyonlar
 
-Sitede **Özel Operasyonlar** düğmesi 10 seçenek açar. **Barbarossa Harekâtı** ile yerel bir cephe seç veya **Sunucu Oluştur** üzerinden 1941 odası aç. Hızlı eşleşme 1936 odalarında kalır. Eski kayıtlar kendi sınır ve birlikleriyle devam eder. Güncel başlangıç düzeni için yeni oyun aç.
+Sitede Avrupa haritasındaki **Özel Operasyonlar** düğmesi 10 seçenek açar. **Barbarossa Harekâtı** ile yerel bir cephe seç veya **Sunucu Oluştur** üzerinden 1941 odası aç. Hızlı eşleşme 1936 odalarında kalır. Eski kayıtlar kendi sınır ve birlikleriyle devam eder. Güncel başlangıç düzeni için yeni oyun aç.
 
 **Barbarossa Harekâtı · 22 Haziran 1941** Almanya’nın 80, Sovyetler Birliği’nin 70 kara birliğiyle başlar. Onarlı ordular sınırda hazırdır. İlk 20 saniye kara birlikleri mevzi alabilir, ardından ateş açabilir. Hava ve deniz kuvvetleri bu sayılara dahil değildir. Başlangıçta aktif savaş Almanya ile Sovyetler Birliği arasındadır.
 
@@ -46,7 +57,7 @@ Karttaki madalya, orduya bağlı askerlerin seviyesini, moralini, ikmalini ve al
 - Mini haritada gitmek istediğin yere dokun. **F** başkente veya operasyon bölgesine döner. **Esc** menüyü açar.
 - Sitede **Tam ekran** düğmesi ana menüde, oyun çubuğunda ve ayarlarda bulunur. Mobilde maça girerken tarayıcıdan tam ekran ve yatay yön istenir. Tarayıcı izin vermese bile oyun alanı sayfayı kaplar ve telefonu dik tutarken yatay gösterilir. Tarayıcı çubuğu görünür kalabilir. **Tam ekrandan çık** ile site gezinme çubuğuna dönebilirsin.
 
-1936 haritasında 35 ülkeye dağılmış **9.365 kara bölgesi** var. Başlangıçta Yugoslavya 290, Romanya 292, Almanya 390, Türkiye 364 bölge yönetir. Her kara bölgesinin taban getirisi eşittir. Şehir ve bina katkıları ayrıca hesaplanır. 1941'de aynı bölgeler dönemin işgal durumuna göre el değiştirir.
+Avrupa 1936 haritasında 35 ülkeye dağılmış **9.365 kara bölgesi** var. Başlangıçta Yugoslavya 290, Romanya 292, Almanya 390, Türkiye 364 bölge yönetir. Her kara bölgesinin taban getirisi eşittir. Şehir ve bina katkıları ayrıca hesaplanır. 1941'de aynı bölgeler dönemin işgal durumuna göre el değiştirir.
 
 Eski bir sefer açıldığında oyun kayıtlı haritayı otomatik olarak dönüştürür. Aynı idari alan içinde birleşen bölgelerde cephe çizgileri yaklaşık aktarılır. Aynı türden iki tesis birleşirse yüksek seviye korunur. Güncellemeden önce açık kalan çevrim içi sekmeyi yenile.
 
@@ -100,6 +111,10 @@ Edirne düşer veya kara yolu kesilirse 45 oyun saniyesi içinde bağlantıyı g
 
 ### Çevrim içi odalar
 
+Avrupa istemcisi `/ballfront/index.html` ve `/api/ballfront`, Dünya istemcisi `/ballfront/world/index.html` ve `/api/ballfront?theatre=world` kullanır. Oda, lobi, yeniden bağlanma anahtarı ve kayıtlar harita bazında ayrıdır. Dünya için yerel veritabanı `ballfront:1936:world:campaigns` adını taşır. Tek oyunculu seferlerde yetki Worker'dadır. Çevrim içi kararı sunucu doğrular.
+
+Harita geometrisi modül düzeyinde önbelleklendiği için `tools/world-runtime.mjs` sunucu derlemesinden önce aynı kuralları Dünya atlasıyla ayrı modül ağacında hazırlar. `.world-runtime/` otomatik üretilir. Kaynakları `src/` ve `server/` içinde düzenle. `build:site` her iki harita için ayrı istemci ve Worker çıkarır.
+
 Next sunucusu aynı odada 8 milisaniye içinde gelen durum sorgularını tek işlemde hesaplar. Emirleri ayrı işler. Rota denetiminin son durumunu odanın özel kaydıyla saklar. Arazi ve liman değişikliklerini kontrol eder, her sorguda sakin cephelerin rotalarını yeniden çizmez. Değişmeyen kara geçişlerinin geometrisini iki sınırlı önbellekte tutar.
 
 Her istemci yalnızca kendi görüşünden üretilen durumu alır. Aynı sunucu örneğindeki sonraki sorgularda geçerli sürüm anahtarıyla değişen bölgeler, ülkeler ve birlik alanları gönderilir. Sunucu değişirse, yanıt kaybolursa veya oyuncu yeniden bağlanırsa tam görünüm döner. Geçici önbellek sunucu örneği başına en fazla 64 görünüm saklar ve 30 saniye kullanılmayanları sonraki sorguda kaldırır. Eski istemciler tam görünüm alabilir.
@@ -117,7 +132,7 @@ Anahtarları istemciye aktarma. Redis yapılandırılmadığında veriler tek No
 
 ## Bağımsız Socket.IO sunucusu
 
-Kısa bağlantı kesintisinde orduya verilen emirler üç oyun saniyesi korunur. Oyuncu dönmezse bot sonraki karar turunda yönetimi devralır.
+Avrupa için `/socket.io`, Dünya için `/world/socket.io` yollarını WebSocket bağlantılarına aç. Kısa bağlantı kesintisinde orduya verilen emirler üç oyun saniyesi korunur. Oyuncu dönmezse bot sonraki karar turunda yönetimi devralır.
 
 `ballfront/` içinde `npm ci` çalıştır. Geliştirmede `npm run dev`, yayında `npm run build` ardından `npm start` kullan. Varsayılan adres `http://localhost:4173`, sağlık kontrolü `/healthz`. Ters vekilde `/socket.io/` için WebSocket desteği aç ve `BF_ORIGIN` değerini sitenin dış adresine ayarla. Dinleme adresini `HOST` ve `PORT` belirler.
 
@@ -151,12 +166,18 @@ node tools/fronts-browser.mjs
 node tools/academy.mjs
 node tools/thrace-browser.mjs
 node tools/site-browser.mjs
+BF_WORLD=1 node tools/site-browser.mjs
+node tools/world-browser.mjs
 node tools/site-load.mjs
+BF_WORLD=1 node tools/site-load.mjs
 node tools/history-browser.mjs
+node tools/world-runtime.mjs && node --import tsx tools/decade.mjs
 node tools/operations-browser.mjs
 node tools/local-saves.mjs
 ```
 
+- **decade** iki haritada da on yıl boyunca gerçek simülasyon adımlarını çalıştırır. Takvimde yanlış zamanda açılan, kaybolan veya sonuçlanmadan kalan bir karar olursa hata verir.
+- **world-browser** Dünya haritasına geçişi, Japonya seçimini, Pasifik takvimini ve seferi yeniden açmayı sınar. **BF_WORLD=1** iki oturumlu site ve yük testlerini Dünya sunucusuna yönlendirir.
 - **Tarayıcı** kontrolleri bağımsız Socket.IO istemcisini ve sitedeki yerel oyunu ayrı çalıştırır. **landscape** gerçek Next.js iframe'inde dokunmayı, portre dönüşümünü ve tam ekran reddini dener.
 - **graphics** WebGL 2 kapalıyken açılışı, çizim hatasını ve bağlam kaybından dönüşü sınar. **site-browser** masaüstü ve dokunmatik Chromium oturumlarıyla aynı kilitli odada bölge devrini, ortak yönetim davetini, iki ismi ve yeniden bağlanmayı denetler. **history-browser** kapalı bir kayıt üzerinden Avusturya kararına ulaşır ve 1941 kaydının bağımsızlığını denetler.
 - **campaign-browser** sekmeler arasında aynı üretimi ve emirleri karşılaştırıp örnek bir terfiyle madalyayı sınar. **fronts-browser** iki işgal ve bir ikmal kesintisi içeren test kaydı kullanır. **academy** yedi adımı gerçek süreyle uygular. **thrace-browser** uzun beklemeleri kısaltmak için kapatılmış görev kaydının zamanını ilerletir. Birim testleri savunmalı ve emirsiz görevleri başlangıçtan sona simüle eder.

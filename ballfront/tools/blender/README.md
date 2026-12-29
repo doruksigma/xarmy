@@ -63,7 +63,7 @@ Aşağıdaki komutları deponun `ballfront` klasöründe çalıştır. Örnek ş
 | --- | --- | --- | --- |
 | `regiment.py` | `field-kit.blend` | `field-kit.glb` | Küre, gözler, dört miğfer biçimi, subay üniforması ve piyade donanımı |
 | `arsenal.py` | `arsenal.blend` | `arsenal.glb` | Dört kara aracı ve silahı, iki uçak, üç deniz aracı, iki kule, iki namlu ve ortak pervane |
-| `architecture.py` | `architecture.blend` | `architecture.glb` | Evler, anıtlar, askerî ve sanayi tesisleri, viyadük, ağaçlar ve dağlardan oluşan 16 parça |
+| `architecture.py` | `architecture.blend` | `architecture.glb` | Evler, anıtlar, askerî ve sanayi tesisleri, viyadük, ağaçlar ve dağlardan oluşan 30 parça |
 
 Windows PowerShell'de yalnızca yenilemek istediğin betikleri çalıştır.
 
@@ -86,6 +86,7 @@ done
 
 - `figurines.py` dosyasını `regiment.py` çağırır. Subay şapkasını, ceketi, piyade kemerini, çantaları veya tüfeği değiştirince `regiment.py` çalıştır. Blender sahnesinde farklı başlıklar aynı küre üzerine oturur. Birini incelerken diğerlerini gizleyebilirsin. `src/models/field-kit.ts` ülke renklerini uygular ve aynı biçimdeki üniformaların geometri tamponlarını paylaşır.
 - `arsenal.py` hareketli parçaları ayrı tutar. Yerel konumları her eksende −1 ile +1 arasında tut. Dışa aktarımın sonundaki `compact()` adımı `KHR_mesh_quantization` ile konumları 16 bit, normalleri ve köşe renklerini 8 bit saklar. Renklerin alfa kanalı yüzey parlaklığıdır. `src/models/arsenal.ts` bunu Three.js malzemesine aktarır. Kule, namlu, pervane, palet, bayrak ve mürettebat konumlarını `src/Models.tsx` ile uyumlu tut.
+- Dünya haritasındaki 14 ek parça bölgesel yapıları ve bitkileri temsil eder. Pagoda, Machiya, Stupa, Durbar, Adobe, Kasbah, Mission, Capitol, Deco, Stilts, Tukul, GreatCourt, Palm ve Acacia aynı GLB içinde bulunur. Bayrak ve üniforma renklerini istemci üretir.
 - `architecture.py` nesneleri Blender'da yan yana gösterir. Harita ise aynı geometriyi birçok noktada kullanır. Dizilim için uygulanan nesne dönüşümlerini tepe koordinatlarına işleme. Yeni bir parçayı `src/scene/architecture.ts` listesindeki adıyla kaydet ve `src/scene/landmarks.tsx` içindeki yerleşimini kontrol et.
 
 ## Menü manzarası
@@ -105,6 +106,6 @@ PowerShell'de `"$BLENDER_EXE"` yerine `& $env:BLENDER_EXE`, ImageMagick 7'de `co
 Aşağıdaki testler gerçek GLB dosyalarını Three.js ile açar. Geometri, boyama, ülke çeşitleri, hareketli araç parçaları, yerel ölçek ve iki ayrıntı seviyesindeki yedek araç modelleri denetlenir. Betikler modeli yeniden üretmez. `ballfront` klasöründe Node.js 22 veya üzeriyle çalıştır.
 
 ```sh
-npx --no-install tsx --test src/scene/field-kit.test.ts src/scene/arsenal.test.ts src/scene/architecture.test.ts
+npx --no-install tsx --test src/scene/field-kit.test.ts src/scene/arsenal.test.ts src/scene/architecture.test.ts src/scene/world-art.test.ts
 npm run build
 ```

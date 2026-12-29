@@ -1,3 +1,4 @@
+import { occupyAfterDefeat } from './chronicle-land'
 import { timeline } from './calendar'
 import { nation, countriesFor, regions } from './atlas'
 import { aiProfiles as profiles, config, stats } from './balance'
@@ -105,10 +106,13 @@ function relations(g: Game, id: string, intel: Intel, round: number, act: Action
       const { from, treaty } = offer
       const joint = opponents(g, from).some((country) => wars.includes(country))
       const threat = enemyPower.get(from) ?? 0
+      const affinity = g.chronicle?.relations[[id, from].sort().join('/')] ?? 0
       const accept =
-        treaty === 'nap' ||
+        (treaty === 'nap' && affinity >= -25) ||
         (treaty === 'alliance' &&
-          (joint || (peers.has(from) && !g.alliances.some((pair) => pair.includes(id))))) ||
+          (joint ||
+            affinity >= 25 ||
+            (affinity >= -10 && peers.has(from) && !g.alliances.some((pair) => pair.includes(id))))) ||
         (treaty === 'access' && (joint || allied(g, from, id) || threat < power * 0.35)) ||
         (treaty === 'peace' && (wars.length > 1 || threat > power * 0.55 || !!g.countries[id].surrender)) ||
         (treaty === 'demand' &&
@@ -125,6 +129,13 @@ function relations(g: Game, id: string, intel: Intel, round: number, act: Action
         act({ type: 'diplomacy', target: strongest, action: 'peace' })
     }
     return
+  }
+  // Historical plans set the agenda until the calendar ends. Combat,
+  // defending, diplomacy and responses to player actions remain active.
+  if (g.chronicle && g.elapsed < 1826.5) {
+    // A neighbour can exploit a genuine diplomatic fracture, without
+    // queuing unrelated conquests during a calm pre-war period.
+    if (![...peers.keys()].some((x) => (g.chronicle!.relations[[id, x].sort().join('/')] ?? 0) < -10)) return
   }
   const profile = profiles[g.difficulty]
   // Evaluate the current map again at declaration. Keep independent fronts
@@ -144,6 +155,7 @@ function relations(g: Game, id: string, intel: Intel, round: number, act: Action
       : []
   const area = (x: string) => intel.territory.get(x) ?? 0
   const canTarget = (x: string) =>
+    (!g.chronicle || g.elapsed >= 1826.5 || (g.chronicle.relations[[id, x].sort().join('/')] ?? 0) < -10) &&
     area(x) < intel.home.length &&
     (peers.has(x) || intel.coast.has(x)) &&
     !blocked(g, id, x) &&
@@ -491,7 +503,8 @@ export function aiStep(g: Game, dt: number, dispatch: (g: Game, id: string, cmd:
     const round = Math.floor(turn / nations.length)
     const act: Action = (cmd) => dispatch(g, id, cmd)
     for (const pending of [...g.settlements])
-      if (pending.winner === id) act({ type: 'settle', target: pending.loser, deal: 'annex' })
+      if (pending.winner === id && !occupyAfterDefeat(g, pending.loser, id))
+        act({ type: 'settle', target: pending.loser, deal: 'annex' })
     const intel = inspect(g, id)
     releaseForAI(intel.forces)
     const beforeProduction = g.units.length

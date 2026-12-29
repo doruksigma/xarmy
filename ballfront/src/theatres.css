@@ -1,0 +1,54 @@
+.theatre {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  background: #08131eaf;
+  border: 1px solid #e3d7bb40;
+  border-radius: 7px;
+  padding: 3px;
+}
+.theatre button,
+.home .playOptions .theatre button {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px;
+  gap: 6px;
+  justify-content: center;
+  height: clamp(32px, 4.6vh, 46px);
+  font-size: clamp(13px, 1.8vh, 18px);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: #afb9c8;
+}
+.theatre button[aria-pressed='true'],
+.home .playOptions .theatre button[aria-pressed='true'] {
+  background: linear-gradient(150deg, #5b4a2e, #392e1e);
+  border-color: #d9af61;
+  color: #ffe1a3;
+}
+.theatre button span {
+  font-size: 0.78em;
+  opacity: 0.7;
+}
+.theatre button svg,
+.home .playOptions .theatre button svg.lucide {
+  height: 17px;
+  width: 17px;
+  color: inherit;
+}
+@media (max-height: 540px) {
+  .picker:has(.theatre) {
+    gap: 4px;
+    padding: 6px 10px;
+  }
+  .picker .theatre button {
+    height: 26px;
+  }
+  .picker .nations {
+    min-height: 48px;
+  }
+  .home .playOptions:has(.theatre) {
+    gap: 4px;
+  }
+}

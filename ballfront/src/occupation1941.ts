@@ -1,6 +1,6 @@
 import { balkanOwner } from './balkan-map'
 import { easternOwner } from './eastern1941'
-import { height, width, regions, states1941, capitalName, nation } from './atlas'
+import { coordinates, height, width, regions, states1941, capitalName, nation } from './atlas'
 import type { Game, Region } from './contract'
 
 // The unoccupied zone followed a winding line from the Basque frontier via
@@ -40,8 +40,8 @@ function freeZone(x: number, y: number) {
   return inside
 }
 export function westernOwner(r: Region) {
-  const lon = (r.x * 84) / width - 25
-  const lat = 72 - (r.y * 44) / height
+  const { lon } = coordinates(r)
+  const { lat } = coordinates(r)
   if (r.home === 'france') {
     if (r.province === 'İskenderun Sancağı') return 'turkey'
     // Allied advance into the Levant, including Damascus (21 June).
@@ -103,7 +103,11 @@ export const owners1941 = regions.map((r) => {
   return administrations[owner] ?? owner
 })
 export function homeland(g: Game, r: Region) {
-  return g.countries.vichy ? owners1941[r.id] : r.home
+  return g.chronicle
+    ? (g.chronicle.titles[r.id] ?? g.provinces[r.id].owner)
+    : g.countries.vichy
+      ? owners1941[r.id]
+      : r.home
 }
 export const cities1941: Region[] = [
   ...states1941.map((n) => ({ ...regions[n.capital], capital: true, city: capitalName(n.id) })),

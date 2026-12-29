@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import test from 'node:test'
 import { nation, regions } from '../src/atlas'
+import { schedule, stepChronicle } from '../src/chronicle'
 import { stacks } from '../src/balls-view'
 import { stats } from '../src/balance'
 import { unpack, type Reply } from '../src/site-protocol'
@@ -375,5 +376,45 @@ test(
       (await send(nonce(32), 'join', { country: 'vichy', code: quick.room!.code })).notice,
       'Geçersiz ülke',
     )
+  },
+)
+
+test(
+  'site archive preserves private decisions, authoritative voting and the shared outcome across a resume',
+  { skip: sharedStorage },
+  async (t) => {
+    const now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    const host = nonce(32), guest = nonce(32)
+    let code: string | undefined
+    const send = (token: string, op: string, data?: unknown) =>
+      siteRequest({ atlas: regions.length, token, name: 'Player', op, code, rid: nonce(), data })
+    const first = await send(host, 'join', {
+      country: 'germany',
+      create: { name: 'Rhein', difficulty: 'normal', private: true },
+    })
+    code = first.room!.code
+    await send(guest, 'join', { country: 'france', code })
+    type Fixture = { game: Game }
+    await transact<Stored<Fixture>, void>('room:' + code, 180, (stored) => {
+      assert.ok(stored)
+      const room = restore<Fixture>(stored)
+      room.game.elapsed = schedule[0].at
+      stepChronicle(room.game)
+      return { next: archive(room), result: undefined }
+    })
+    const diary = async (token: string, op: string) => unpack((await send(token, op)).game!).chronicle!
+    const waiting = await diary(host, 'resume')
+    assert.equal(waiting.pending[0].event, 'rhineland')
+    assert.equal(waiting.seed, undefined)
+    assert.deepEqual((await diary(guest, 'sync')).pending, [])
+    const command = { type: 'history', id: waiting.pending[0].id, accept: true }
+    assert.ok((await send(guest, 'cmd', command)).notice)
+    assert.equal((await send(host, 'cmd', command)).notice, undefined)
+    assert.ok((await send(host, 'cmd', { ...command, accept: false })).notice)
+    const after = await diary(host, 'resume')
+    assert.equal(after.outcomes.rhineland.result, 'accepted')
+    assert.deepEqual(after.pending, [])
+    assert.deepEqual((await diary(guest, 'sync')).outcomes, after.outcomes)
   },
 )

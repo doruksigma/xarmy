@@ -1,5 +1,6 @@
 import type { Command, Commander, Entity, Game, Point, Unit } from './contract'
 import { regions, borders } from './atlas'
+import { seaDelta, oceanX } from './dateline'
 import { config, stats } from './balance'
 import { missionRange, sortie, validBase, type Mission } from './air'
 import { atWar, notify } from './diplomacy'
@@ -99,14 +100,16 @@ function shore(land: number, sea: number) {
   launches.set(key, result)
   return result
 }
-function move(e: Point, to: Point, budget: number) {
-  const d = dist(e, to)
+function move(e: Point, to: Point, budget: number, sailing = false) {
+  const dx = sailing ? seaDelta(e.x, to.x) : to.x - e.x
+  const d = Math.sqrt(dx ** 2 + (to.y - e.y) ** 2)
   if (d <= budget) {
     e.x = to.x
     e.y = to.y
     return budget - d
   }
-  e.x += ((to.x - e.x) * budget) / d
+  const x = e.x + (dx * budget) / d
+  e.x = sailing ? oceanX(x) : x
   e.y += ((to.y - e.y) * budget) / d
   return 0
 }
@@ -122,7 +125,7 @@ function cruise(e: Entity, budget: number) {
       if (dist(e, beach) > 1e-6) return
       e.region = id
     }
-    budget = move(e, target, budget)
+    budget = move(e, target, budget, true)
     if (dist(e, target) > 1e-6) return
     e.region = id
     e.path.shift()
@@ -210,7 +213,8 @@ export function navyAction(g: Game, country: string, cmd: Command): string | nul
 // Flights do not follow sea lanes. A shallow spatial bin lookup updates the
 // plane's actual region en route, not the destination's fog at takeoff.
 const bins = new Map<number, number[]>()
-const cell = (p: Point) => Math.floor(p.x / 4) + 80 * Math.floor(p.y / 4)
+const stride = 128 // 90 columns on the global chart, plus a margin for combat queries
+const cell = (p: Point) => Math.floor(p.x / 4) + stride * Math.floor(p.y / 4)
 function locate(p: Unit) {
   if (!bins.size)
     for (const r of regions) {
@@ -226,7 +230,7 @@ function locate(p: Unit) {
       }
       for (let y = Math.floor(top / 4); y <= Math.floor(bottom / 4); y++)
         for (let x = Math.floor(left / 4); x <= Math.floor(right / 4); x++) {
-          const k = x + y * 80
+          const k = x + y * stride
           if (!bins.has(k)) bins.set(k, [])
           bins.get(k)!.push(r.id)
         }
@@ -265,7 +269,7 @@ function combatIndex(g: Game) {
       score = Infinity
     for (let y = -depth; y <= depth; y++)
       for (let x = -depth; x <= depth; x++) {
-        const nearby = buckets.get(center + x + y * 80)
+        const nearby = buckets.get(center + x + y * stride)
         if (!nearby) continue
         for (const v of nearby) {
           if (v.hp <= 0 || !hostile.has(v.owner)) continue
@@ -507,13 +511,13 @@ function convoy(g: Game, c: Commander, members: Unit[], dt: number) {
   let distance = 0,
     prior: Point = c
   for (const id of c.path) {
-    distance += dist(prior, regions[id])
+    distance += Math.hypot(seaDelta(prior.x, regions[id].x), regions[id].y - prior.y)
     prior = regions[id]
   }
   c.eta = distance / speed
   for (const u of members) {
     u.region = c.region
-    move(u, c, speed * 1.6 * dt)
+    move(u, c, speed * 1.6 * dt, true)
   }
   if (c.path.length || members.some((u) => dist(c, u) > 0.1)) return
   delete c.voyage

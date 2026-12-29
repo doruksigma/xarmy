@@ -21,8 +21,8 @@ import {
 } from 'three'
 import { facade, belfry, airstrip, foundry, harbour, encampment, pillbox, crossing } from './hamlets'
 import { summit, spruce, broadleaf, project, weathering } from './woodland'
-import { regions, rivers, regionWeight } from '../atlas'
-import { townStyle, useArchitecture, type Architecture, type Miniature } from './architecture'
+import { regions, rivers, regionWeight, world } from '../atlas'
+import { townStyle, treeStyle, useArchitecture, type Architecture, type Miniature } from './architecture'
 import { instanceVisibility } from './culling'
 import type { Game, Point, Region } from '../contract'
 import { GROUND } from './camera'
@@ -192,7 +192,7 @@ function decorate(quality: number, assets?: Architecture) {
         if (assets) {
           const width = w * (pine ? 1.12 : 1.39)
           k.part(
-            pine ? 'Fir' : 'Orchard',
+            treeStyle(r, world, pine),
             x,
             0,
             z,
@@ -213,7 +213,7 @@ function decorate(quality: number, assets?: Architecture) {
     if (!r.city && !r.capital) continue
     const x = r.x,
       z = r.y
-    const { landmark, house } = townStyle(r)
+    const { landmark, house } = townStyle(r, world)
     main.shade(x, z, r.capital ? 1.01 : 0.65)
     // Two staggered streets with a clear rear quarter for civic monuments.
     // Keep the same footprint for both LODs to avoid a jump when zooming.
@@ -253,7 +253,17 @@ function decorate(quality: number, assets?: Architecture) {
       )
       if (hi) {
         if (assets)
-          fine.part(clay ? 'Townhouse' : house, px, 0, pz, w, h, w, i % 2 ? '#fff2de' : '#ffffff', yaw)
+          fine.part(
+            clay && !world ? 'Townhouse' : house,
+            px,
+            0,
+            pz,
+            w,
+            h,
+            w,
+            i % 2 ? '#fff2de' : '#ffffff',
+            yaw,
+          )
         else fine.part('facade', px, 0, pz, w, h * 0.7, w, '#ffffff', yaw)
         fine.shade(px, pz, w * 1.58)
       }
@@ -268,7 +278,8 @@ function decorate(quality: number, assets?: Architecture) {
         if (!contains(r, { x: px, y: pz })) continue
         const h = i === 1 ? 0.39 : 0.27
         fine.shade(px, pz, 0.21)
-        if (assets) fine.part('Fir', px, 0, pz, 0.16, h, 0.165, i === 1 ? '#cee9d8' : '#ffffff', i)
+        if (assets)
+          fine.part(treeStyle(r, world, true), px, 0, pz, 0.16, h, 0.165, i === 1 ? '#cee9d8' : '#ffffff', i)
         else {
           fine.part('cube', px, 0.055, pz, 0.035, 0.11, 0.035, '#633927')
           fine.part('foliage', px, h / 2 + 0.061, pz, 0.153, h, 0.15, i === 1 ? '#397a4b' : '#659347')

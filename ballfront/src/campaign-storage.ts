@@ -1,4 +1,4 @@
-import { nation, regions } from './atlas'
+import { world, nation, regions } from './atlas'
 import previous from './legacy-atlas.json'
 import { buildings, land, sea, type Commander, type Entity, type Game, type Province } from './contract'
 import { updateIncome } from './economy'
@@ -30,6 +30,8 @@ export function archive<T extends { game: Game }>(room: T): Stored<T> {
 
 export function restore<T extends { game: Game }>(room: Stored<T>): T {
   const { provinces } = room.game
+  if (world && (Array.isArray(provinces) ? provinces.length : provinces.atlas) !== regions.length)
+    throw new Error('Kayıt haritası uyumsuz.')
   if (Array.isArray(provinces)) {
     if (provinces.length !== regions.length) upgrade(room.game as Game)
     return room as T
@@ -165,9 +167,10 @@ function upgrade(g: Game) {
     const goal = port ?? target
     const path = landPath(g, e.owner, e.region, goal)
     if (!path) return pauseEntity(e)
-    const dest = port === undefined && e.tx !== undefined && e.ty !== undefined
-      ? interior(goal, { x: e.tx, y: e.ty })
-      : regions[goal]
+    const dest =
+      port === undefined && e.tx !== undefined && e.ty !== undefined
+        ? interior(goal, { x: e.tx, y: e.ty })
+        : regions[goal]
     setPath(e, path, dest)
   }
   for (const c of g.commanders) {

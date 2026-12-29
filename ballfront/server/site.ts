@@ -1,11 +1,12 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import { countriesFor, regions } from '../src/atlas'
+import { world, countriesFor, regions } from '../src/atlas'
 import { archive, restore, type Stored } from '../src/campaign-storage'
 import { checkpoint, restorePlanning, type PlanningCheckpoint } from '../src/army'
 import { sendView } from './site-frames'
 import { config } from '../src/balance'
+import { upgradeDiary } from '../src/chronicle'
 import { command, createGame, step } from '../src/engine'
 import { politicalView, visionFor } from '../src/vision'
 import { claimGarrison, type GarrisonHistory } from '../src/garrison'
@@ -328,7 +329,7 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
     const parsed = admission.safeParse(input.data)
     if (!parsed.success) return invalid()
     const { create, country, password } = parsed.data
-    if ((create && parsed.data.code) || create?.training) return invalid()
+    if ((create && parsed.data.code) || create?.training || (world && create?.scenario)) return invalid()
     joining = country
     code = parsed.data.code
     if (!code && !create) code = (await list()).find((r) => !r.scenario && r.free.includes(country))?.code
@@ -338,7 +339,7 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
       initial = {
         id: fresh(16),
         code,
-        name: filter(create?.name || 'Europa ' + code),
+        name: filter(create?.name || (world ? 'World ' : 'Europa ') + code),
         private: !!create?.private || !!secure,
         lock: secure?.toString('hex'),
         game: createGame(create?.difficulty || 'normal', create?.scenario),
@@ -411,7 +412,7 @@ function runRoom(code: string, queries: Query[], joining?: string, initial?: Roo
     if (!joining && !queries.some((q) => users.has(q.user))) return reject()
     // Existing rooms used one country key per seat. Assign opaque IDs once,
     // before building a public roster, without changing the active lease.
-    let migrated = false
+    let migrated = upgradeDiary(r.game)
     for (const [country, s] of Object.entries(r.seats)) {
       if (s.id) continue
       delete r.seats[country]

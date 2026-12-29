@@ -18,7 +18,7 @@ const owner = 'turkey',
 const justify = { type: 'diplomacy', action: 'justify', target: rival } as const
 const war = { ...justify, action: 'war' } as const
 function start() {
-  const game = createGame('easy')
+  const game = createGame('easy', undefined, 'legacy')
   game.players[owner] = 'Ada'
   const s: Snapshot = {
     game,

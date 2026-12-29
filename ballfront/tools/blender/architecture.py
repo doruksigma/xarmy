@@ -108,7 +108,7 @@ class Model:
         obj = bpy.data.objects.new(self.name,mesh)
         bpy.context.collection.objects.link(obj)
         # A non-destructive grid makes the saved scene easy to edit.
-        obj.location = (((index % 4)-1.5)*1.85, (index // 4 - 1.5)*1.85, 0)
+        obj.location = (((index % 6)-2.5)*1.85, (index // 6 - 2)*1.85, 0)
         obj.scale = size
         print('Miniature',self.name,len(mesh.loop_triangles), 'triangles')
 
@@ -423,6 +423,274 @@ def mountain(snow):
     return m
 
 
+# The world campaign. Houses occupy one block, civic buildings use smaller
+# ground plans and trees keep a particularly small triangle budget.
+JADE = '286664'
+VERMILION = 'c73a26'
+CINNABAR = '9c3426'
+
+
+def eaves(m,x,y,z,r,w,roof):
+    # A curved four-sided pavilion roof. High corners, scooped centre.
+    def ring(a,h,bend):
+        return [(x+u*a,y+v*a,h+abs(u*v)*bend) for u,v in
+                [(-1,-1),(0,-1),(1,-1),(1,0),(1,1),(0,1),(-1,1),(-1,0)]]
+    m.skin(BRASS,[ring(r,z,.055),ring(r,z+.012,.055)],False)
+    m.skin(roof,[ring(r,z+.012,.055),ring(r*.65,z+.041,.016),ring(w,z+.132,0)])
+
+
+def pagoda():
+    m=Model('Pagoda')
+    m.box(STONE,0,0,.032,.57,.57,.064,.035)
+    m.box(IVORY,0,0,.077,.5,.5,.038)
+    for i in range(3):
+        h=.094+.25*i
+        a=.19-.034*i
+        m.box(VERMILION,0,0,h+.09,a*2,a*2,.185)
+        for side in range(4):
+            m.front(BEAM,side,0,a+.002,h+.065,1.64*a,.123)
+            for j in [-1,0,1]:
+                m.front(IVORY,side,j*a*.53,a+.004,h+.078,a*.39,.07)
+            m.front(BRASS,side,0,a+.008,h+.022,1.8*a,.012)
+        m.box(CINNABAR,0,0,h+.157,2.32*a,2.32*a,.04)
+        eaves(m,0,0,h+.16,a+.136,.047 if i==2 else a*.49,JADE)
+    m.turned(BRASS,0,0,[(.86,.055),(.926,.035),(.952,.045),(.984,.023),
+                           (1.014,.036),(1.034,.019),(1.16,.004)],8)
+    return m
+
+
+def machiya():
+    m=Model('Machiya',.32)
+    m.box(STONE,0,0,.045,1.04,.82,.09)
+    m.box(PLASTER,0,0,.383,1,.78,.62)
+    for side,d in enumerate([.39,.5,.39,.5]):
+        for i in [-1,0,1]:
+            for z in [.22,.558]:
+                m.front(BEAM,side,i*d*.56,d+.002,z,d*.47,.22)
+                m.front(SKY if z>.5 else GLASS,side,i*d*.56,d+.005,z,d*.34,.17)
+                m.front(OAK,side,i*d*.56,d+.007,z,.019,.18)
+    m.front(VERMILION,0,0,.403,.205,.207,.28)
+    m.front(BRASS,0,0,.406,.205,.012,.28)
+    for x in [-.49,.49]:
+        for y in [-.39,.39]:
+            m.box(BEAM,x,y,.371,.046,.046,.65)
+    m.box(OAK,0,0,.345,1.08,.85,.06)
+    m.hip(GRAPHITE,0,0,.36,1.24,1.08,.15,.79)
+    m.hip(SLATE,0,0,.68,1.21,1.04,.31,.835)
+    m.box(INK,0,0,.986,.982,.082,.094)
+    return m
+
+
+def stupa():
+    m=Model('Stupa')
+    for i in range(3):
+        m.box(IVORY if i!=1 else TERRA,0,0,.037+.074*i,.65-i*.08,.65-i*.08,.074,.043)
+    m.turned(BRASS,0,0,[(.22,.234),(.265,.236),(.29,.21),(.319,.224),
+                        (.34,.18),(.378,.19),(.449,.142),(.56,.125),(.632,.07)],12)
+    m.box(VERMILION,0,0,.655,.145,.145,.074)
+    m.turned(BRASS,0,0,[(.69,.108),(.74,.079),(.766,.09),(.84,.051),(.863,.058),
+                        (.934,.031),(.96,.045),(1,.02),(1.143,.003)],10)
+    for i in [-1,1]:
+        for j in [-1,1]:
+            m.turned(COPPER,.233*i,.233*j,[(.109,.047),(.23,.052),(.315,.007)],6)
+    return m
+
+
+def durbar():
+    m=Model('Durbar')
+    m.box(IVORY,0,0,.052,.75,.64,.104)
+    m.box(BRICK,0,0,.235,.6,.48,.286)
+    m.box(IVORY,0,0,.392,.65,.533,.042)
+    m.box(CINNABAR,0,0,.335,.31,.55,.4)
+    for side in [0,2]:
+        m.front(SAND,side,0,.277,.29,.234,.368)
+        m.front(INK,side,0,.279,.242,.164,.27)
+        for x in [-.224,.224]:
+            m.front(PLASTER,side,x,.242,.222,.096,.184)
+            m.front(GLASS,side,x,.244,.212,.06,.14)
+    m.turned(IVORY,0,0,[(.502,.17),(.6,.151),(.665,.18),(.742,.15),(.823,.057),(.863,.019)],12)
+    m.turned(BRASS,0,0,[(.804,.082),(.848,.047),(.893,.021),(.916,.032),(.987,.005)],8)
+    for i in [-1,1]:
+        for j in [-1,1]:
+            m.turned(TERRA,i*.274,j*.214,[(.28,.061),(.446,.053),(.47,.079),(.556,.047)],8)
+            m.turned(IVORY,i*.274,j*.214,[(.548,.073),(.597,.073),(.664,.019)],8)
+    return m
+
+
+def adobe():
+    m=Model('Adobe',.4)
+    m.box('d09561',0,0,.255,.98,.848,.51)
+    m.box(SAND,0,0,.503,1,.868,.041)
+    m.box('e7bf86',-.122,.09,.645,.73,.62,.288)
+    m.box(IVORY,-.122,.09,.793,.738,.629,.042)
+    m.box(BEAM,.074,-.43,.171,.227,.052,.34)
+    for i in [-1,1]:
+        m.front(GLASS,0,i*.32,.43,.307,.1,.134)
+        for x in [-.24,0,.24]:
+            m.front(OAK,i,x,.492,.26,.089,.157)
+        m.front(GLASS,0,i*.158-.122,.224,.653,.106,.125)
+    for x in [-.4,.171]:
+        m.beam(OAK,(x,-.442,.038),(x,-.442,.42),.043)
+    m.box(BEAM,-.115,-.47,.404,.75,.238,.037)
+    for x in [-.404,-.118,.171]:
+        m.box(TERRA,x,.327,.874,.102,.118,.167)
+    return m
+
+
+def kasbah():
+    m=Model('Kasbah')
+    m.box('cc8452',0,0,.171,.603,.522,.342)
+    m.box(SAND,0,0,.36,.618,.544,.05)
+    m.front(SAND,0,0,.264,.15,.219,.3)
+    m.front(BEAM,0,0,.268,.131,.15,.262)
+    for x in [-.25,.25]:
+        for y in [-.208,.208]:
+            m.skin('e3a564',[[(x+u*a,y+v*a,h) for u,v in [(-1,-1),(1,-1),(1,1),(-1,1)]]
+                             for a,h in [(.11,0),(.079,.535)]])
+            m.box(BRICK,x,y,.523,.184,.184,.032)
+            m.box(IVORY,x,y,.551,.192,.19,.027)
+            for i in [-.069,.069]:
+                for j in [-.069,.069]:
+                    m.box(SAND,x+i,y+j,.592,.048,.048,.072)
+            m.front(BEAM,0 if y<0 else 2,x,.303,.433,.037,.074)
+    m.box(SAND,0,.069,.492,.28,.261,.271)
+    m.box(BRICK,0,.069,.639,.306,.272,.037)
+    m.hip(JADE,0,.069,.655,.349,.309,.177,.084)
+    return m
+
+
+def mission():
+    m=Model('Mission',.32)
+    m.box('f1bc84',0,.065,.299,1,.73,.598)
+    m.hip(BRICK,0,.065,.572,1.157,.909,.368,.849)
+    m.box(TERRA,0,.065,.929,.996,.072,.073)
+    m.box(STONE,0,-.429,.049,1.067,.376,.098)
+    m.front(BEAM,0,0,.303,.254,.19,.4)
+    for x in [-.307,.307]:
+        m.front(COPPER,0,x,.307,.316,.172,.24)
+        m.front(INK,0,x,.31,.316,.11,.195)
+    for i in [-1,1]:
+        for y in [-.12,.19]:
+            m.front(GLASS,i,y,.502,.26,.108,.22)
+    for x in [-.48,-.154,.154,.48]:
+        m.box(PLASTER,x,-.53,.309,.046,.046,.53)
+    m.box(IVORY,0,-.454,.529,1.12,.337,.058)
+    m.hip(TERRA,0,-.35,.551,1.211,.62,.107,.929)
+    m.box(SAND,-.359,.112,.795,.143,.129,.461)
+    return m
+
+
+def civic():
+    m=Model('Capitol')
+    for i in range(4):
+        m.box(STONE if not i else SAND,0,0,i*.032+.016,.885-i*.07,.65-i*.045,.032)
+    m.box(IVORY,0,0,.254,.573,.33,.264)
+    for sign in [-1,1]:
+        for i in range(-2,3):
+            m.front(GLASS,sign+1,i*.113,.168,.243,.065,.146)
+        for i in [-.28,-.17,-.074,.074,.17,.28]:
+            m.turned(PLASTER,i,sign*.216,[(.123,.025),(.359,.021)],6)
+    m.box(IVORY,0,0,.39,.706,.52,.055)
+    m.hip(JADE,0,0,.408,.74,.57,.091,.501)
+    m.turned(IVORY,0,0,[(.46,.148),(.53,.154),(.555,.146),(.626,.146),(.637,.173)],12)
+    m.turned(COPPER,0,0,[(.636,.175),(.732,.151),(.798,.094),(.824,.044)],12)
+    m.turned(BRASS,0,0,[(.816,.041),(.89,.04),(.935,.006)],8)
+    return m
+
+
+def deco():
+    m=Model('Deco')
+    for w,h,z in [(.521,.242,0),(.4,.408,.242),(.295,.228,.65),(.223,.132,.878)]:
+        m.box('ddc6a4',0,0,z+h/2,w,w,h,.026)
+        for side in range(4):
+            for i in [-1,0,1]:
+                m.front(GLASS,side,i*w*.286,w/2+.002,z+h*.463,w*.174,h*.8)
+                m.front(SKY,side,i*w*.286,w/2+.003,z+h*.68,w*.114,h*.206)
+        m.box(SAND,0,0,z+h-.018,w+.019,w+.019,.027)
+    m.turned(COPPER,0,0,[(1.01,.126),(1.097,.073),(1.133,.064)],8)
+    m.turned(BRASS,0,0,[(1.13,.038),(1.328,.006)],6)
+    return m
+
+
+def stilts():
+    m=Model('Stilts',.36)
+    for x in [-.413,.413]:
+        for y in [-.342,.268]:
+            m.box(BEAM,x,y,.246,.06,.069,.492)
+    m.box('af7037',0,0,.365,1.069,.939,.105)
+    m.box(SAND,0,.067,.55,.922,.688,.314)
+    m.front(OAK,0,-.145,.279,.532,.246,.301)
+    for s in [-1,1]:
+        for x in [-.099,.159]:
+            m.front(GLASS,s,x,.462,.552,.105,.134)
+        m.beam(OAK,(s*.128-.144,-.694,.025),(s*.128-.144,-.428,.398),.046)
+    for i in range(4):
+        m.box(BEAM,-.144,-.652+i*.055,.071+i*.084,.29,.081,.028)
+    m.hip('945639',0,.03,.686,1.244,1.059,.456,.97)
+    m.box(BEAM,0,.03,1.134,1.142,.085,.083)
+    return m
+
+
+def tukul():
+    m=Model('Tukul')
+    m.turned('db8957',0,0,[(0,.426),(.51,.387)],10)
+    m.turned('f6d9a6',0,0,[(.185,.419),(.291,.417)],10)
+    m.box(BEAM,0,-.382,.204,.225,.144,.408)
+    m.turned('a97539',0,0,[(.466,.574),(.542,.58),(.782,.276)],10)
+    m.turned('dca758',0,0,[(.764,.329),(.942,.069),(.962,.04)],10)
+    m.turned(OAK,0,0,[(.906,.066),(1.06,.025)],6)
+    return m
+
+
+def court():
+    m=Model('GreatCourt')
+    m.box('d68c59',0,0,.194,.71,.534,.388)
+    m.box(SAND,0,0,.371,.723,.55,.041)
+    for i in [-1,0,1]:
+        x=i*.245
+        h=.775-abs(i)*.215
+        m.skin('ecab70',[[(x+u*a,-.201+v*a,z) for u,v in [(-1,-1),(1,-1),(1,1),(-1,1)]]
+                         for a,z in [(.105,0),(.067,h)]])
+        m.turned(IVORY,x,-.201,[(h,.052),(h+.099,.006)],6)
+        m.front(BEAM,0,x,.307,.132,.102,.264)
+        for j in range(1,4):
+            m.box(BEAM,x,-.205,h-.115*j,.201,.205,.025)
+    for i in range(-3,4):
+        m.box('e9b572',i*.108,.224,.428,.047,.066,.17)
+    return m
+
+
+def palm():
+    m=Model('Palm')
+    m.skin('896042',[[(x+r*cos(i*tau/5),r*sin(i*tau/5),z) for i in range(5)]
+                     for x,z,r in [(-.132,0,.066),(-.036,.424,.047),(0,.848,.041)]])
+    for i in range(9):
+        a=i*tau/9
+        peak=.928+i%3*.059
+        radius=.57-i%3*.061
+        def p(u,v,z):
+            return (u*cos(a)-v*sin(a),u*sin(a)+v*cos(a),z)
+        tip=p(radius,0,peak-.289)
+        ridge=p(radius*.54,0,peak)
+        for s in [-1,1]:
+            edge=p(radius*.54,s*.111,peak-.09)
+            for triangle in [[p(0,0,.843),ridge,edge],[ridge,tip,edge]]:
+                m.face(triangle,['608747','7c9d43','386e42'][i%3],(0,0,1))
+                m.face(triangle,'42663d',(0,0,-1))
+    return m
+
+
+def acacia():
+    m=Model('Acacia')
+    m.turned(BEAM,0,0,[(0,.071),(.416,.038)],5)
+    for i in range(3):
+        a=i*tau/3
+        x,y,h=.26*cos(a),.26*sin(a),.613+.083*i
+        m.beam(BEAM,(0,0,.35),(x,y,h),.053)
+        m.turned(['708936','879743','a0a44c'][i],x,y,[(h-.037,.11),(h+.026,.392),(h+.152,.236)],6)
+    return m
+
+
 def main():
     require(bpy.app.background and bpy.app.version[:2]==(3,6),'Use Blender 3.6 in background')
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -453,6 +721,20 @@ def main():
         (oak(),(1,1,1)),
         (mountain(False),(1.23,1.23,1)),
         (mountain(True),(1.23,1.23,1)),
+        (pagoda(),(1.45,1.45,1.45)),
+        (machiya(),(1,1,1)),
+        (stupa(),(1.45,1.45,1.45)),
+        (durbar(),(1.45,1.45,1.45)),
+        (adobe(),(1,1,1)),
+        (kasbah(),(1.45,1.45,1.45)),
+        (mission(),(1,1,1)),
+        (civic(),(1.45,1.45,1.45)),
+        (deco(),(1.45,1.45,1.45)),
+        (stilts(),(1,1,1)),
+        (tukul(),(1,1,1)),
+        (court(),(1.45,1.45,1.45)),
+        (palm(),(1,1,1)),
+        (acacia(),(1,1,1)),
     ]
     for i,(obj,s) in enumerate(rows):
         obj.save(i,m,s)
@@ -464,7 +746,7 @@ def main():
                 v.overlay.show_overlays=False
                 v.clip_start=.005
                 v.region_3d.view_rotation=Euler((.88,0,.36)).to_quaternion()
-                v.region_3d.view_distance=10.5
+                v.region_3d.view_distance=16.2
                 v.region_3d.view_location=(0,0,.47)
     target=HERE.parents[1]/'src/models/assets/architecture.glb'
     out=HERE/'output'

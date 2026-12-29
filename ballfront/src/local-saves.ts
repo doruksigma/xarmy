@@ -14,14 +14,15 @@ export type SaveCard = {
 type Copy = { raw: string; updated: number }
 type Row = { code: Slot; revision: number; current: Copy; backup?: Copy }
 type Head = { revision: number; copy?: Copy; draft?: Copy }
-const legacyKey = 'ballfront:1936:local:3'
+import { world } from './atlas'
+const legacyKey = world ? 'ballfront:1936:world:local:3' : 'ballfront:1936:local:3'
 const table = 'slots'
 
 // Resolve on transaction completion, never on a successful put alone. The
 // compare-and-swap and both copies are always part of one read/write lock.
 function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, result: (v: T) => void) => void) {
   return new Promise<T>((resolve, reject) => {
-    const open = indexedDB.open('ballfront:1936:campaigns', 1)
+    const open = indexedDB.open(world ? 'ballfront:1936:world:campaigns' : 'ballfront:1936:campaigns', 1)
     let blocked = false
     open.onblocked = () => {
       blocked = true

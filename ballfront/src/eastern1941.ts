@@ -1,4 +1,4 @@
-import { height, width } from './atlas'
+import { coordinates, height, width } from './atlas'
 import type { Region } from './contract'
 
 // The German-Soviet demarcation of 28 September 1939. Follow the Suwałki
@@ -75,8 +75,8 @@ const bessarabia = new Set([
   'Taraclia',
 ])
 export function easternOwner(r: Region) {
-  const lat = 72 - (r.y * 44) / height
-  const lon = (r.x * 84) / width - 25
+  const { lat } = coordinates(r)
+  const { lon } = coordinates(r)
   const area = r.province ?? ''
   switch (r.home) {
     case 'poland':

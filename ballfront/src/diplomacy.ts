@@ -25,9 +25,14 @@ export function notify(g: Game, tr: string, en: string, to?: string) {
   if (g.events.length > 80) g.events.length = 80
 }
 
-export function transfer(g: Game, region: number, owner: string) {
+export function transfer(g: Game, region: number, owner: string, occupied = false) {
   const p = g.provinces[region],
     old = p.owner
+  if (g.chronicle && old) {
+    const claims = g.chronicle.titles
+    if (occupied && (claims[region] ?? old) !== owner) claims[region] ??= old
+    else delete claims[region]
+  }
   if (!old || old === owner) return
   // No inherited queues and no enemy reinforcements from a captured province.
   g.countries[old].queue = g.countries[old].queue.filter((job) => job.region !== region)
@@ -41,7 +46,7 @@ export function conquer(g: Game, region: number, owner: string) {
   if (!p?.owner || p.owner === owner || !living(g, owner) || !atWar(g, owner, p.owner)) return
   const city = regions[region].city,
     old = p.owner
-  transfer(g, region, owner)
+  transfer(g, region, owner, true)
   g.countries[owner].stats.captured++
   updateIncome(g)
   if (city) {
@@ -56,6 +61,7 @@ function cancelPlans(g: Game, a: string, b: string) {
 }
 
 export function beginWar(g: Game, from: string, to: string): string | null {
+  if (!living(g, from) || !living(g, to) || from === to) return 'Geçersiz ülke'
   if (blocked(g, from, to) || atWar(g, from, to)) return 'Anlaşma veya savaş sürüyor'
   cancelPlans(g, from, to)
   g.access = g.access.filter((pair) => !matches(pair, from, to))
@@ -68,7 +74,7 @@ export function beginWar(g: Game, from: string, to: string): string | null {
   return null
 }
 
-function peace(g: Game, from: string, to: string) {
+export function peace(g: Game, from: string, to: string) {
   g.wars = g.wars.filter((pair) => !matches(pair, from, to))
   cancelPlans(g, from, to)
   for (const p of g.provinces)
@@ -174,7 +180,9 @@ export function absorb(g: Game, loser: string, winner: string) {
   })
 }
 
-function surrender(g: Game, loser: string, winner: string) {
+export function surrender(g: Game, loser: string, winner: string) {
+  if (g.chronicle)
+    (g.chronicle.defeats ??= {})[loser] = { winner, opponents: opponents(g, loser), at: g.elapsed }
   dissolve(g, loser, winner)
   g.countries[winner].stats.wins++
   g.settlements.push({ winner, loser })
@@ -215,6 +223,7 @@ function settle(g: Game, id: string, cmd: Extract<Command, { type: 'settle' }>) 
   for (const r of regions) {
     const owner = g.provinces[r.id].owner
     if (deal === 'annex') {
+      if (g.chronicle && homeland(g, r) === target && owner === id) delete g.chronicle.titles[r.id]
       if (owner === target) {
         transfer(g, r.id, id)
         g.countries[id].stats.captured++
@@ -340,7 +349,7 @@ function resolveSurrenders(g: Game, dt: number) {
     const c = g.countries[id]
     if (c.fallen) continue
     const holder = g.provinces[capital].owner
-    const cities = (g.countries.vichy ? important1941 : important)[id]
+    const cities = (g.countries.vichy && !g.chronicle ? important1941 : important)[id] ?? [capital]
     if (
       !atWar(g, id, holder) ||
       cities.filter((i) => g.provinces[i].owner !== id).length <= cities.length / 2

@@ -61,6 +61,7 @@ export function reviewTutorial(g: Game) {
 }
 
 export function restoreTutorial(g: Game, owner: string) {
+  delete g.chronicle
   if (!g.tutorial) {
     // Legacy TRAIN snapshots had no recorded action history. Keep the board
     // but let the player perform the justification step explicitly again.

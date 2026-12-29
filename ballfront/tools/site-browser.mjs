@@ -10,7 +10,8 @@ const browser = await chromium.launch({
   args: ['--enable-unsafe-swiftshader', '--disable-dev-shm-usage'],
 })
 const errors = []
-const api = new URL('/api/ballfront', site).href
+const world = process.env.BF_WORLD === '1'
+const api = new URL(world ? '/api/ballfront?theatre=world' : '/api/ballfront', site).href
 const password = 'private-playtest'
 
 async function session(touch) {
@@ -31,9 +32,14 @@ async function session(touch) {
     if (r.url() !== api) return
     if (!r.ok()) errors.push('API ' + r.status())
     if (!r.request().postDataJSON()?.revision) return
+    const body = r.json().then(
+      (reply) => ({ reply }),
+      (err) => ({ err }),
+    )
     updates = updates
       .then(async () => {
-        const reply = await r.json()
+        const { reply, err } = await body
+        if (err) throw err
         if (!reply.revision) return
         const prev = seats.get(r.request().postDataJSON().revision)
         if (reply.patch) {
@@ -81,6 +87,10 @@ async function session(touch) {
     assert(!reply.expired, op + ' expired')
     return reply
   }
+  if (world) {
+    await click(frame.locator('.theatre button').last())
+    await frame.locator('.theatre button[aria-pressed=true]').filter({ hasText: 'Dünya' }).waitFor()
+  }
   async function join(code) {
     if (code) {
       await button('Özel Oda')
@@ -106,7 +116,13 @@ async function session(touch) {
     await button('Menü')
     assert((await request('leave', () => button('Ana menüye dön'))).left)
   }
-  return { page, frame, button, claims, target, request, join, leave, patches: () => patches }
+  async function reload() {
+    // Fetch the final update body before navigation discards Chromium's response buffer.
+    await request('sync')
+    await updates
+    return request('resume', () => page.reload({ waitUntil: 'domcontentloaded' }))
+  }
+  return { page, frame, button, claims, target, request, join, leave, reload, patches: () => patches }
 }
 
 // The wire format groups identical fog-filtered province records.
@@ -162,7 +178,7 @@ try {
   assert.equal(await host.frame.locator('.graphicsIssue').count(), 0)
   console.log('WebGL loss and retry restored a working canvas and the same online seat')
 
-  const resumed = await host.request('resume', () => host.page.reload({ waitUntil: 'domcontentloaded' }))
+  const resumed = await host.reload()
   assert.equal(resumed.room.code, code)
   assert.equal(resumed.country, 'turkey')
   assert.equal(resumed.room.count, 2)
@@ -186,7 +202,7 @@ try {
     await host.frame.locator('.coopButton').filter({ hasText: name }).waitFor()
     await guest.frame.locator('.coopButton').filter({ hasText: name }).waitFor()
   }
-  const back = await guest.request('resume', () => guest.page.reload({ waitUntil: 'domcontentloaded' }))
+  const back = await guest.reload()
   assert.equal(back.country, 'turkey')
   assert.equal(back.coop.self, peer.id)
   assert.equal(owner(back.game, id), 'turkey')

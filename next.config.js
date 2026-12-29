@@ -6,6 +6,13 @@ require("./scripts/prepare-stockfish.cjs").prepareStockfish();
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   webpack(config) {
+    if (config.name === "server") {
+      // Direct Next builds bypass the npm hook. Materialize the second,
+      // immutable atlas before webpack resolves the world API import.
+      require("node:child_process").execFileSync(process.execPath, [
+        require("node:path").join(__dirname, "ballfront/tools/world-runtime.mjs"),
+      ]);
+    }
     config.module.rules.push({
       test: /[/\\]europa-war[/\\]strategy[/\\]useSimulation\.ts$/,
       parser: {

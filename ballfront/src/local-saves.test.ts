@@ -6,7 +6,7 @@ import { claimGarrison } from './garrison'
 import { finished, readSnapshot, serialize, type Snapshot } from './local-snapshot'
 
 function session(): Snapshot {
-  const game = createGame('hard')
+  const game = createGame('hard', undefined, 'legacy')
   game.players.turkey = 'Player'
   const s: Snapshot = {
     game,

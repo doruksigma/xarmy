@@ -62,11 +62,23 @@ const baseLand = data.regions.reduce((sum, r) => sum + Number(!!r.home), 0)
 export const sectorValue = baseLand / (baseLand + data.rings.length)
 
 export const nations = data.nations as Nation[]
+export const world = data.width === 360
+export function mapPoint(lon: number, lat: number) {
+  return world
+    ? { x: lon + 180, y: 85 - lat }
+    : { x: ((lon + 25) * data.width) / 84, y: ((72 - lat) * data.height) / 44 }
+}
+export function coordinates(r: Point) {
+  return world
+    ? { lon: r.x - 180, lat: 85 - r.y }
+    : { lon: (r.x * 84) / data.width - 25, lat: 72 - (r.y * 44) / data.height }
+}
 function nearest(home: string, lon: number, lat: number) {
-  const x = ((lon + 25) * data.width) / 84,
-    y = ((72 - lat) * data.height) / 44
+  const { x, y } = mapPoint(lon, lat)
   const d = (r: Region) => (r.x - x) ** 2 + (r.y - y) ** 2
-  return regions.filter((r) => r.home === home).reduce((best, r) => (d(r) < d(best) ? r : best)).id
+  return regions
+    .filter((r) => (!home ? r.home : r.home === home))
+    .reduce((best, r) => (d(r) < d(best) ? r : best)).id
 }
 export const states1941: Nation[] = [
   {
@@ -91,17 +103,75 @@ export const states1941: Nation[] = [
     en: 'Croatia',
     color: '#c0838b',
     flag: '🇭🇷',
-    capital: regions.find((r) => r.home === 'yugoslavia' && r.city === 'Zagreb')!.id,
+    capital:
+      regions.find((r) => r.home === 'yugoslavia' && r.city === 'Zagreb')?.id ??
+      nearest('yugoslavia', 16, 45.8),
   },
 ]
 export const allNations = [...nations, ...states1941]
-export function countriesFor(g: Pick<Game, 'countries'>) {
+const successors: Nation[] = [
+  {
+    id: 'nationalists',
+    tr: 'Milliyetçi İspanya',
+    en: 'Nationalist Spain',
+    color: '#d19b49',
+    flag: '🇪🇸',
+    capital: nearest('spain', -3.7, 42.34),
+  },
+  {
+    id: 'bohemia',
+    tr: 'Bohemya ve Moravya',
+    en: 'Bohemia and Moravia',
+    color: '#aa958c',
+    flag: '🇨🇿',
+    capital: nearest('czechoslovakia', 14.42, 50.08),
+  },
+  {
+    id: 'rsi',
+    tr: 'İtalyan Sosyal Cumhuriyeti',
+    en: 'Italian Social Republic',
+    color: '#6c9d89',
+    flag: '🇮🇹',
+    capital: nearest('italy', 10.5, 45.6),
+  },
+  ...(world
+    ? [
+        {
+          id: 'vietnam',
+          tr: 'Vietnam',
+          en: 'Vietnam',
+          color: '#b88548',
+          flag: '🇻🇳',
+          capital: nearest('', 105.85, 21.03),
+        },
+        {
+          id: 'indonesia',
+          tr: 'Endonezya',
+          en: 'Indonesia',
+          color: '#ce6844',
+          flag: '🇮🇩',
+          capital: nearest('', 106.85, -6.2),
+        },
+        {
+          id: 'korea',
+          tr: 'Kore',
+          en: 'Korea',
+          color: '#6b98b2',
+          flag: '🇰🇷',
+          capital: nearest('', 126.98, 37.56),
+        },
+      ]
+    : []),
+].filter((n) => !nations.some((x) => x.id === n.id))
+export const registry = [...allNations, ...successors]
+export function countriesFor(g: Pick<Game, 'countries' | 'chronicle'>) {
+  if (g.chronicle) return registry.filter((n) => Object.hasOwn(g.countries, n.id))
   return g.countries?.vichy ? allNations : nations
 }
 export function capitalName(id: string) {
   return id === 'vichy' ? 'Vichy' : id === 'slovakia' ? 'Bratislava' : regions[nation[id].capital].city
 }
-export const nation: Record<string, Nation> = Object.fromEntries(allNations.map((n) => [n.id, n]))
+export const nation: Record<string, Nation> = Object.fromEntries(registry.map((n) => [n.id, n]))
 export const { width, height } = data
 export const rivers = data.rivers.map(geometry)
 // Border strips reuse the exact vertices used for picking and navigation.

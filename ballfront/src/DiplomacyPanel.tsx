@@ -1,3 +1,4 @@
+import { schedule } from './schedule'
 import { homeland } from './occupation1941'
 import { memo, useState, type ReactNode } from 'react'
 import {
@@ -271,6 +272,20 @@ export default function Diplomacy(props: Common & { children?: ReactNode }) {
         </button>
       </div>
       {inbox}
+      {g.chronicle && !own && (
+        <small>
+          {t('Diplomatik ilişkiler', 'Diplomatic relations')} ·{' '}
+          {g.chronicle.relations[[country, target].sort().join('/')] ?? 0}
+        </small>
+      )}
+      {g.countries[target].master && (
+        <small>
+          {t('Bağlı olduğu ülke', 'Subject of')} · {name(g.countries[target].master!)}
+        </small>
+      )}
+      {g.chronicle?.administrations?.[target] && (
+        <small>{schedule.find((e) => e.id === g.chronicle?.administrations?.[target])?.[lang]}</small>
+      )}
       <div className="line">
         <strong>{g.players[target] || t('Yapay zekâ', 'AI')}</strong>
         <span className="push gold">

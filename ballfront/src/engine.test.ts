@@ -330,6 +330,7 @@ test('European victory counts regional control and requires continuous possessio
 test('an unoccupied seat spends real funds, assigns troops, initiates diplomacy and stops on human takeover', () => {
   const g = quiet(),
     c = g.countries[tr]
+  delete g.chronicle
   delete g.players[tr]
   const issued: Command[] = [],
     human = g.countries[de].money,

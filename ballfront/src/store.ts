@@ -6,7 +6,7 @@ import type { Command, SceneProps } from './contract'
 import type { Lang } from './panels'
 import { canStartGraphics, whenGraphicsReady } from './graphics'
 import { SiteClient, type Slot, type SaveCard } from './site-client'
-import { regions } from './atlas'
+import { world, regions } from './atlas'
 import { readWorld, type WireCampaign } from './site-protocol'
 
 const key = 'ballfront:1936:'
@@ -76,7 +76,13 @@ export const useStore = create<Store>(() => ({
 export const set = useStore.setState,
   get = useStore.getState
 const integrated = import.meta.env.MODE === 'site'
-const standard = integrated ? null : io({ auth: { name, token, atlas: regions.length }, autoConnect: false })
+const standard = integrated
+  ? null
+  : io({
+      path: world ? '/world/socket.io' : '/socket.io',
+      auth: { name, token, atlas: regions.length },
+      autoConnect: false,
+    })
 export const site = integrated ? new SiteClient({ name, token }) : null
 export const socket = site ?? standard!
 site?.on('slots', (slots: SaveCard[]) => set({ slots }))
@@ -107,7 +113,7 @@ export function prefs(value: Partial<Pick<Store, 'lang' | 'volume' | 'quality'>>
 }
 function mark(code: string) {
   try {
-    sessionStorage.setItem(key + 'room', code)
+    sessionStorage.setItem(key + (world ? 'world:room' : 'room'), code)
   } catch {}
 }
 const leave = () => {
@@ -159,7 +165,7 @@ listen('connect', () => {
   set({ connected: true })
   let code = get().session?.room.code
   try {
-    code = code || sessionStorage.getItem(key + 'room') || undefined
+    code = code || sessionStorage.getItem(key + (world ? 'world:room' : 'room')) || undefined
   } catch {}
   if (site && !get().session) void site.refreshSaves()
   if (code && (!site || /^[A-F0-9]{6}$/.test(code))) {

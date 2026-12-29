@@ -85,6 +85,7 @@ export function setupOperation(g: Game, code: OperationCode) {
     !target.neighbors.some((n) => g.provinces[n].owner === attacker && landPath(g, attacker, staging.id, n))
   )
     throw new Error('Kara bağlantısı yok · ' + code)
+  delete g.chronicle
   delete g.history
   g.operation = {
     code,

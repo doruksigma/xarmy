@@ -180,6 +180,12 @@ export function visionFor(g: Game, country: string, frame = politicalView(g)): G
   return {
     ...g,
     consentRoll: undefined,
+    chronicle: g.chronicle && {
+      ...g.chronicle,
+      seed: undefined,
+      pending: g.chronicle.pending.filter((p) => p.country === country),
+      waiting: [],
+    },
     history: g.history && {
       results: g.history.results,
       pending: g.history.pending?.country === country ? g.history.pending : undefined,

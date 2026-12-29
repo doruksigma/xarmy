@@ -15,7 +15,15 @@ export type Region = Point & {
   river?: boolean
   europe?: boolean
 }
-export type Nation = { id: string; tr: string; en: string; flag: string; color: string; capital: number }
+export type Nation = {
+  subjectOf?: string
+  id: string
+  tr: string
+  en: string
+  flag: string
+  color: string
+  capital: number
+}
 export type Border = { a: number; b: number; points: Point[] }
 export const land = ['infantry', 'motor', 'tank', 'heavy', 'artillery'] as const
 export const air = ['fighter', 'bomber'] as const
@@ -123,6 +131,7 @@ export type Deal = 'annex' | 'puppet' | 'peace' | 'take' | 'release'
 export type Notice = { id: number; tr: string; en: string; to?: string; time: number }
 export type Shot = { id: number; from: Point; to: Point; damage: number; time: number; kind: Kind }
 export type Game = {
+  chronicle?: import('./chronicle-types').Chronicle
   operation?: import('./operations').Operation
   scenario?: import('./calendar').Scenario
   history?: import('./calendar').HistoryState
@@ -205,7 +214,7 @@ export type Command =
   | { type: 'fleet'; ids: number[] }
   | { type: 'sail'; ids: number[]; region: number }
   | { type: 'landing'; id: number; region: number }
-export type Layer = 'political' | 'terrain' | 'diplomacy' | 'military' | 'economy' | 'supply'
+export type Layer = 'sovereignty' | 'political' | 'terrain' | 'diplomacy' | 'military' | 'economy' | 'supply'
 export type SceneProps = {
   mode: 'menu' | 'select' | 'play'
   game?: Game

@@ -59,7 +59,8 @@ export function menuComposition(v: View) {
   }
 }
 function minZoom(v: View) {
-  if (v.mode === 'play') return Math.min(v.sw, v.sh) * 0.72 / Math.hypot(width, height)
+  if (width === 360 && v.mode === 'select') return Math.min(v.sw / width, v.sh / height) * 0.5
+  if (v.mode === 'play') return (Math.min(v.sw, v.sh) * 0.72) / Math.hypot(width, height)
   return Math.max(2.35, Math.min(v.sw / (width * 0.84), v.sh / (height * 0.72)))
 }
 function maxZoom(v: View) {
@@ -103,9 +104,15 @@ export function cameraTick(
     v.zoom = v.tz =
       mode === 'play'
         ? clamp(Math.min(w / 19, h / 12), 24, 74)
-        : Math.max(minZoom(v), Math.min((w - panelX) / 97, (h - panelY) / 62))
-    v.x = v.tx = mode === 'play' && base ? base.x : 69 - panelX / (2 * v.zoom)
-    v.y = v.ty = mode === 'play' && base ? base.y : 52 + panelY / (1.9 * v.zoom)
+        : Math.max(
+            minZoom(v),
+            Math.min(
+              (w - panelX) / (width === 360 ? width * 1.02 : 97),
+              (h - panelY) / (width === 360 ? height : 62),
+            ),
+          )
+    v.x = v.tx = mode === 'play' && base ? base.x : (width === 360 ? 180 : 69) - panelX / (2 * v.zoom)
+    v.y = v.ty = mode === 'play' && base ? base.y : (width === 360 ? 75 : 52) + panelY / (1.9 * v.zoom)
     v.angle = v.az = 0
     v.keys.clear()
     v.drag = false
@@ -187,16 +194,23 @@ export function bindControls(
   const ev = new AbortController(),
     signal = ev.signal
   // The only held inputs on the map are Q/E for rotation.
-  window.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
-    if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true],[aria-modal=true]')) return
-    if (e.code !== 'KeyQ' && e.code !== 'KeyE') {
-      if (e.code?.startsWith('Arrow')) e.preventDefault()
-      return
-    }
-    e.preventDefault()
-    if (!e.repeat) v.keys.add(e.code)
-  }, { signal })
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
+      if (
+        (e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true],[aria-modal=true]')
+      )
+        return
+      if (e.code !== 'KeyQ' && e.code !== 'KeyE') {
+        if (e.code?.startsWith('Arrow')) e.preventDefault()
+        return
+      }
+      e.preventDefault()
+      if (!e.repeat) v.keys.add(e.code)
+    },
+    { signal },
+  )
   window.addEventListener('keyup', (e) => v.keys.delete(e.code), { signal })
   const pointers = new Map<number, Point>()
   let start: Point | undefined,

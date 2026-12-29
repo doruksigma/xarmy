@@ -27,7 +27,7 @@ test('independent fronts open concurrently after preparation, without piling ont
   const starts: number[] = []
   for (const difficulty of ['easy', 'normal', 'hard'] as const) {
     const { grace } = aiProfiles[difficulty]
-    const g = createGame(difficulty)
+    const g = createGame(difficulty, undefined, 'legacy')
     g.players.turkey = 'Player'
     let first = 0
     for (let i = 0; i < 200; i += 4) {
@@ -94,7 +94,7 @@ test('an AI at war keeps its second army guarding the frontier while the first a
 })
 
 function controlledCountry(difficulty: Difficulty, country = 'germany') {
-  const g = createGame(difficulty)
+  const g = createGame(difficulty, undefined, 'legacy')
   g.players = Object.fromEntries(nations.map((n) => [n.id, n.id]))
   delete g.players[country]
   return g
@@ -154,7 +154,10 @@ test('every AI pays only for available slots across all three arms, including in
       const army = g.units.filter((u) => u.owner === id && u.id >= before)
       const initial = g.units.filter((u) => u.owner === id && u.id < before).length
       const room = Math.max(0, Math.floor(landCount(g, id) / 20) - initial)
-      const purchases = [...army, ...country.queue.flatMap((job) => Array.from({ length: job.qty }, () => job))]
+      const purchases = [
+        ...army,
+        ...country.queue.flatMap((job) => Array.from({ length: job.qty }, () => job)),
+      ]
       assert.ok(purchases.length <= room, id)
       if (id === 'turkey') assert.equal(purchases.length, 0)
       else if (room > purchases.length)
@@ -306,7 +309,7 @@ test('German land recruitment stays connected to Berlin rather than filling isol
 })
 
 test('two normal AIs can reinforce the German-Czech front and resolve real combat without a winner override', () => {
-  const g = createGame('normal')
+  const g = createGame('normal', undefined, 'legacy')
   const duel = new Set(['germany', 'czechoslovakia'])
   g.players = Object.fromEntries(nations.filter((n) => !duel.has(n.id)).map((n) => [n.id, n.id]))
   g.units = g.units.filter((u) => duel.has(u.owner))

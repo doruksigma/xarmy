@@ -2,7 +2,7 @@ import { Server, type Socket } from 'socket.io'
 import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { Server as Http } from 'node:http'
-import { nations, countriesFor, regions } from '../src/atlas'
+import { world, nations, countriesFor, regions } from '../src/atlas'
 import { reserveOrders } from '../src/ai'
 import { config } from '../src/balance'
 import type { Chat, RoomInfo } from '../src/protocol'
@@ -62,6 +62,8 @@ function summary(r: Room): RoomInfo {
 }
 export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) {
   const io = new Server(http, {
+    path: world ? '/world/socket.io' : '/socket.io',
+    destroyUpgrade: false,
     maxHttpBufferSize: 32 * 1024,
     serveClient: false,
     allowRequest: (req, cb) => {
@@ -260,6 +262,7 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
     socket.on('join', async (value) => {
       const a = admission.safeParse(value)
       if (!a.success || joining || (a.data.code && a.data.create)) return err('Geçersiz istek')
+      if (world && (a.data.create?.training || a.data.create?.scenario)) return err('Geçersiz istek')
       if (r) {
         if (a.data.create || (a.data.code && r.code !== a.data.code)) return err('Geçersiz istek')
         return transfer(r, a.data.country)
@@ -283,7 +286,11 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
             training,
             private: training || create.private || !!lock,
             lock,
-            game: createGame(training ? 'easy' : create.difficulty, training ? undefined : create.scenario),
+            game: createGame(
+              training ? 'easy' : create.difficulty,
+              training ? undefined : create.scenario,
+              training ? 'legacy' : undefined,
+            ),
             done: false,
             paused: false,
             seats: new Map(),
@@ -307,7 +314,7 @@ export function service(http: Http, db: Awaited<ReturnType<typeof repository>>) 
             room = {
               code,
               id: randomUUID(),
-              name: 'Europa • ' + code,
+              name: (world ? 'World • ' : 'Europa • ') + code,
               training: false,
               private: false,
               game: createGame('normal'),

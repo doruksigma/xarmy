@@ -1,8 +1,15 @@
+import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { gzipSync } from 'node:zlib'
 
 export default defineConfig({
+  resolve: {
+    alias:
+      process.env.BF_WORLD === '1'
+        ? [{ find: /^\.\/atlas\.json$/, replacement: resolve('src/world-atlas.json') }]
+        : [],
+  },
   plugins: [
     react(),
     {
@@ -27,6 +34,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.endsWith('/src/world-atlas.json')) return 'earth'
           if (id.endsWith('/src/atlas.json')) return 'europe'
           if (id.includes('/node_modules/three/')) return 'three'
           if (id.includes('/node_modules/')) return 'vendor'

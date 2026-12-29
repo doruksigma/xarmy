@@ -1,3 +1,4 @@
+import { world } from '../src/atlas'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { deflateRawSync, inflateRawSync } from 'node:zlib'
@@ -90,7 +91,7 @@ export async function transact<T, R>(
   )
     throw new Error('Geçersiz kayıt.')
   // Saved province IDs refer to an exact atlas. Isolate games, keep player records.
-  const version = key.startsWith('room:') || key === 'lobby' ? 'v2' : 'v1'
+  const version = key.startsWith('room:') || key === 'lobby' ? (world ? 'world1' : 'v2') : 'v1'
   const id = 'xarmy:ballfront:' + version + ':' + key
   // A partially configured or unavailable shared store must never create a
   // divergent local copy of a multiplayer match.

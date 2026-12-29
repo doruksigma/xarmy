@@ -1,3 +1,4 @@
+import { validChronicle } from './chronicle'
 import { timeline } from './calendar'
 import { nation, countriesFor, regions } from './atlas'
 import { archive, restore } from './campaign-storage'
@@ -20,6 +21,7 @@ export function finished({ game, country }: Snapshot) {
 
 function validMode(s: Snapshot) {
   const { thrace: m, tutorial } = s.game
+  if (s.game.chronicle && (s.room.code !== 'SOLO' || s.game.history || !validChronicle(s.game))) return false
   const h = s.game.history
   if (
     h &&

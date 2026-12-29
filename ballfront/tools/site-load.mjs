@@ -1,11 +1,16 @@
 import { randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
-import atlas from '../src/atlas.json' with { type: 'json' }
+import europe from '../src/atlas.json' with { type: 'json' }
+import earth from '../src/world-atlas.json' with { type: 'json' }
+const atlas = process.env.BF_WORLD === '1' ? earth : europe
 
 // This is a transport stress test for a local Next process, not a WebGL or
 // Socket.IO benchmark. Run it without Redis credentials so the store is local.
-const url = new URL('/api/ballfront', process.env.BF_SITE || 'http://127.0.0.1:3000')
+const url = new URL(
+  atlas === earth ? '/api/ballfront?theatre=world' : '/api/ballfront',
+  process.env.BF_SITE || 'http://127.0.0.1:3000',
+)
 assert(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
 const seats = []
 const id = () => randomBytes(12).toString('hex')

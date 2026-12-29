@@ -34,6 +34,7 @@ import {
   X,
 } from 'lucide-react'
 import { Partners, TeamDialog, Calendar } from './Council'
+import { Gazette, DispatchAlerts } from './Gazette'
 import Scene from './Scene'
 import { whenGraphicsReady } from './graphics'
 import { DisplayButton } from './Display'
@@ -56,7 +57,7 @@ import { armyMarkers, columnIds, landBall } from './balls-view'
 import { send, set, site, socket, toast, useStore } from './store'
 import type { Aim, Common } from './panels'
 import { label, tr } from './labels'
-import { nation, countriesFor, regions, provinceLabel } from './atlas'
+import { nation, countriesFor, regions, provinceLabel, world } from './atlas'
 import { air, type Layer, type Order, type Point, type SceneProps } from './contract'
 import { date, type Campaign } from './protocol'
 import { config } from './balance'
@@ -72,8 +73,8 @@ const tabs = {
 }
 const tools = { news: Bell, wars: Swords, rank: Trophy, chat: MessageSquare }
 type Panel = keyof typeof tabs | keyof typeof tools | 'region'
-const views: Layer[] = ['political', 'terrain', 'diplomacy', 'military', 'economy', 'supply']
-const europa = regions.filter((r) => r.europe && r.home)
+const views: Layer[] = ['political', 'sovereignty', 'terrain', 'diplomacy', 'military', 'economy', 'supply']
+const landRegions = regions.filter((r) => r.europe && r.home)
 function ChatPanel() {
   const { chat, lang, muted, session } = useStore(),
     t = tr(lang)
@@ -193,10 +194,16 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     [guide, teach] = useState(tutorial),
     [settings, setup] = useState(false)
   const [council, showCouncil] = useState<'team' | 'date'>()
-  const pending = g.history?.pending?.id
+  const [article, setArticle] = useState<string>()
+  const pending = g.chronicle?.pending[0]?.id ?? g.history?.pending?.id
+  function readArticle(id?: string) {
+    setArticle(id)
+    showCouncil('date')
+  }
   const invitation = coop?.incoming
   useEffect(() => {
-    if (pending !== undefined) showCouncil('date')
+    // Never steal a live multiplayer player's controls during a move or an invitation.
+    if (pending !== undefined && (room.training || !g.chronicle)) readArticle()
   }, [pending])
   useEffect(() => {
     if (invitation) showCouncil('team')
@@ -246,7 +253,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
   // server publishes new provinces or we switch countries.
   const count = useMemo(() => {
     const count: Record<string, number> = {}
-    for (const r of europa) {
+    for (const r of landRegions) {
       const id = g.provinces[r.id].owner
       count[id] = (count[id] || 0) + 1
     }
@@ -537,6 +544,16 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       <div>
         {p.owner && nation[p.owner][lang]} · {label(place.terrain, lang)}
       </div>
+      {g.chronicle?.titles[selected] && (
+        <small>
+          {t('Egemenlik', 'Sovereignty')} · {nation[g.chronicle.titles[selected]][lang]}
+        </small>
+      )}
+      {p.owner && g.countries[p.owner]?.master && (
+        <small>
+          {t('Bağlı yönetim', 'Subject of')} · {nation[g.countries[p.owner].master!][lang]}
+        </small>
+      )}
       {p.estimated && (
         <div>
           {t('Tahmini düşman', 'Estimated enemy')} ≈ {p.estimated}
@@ -659,9 +676,9 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           <Fuel />
           {me.oil}
         </div>
-        <div title={t('Avrupa kontrolü', 'Europe control')}>
+        <div title={world ? t('Dünya kontrolü', 'World control') : t('Avrupa kontrolü', 'Europe control')}>
           <Globe2 />
-          {(((count[country] || 0) / europa.length) * 100).toFixed(1)}%
+          {(((count[country] || 0) / landRegions.length) * 100).toFixed(1)}%
         </div>
         {mission || tutorial ? (
           <div className="day">
@@ -671,8 +688,14 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
         ) : (
           <button
             className="day"
-            title={t('Sefer takvimi', 'Campaign calendar')}
-            onClick={() => showCouncil('date')}
+            title={
+              g.chronicle
+                ? world
+                  ? t('Dünya olayları', 'World events')
+                  : t('Avrupa olayları', 'European events')
+                : t('Sefer takvimi', 'Campaign calendar')
+            }
+            onClick={() => readArticle()}
           >
             <CalendarDays />
             {date(g.elapsed, lang, g.scenario)}
@@ -758,18 +781,20 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
         </div>
         {layers && (
           <div className="modes glass stack">
-            {views.map((v) => (
-              <button
-                key={v}
-                className={layer === v ? 'active' : ''}
-                onClick={() => {
-                  setLayer(v)
-                  pop(false)
-                }}
-              >
-                {label(v, lang)}
-              </button>
-            ))}
+            {views
+              .filter((v) => v !== 'sovereignty' || g.chronicle)
+              .map((v) => (
+                <button
+                  key={v}
+                  className={layer === v ? 'active' : ''}
+                  onClick={() => {
+                    setLayer(v)
+                    pop(false)
+                  }}
+                >
+                  {label(v, lang)}
+                </button>
+              ))}
           </div>
         )}
       </div>
@@ -997,8 +1022,38 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       {!finished && !menu && !paused && council === 'team' && coop && (
         <TeamDialog coop={coop} country={country} game={g} close={closeCouncil} />
       )}
-      {!finished && !menu && !paused && council === 'date' && <Calendar g={g} close={closeCouncil} />}
-      {officer !== undefined && !menu && !paused && !finished && (
+      {g.chronicle && (
+        <DispatchAlerts
+          h={g.chronicle}
+          country={country}
+          lang={lang}
+          visible={!blocked && !panel && !target && !aim}
+          show={readArticle}
+        />
+      )}
+      {!finished &&
+        !menu &&
+        !paused &&
+        council === 'date' &&
+        (g.chronicle ? (
+          <Gazette
+            history={g.chronicle}
+            elapsed={g.elapsed}
+            lang={lang}
+            initial={article}
+            close={closeCouncil}
+            locate={(point) =>
+              go({
+                ...point,
+                zoom: Math.max(12, Math.min(innerWidth / 24, innerHeight / 13)),
+                key: performance.now(),
+              })
+            }
+          />
+        ) : (
+          <Calendar g={g} close={closeCouncil} />
+        ))}
+      {officer !== undefined && !council && !menu && !paused && !finished && (
         <Officer game={g} country={country} lang={lang} id={officer} close={() => inspect(undefined)} />
       )}
       {local && !menu && !paused && (saveError || temporary) && (

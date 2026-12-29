@@ -4,7 +4,7 @@ import { site, useStore } from './store'
 import { defenseDuration } from './thrace'
 import { Trophy } from 'lucide-react'
 import { Dialog, Flag } from './Base'
-import { nation, countriesFor, regions } from './atlas'
+import { world, nation, countriesFor, regions } from './atlas'
 import { operationByCode } from './operation-list'
 import type { Game } from './contract'
 import { tr } from './labels'
@@ -135,7 +135,9 @@ export default function Report({ game, country, lang, exit }: Props) {
             max={european}
             value={victoryLand}
             style={{ width: '100%', accentColor: '#f1c461', height: 7 }}
-            aria-label={t('Avrupa kontrolü', 'Control of Europe')}
+            aria-label={
+              world ? t('Dünya kontrolü', 'World control') : t('Avrupa kontrolü', 'Control of Europe')
+            }
           />
         </>
       ) : (

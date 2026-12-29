@@ -9,12 +9,16 @@ import {
   Vector2,
   type Texture,
 } from 'three'
-import { width, height } from '../atlas'
+import { width, height, world } from '../atlas'
 
 // The field mask supplies furrows and shaded rock relief.
 const pastureUrl = new URL('./countryside.webp', import.meta.url).href
-const landUrl = new URL('./relief.jpg', import.meta.url).href
-const coastUrl = new URL('./shelf.png', import.meta.url).href
+const landUrl = world
+  ? new URL('./world-relief.jpg', import.meta.url).href
+  : new URL('./relief.jpg', import.meta.url).href
+const coastUrl = world
+  ? new URL('./world-shelf.png', import.meta.url).href
+  : new URL('./shelf.png', import.meta.url).href
 
 // Small seamless noise atlas shared by ocean and terrain. Generate once on
 // mount, not in fragment loops. Mips remove grain and glitter on zoom out.

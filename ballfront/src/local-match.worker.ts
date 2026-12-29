@@ -3,7 +3,8 @@ import { operationByCode, type OperationCode } from './operation-list'
 import { changes } from '../server/delta'
 import { finished, readSnapshot, serialize, type Snapshot } from './local-snapshot'
 import type { Slot } from './local-saves'
-import { nation, nations } from './atlas'
+import { upgradeDiary } from './chronicle'
+import { world as globalMap, nation, nations } from './atlas'
 import type { Command, Difficulty } from './contract'
 import { command, createGame, step } from './engine'
 import type { Campaign, Patch, RoomInfo } from './protocol'
@@ -135,7 +136,8 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
     const difficulty = req.training || req.mission ? 'easy' : (req.difficulty ?? 'normal')
     if (req.scenario && (req.training || req.mission || !['germany', 'ussr'].includes(req.country)))
       return emit('notice', 'Geçersiz ülke')
-    const game = createGame(difficulty, req.scenario)
+    if (globalMap && (req.training || req.mission || req.scenario)) return emit('notice', 'Geçersiz istek')
+    const game = createGame(difficulty, req.scenario, req.training || req.mission ? 'legacy' : undefined)
     game.players[req.country] = req.name || nation[req.country].tr
     const room: RoomInfo = {
       scenario: req.scenario,
@@ -161,6 +163,7 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
       const saved = readSnapshot(req.data, req.code)
       if (saved && !finished(saved)) {
         freshMatch = false
+        if (req.code === 'SOLO') upgradeDiary(saved.game)
         assignSquads(saved.game)
         if (saved.room.code === 'TRAIN') restoreTutorial(saved.game, saved.country)
         return open(saved)

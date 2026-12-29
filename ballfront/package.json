@@ -7,11 +7,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "tsx server/index.ts --dev",
-    "build": "tsc --noEmit && vite build",
-    "start": "tsx server/index.ts",
-    "test": "tsx --test src/*.test.ts src/scene/*.test.ts server/*.test.ts",
-    "build:site": "vite build --mode site --base=/ballfront/ --outDir ../public/ballfront --emptyOutDir",
+    "dev": "node tools/world-runtime.mjs && node tools/build-theatres.mjs --world-only && tsx server/index.ts --dev",
+    "build": "node tools/world-runtime.mjs && tsc --noEmit && node tools/build-theatres.mjs",
+    "start": "node tools/world-runtime.mjs && tsx server/index.ts",
+    "test": "node tools/world-runtime.mjs && tsx --test src/*.test.ts src/scene/*.test.ts server/*.test.ts",
+    "build:site": "node tools/world-runtime.mjs && node tools/build-theatres.mjs --site",
     "test:browser": "node tools/browser.mjs",
     "load": "tsx tools/load.ts"
   },

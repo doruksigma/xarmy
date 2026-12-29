@@ -7,8 +7,8 @@
   },
   "scripts": {
     "prepare:stockfish": "node scripts/prepare-stockfish.cjs",
-    "predev": "npm run prepare:stockfish",
-    "prebuild": "npm run prepare:stockfish",
+    "predev": "npm run prepare:stockfish && node ballfront/tools/world-runtime.mjs",
+    "prebuild": "npm run prepare:stockfish && node ballfront/tools/world-runtime.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

@@ -23,7 +23,7 @@ function tiles(geometry: BufferGeometry, copies: BufferGeometry[] = [], layered 
   const stride = layered ? 6 : 3
   for (let i = 0; i < count; i += stride) {
     const a = source?.[i] ?? i
-    const key = Math.floor(positions.getX(a) / 5) + 32 * Math.floor(positions.getZ(a) / 5)
+    const key = Math.floor(positions.getX(a) / 5) + 128 * Math.floor(positions.getZ(a) / 5)
     let cell = cells.get(key)
     if (!cell) {
       cell = { bounds: new Box3(), ids: [], visible: false }

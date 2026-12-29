@@ -34,7 +34,7 @@ function prompt(game: Game, who: string, accept = true) {
   assert.equal(command(game, who, { type: 'history', id: p.id, accept }), null)
 }
 test('calendar dates, exact event triggers, consent, invalid subjects and replay', () => {
-  const g = createGame()
+  const g = createGame('normal', undefined, 'legacy')
   g.players = { germany: 'a', austria: 'b' }
   for (const e of timeline) assert.equal(calendarDate({ elapsed: e.at }).toISOString().slice(0, 10), e.when)
   g.elapsed = timeline[0].at - 0.1
@@ -53,7 +53,7 @@ test('calendar dates, exact event triggers, consent, invalid subjects and replay
 })
 test('annexation saves the decision and 90% roll, dissolves Austria only upon acceptance', () => {
   for (const roll of [0.8999, 0.9]) {
-    const g = createGame()
+    const g = createGame('normal', undefined, 'legacy')
     g.players.germany = 'A'
     g.elapsed = timeline[0].at
     g.wars.push(['austria', 'italy'])
@@ -74,7 +74,7 @@ test('annexation saves the decision and 90% roll, dissolves Austria only upon ac
   }
 })
 test('Vienna awards transfer distinct districts; Munich, Prague, Poland and Benelux follow chronology', () => {
-  const g = createGame()
+  const g = createGame('normal', undefined, 'legacy')
   g.players = Object.fromEntries(Object.keys(g.countries).map((k) => [k, k]))
   for (const e of timeline.slice(0, -1)) {
     g.elapsed = e.at
@@ -96,7 +96,7 @@ test('Vienna awards transfer distinct districts; Munich, Prague, Poland and Bene
   assert.equal(g.history!.results.filter((r) => r === 'accepted').length, 9)
 })
 test('expired decisions decline, signed pacts block scripted wars, legacy saves skip past events', () => {
-  const g = createGame()
+  const g = createGame('normal', undefined, 'legacy')
   g.players.germany = 'A'
   g.elapsed = timeline[0].at
   stepHistory(g)

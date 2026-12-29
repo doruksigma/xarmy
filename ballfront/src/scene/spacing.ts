@@ -1,5 +1,6 @@
 import type { Unit, Point } from '../contract'
 import { regions } from '../atlas'
+import { seaDelta, oceanX } from '../dateline'
 import { GROUND, locate, type View } from './camera'
 
 export { landBall as isLand } from '../balls-view'
@@ -76,7 +77,7 @@ export function poseFor(members: Unit[]): Pose {
 // carry the same position and must not restart an unfinished movement.
 export function samplePose(p: Pose, members: Unit[], interval: number) {
   const next = members[0]
-  const dx = next.x - p.entity.x,
+  const dx = seaDelta(p.entity.x, next.x),
     dy = next.y - p.entity.y
   if (dx || dy) {
     p.remaining = Math.min(0.65, Math.max(0.06, interval))
@@ -96,9 +97,10 @@ export function advancePose(p: Pose, dt: number, k: number) {
   const u = p.entity
   const progress = p.remaining > 0 ? Math.min(1, dt / p.remaining) : k
   p.remaining = Math.max(0, p.remaining - dt)
-  const x = approach(p.x, u.x, progress)
+  const dx = seaDelta(p.x, u.x)
+  const x = dx === u.x - p.x ? approach(p.x, u.x, progress) : oceanX(p.x + dx * progress)
   const y = approach(p.y, u.y, progress)
-  p.travel = x === p.x && y === p.y ? 0 : Math.hypot(x - p.x, y - p.y)
+  p.travel = x === p.x && y === p.y ? 0 : Math.hypot(seaDelta(p.x, x), y - p.y)
   if (p.travel || p.gait > 0) {
     const d = p.travel
     p.stride += Math.min(d * 8, dt * 8)

@@ -1,4 +1,4 @@
-import { height, width, regions } from './atlas'
+import { coordinates, height, width, regions } from './atlas'
 import type { Region } from './contract'
 
 // Administrative areas in the atlas preserve many of the boundaries used in
@@ -116,8 +116,8 @@ function greece(area: string, lon: number, lat: number) {
 }
 
 export function balkanOwner(r: Region): string {
-  const lon = (r.x * 84) / width - 25
-  const lat = 72 - (r.y * 44) / height
+  const { lon } = coordinates(r)
+  const { lat } = coordinates(r)
   switch (r.home) {
     case 'yugoslavia':
       return yugoslavia(r.province ?? '', lon, lat, r.city)

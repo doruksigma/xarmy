@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1827" />
+    <link rel="icon" type="image/svg+xml" href="/ballfront/world/emblem.svg" />
+    <script>
+      // The host reloads the original iframe URL. Restore this tab's theatre
+      // before loading its renderer or contacting the wrong room service.
+      try {
+        const key = 'ballfront:1936:theatre'
+        const chosen = /\/world\/(index\.html)?$/.test(location.pathname)
+        if (!chosen && !location.search && sessionStorage.getItem(key) === 'world') {
+          location.replace(new URL('world/index.html', location.href))
+        } else sessionStorage.setItem(key, chosen ? 'world' : 'europe')
+      } catch {}
+    </script>
+    <title>Ballfront 1936 — World Conquest</title>
+    <script type="module" crossorigin src="/ballfront/world/assets/index-BXM6yPHd.js"></script>
+    <link rel="modulepreload" crossorigin href="/ballfront/world/assets/three-DZGk2TPb.js">
+    <link rel="modulepreload" crossorigin href="/ballfront/world/assets/vendor-BIDpKmp2.js">
+    <link rel="modulepreload" crossorigin href="/ballfront/world/assets/earth-DUeqOV_s.js">
+    <link rel="stylesheet" crossorigin href="/ballfront/world/assets/index-DR70vdo3.css">
+  </head>
+  <body style="margin: 0; background: #0b1827">
+    <div id="root"></div>
+  </body>
+</html>

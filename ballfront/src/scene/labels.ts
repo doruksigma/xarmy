@@ -1,6 +1,6 @@
 import { cities1941 } from '../occupation1941'
 import { garrisonPin, selectionSight } from './insignia'
-import { nation, regions, nations, states1941 } from '../atlas'
+import { nation, regions, nations, states1941, registry } from '../atlas'
 import { battleSnapshot } from './battles'
 import { stats } from '../balance'
 import { flagURL } from '../Models'
@@ -69,6 +69,10 @@ const labelPositions = nations
 const labels1941 = [
   ...labelPositions,
   ...states1941.map((n) => ({ id: n.id, r: regions[n.capital], count: n.id === 'vichy' ? 60 : 16 })),
+]
+const historicalLabels = [
+  ...labelPositions,
+  ...registry.slice(nations.length).map((n) => ({ id: n.id, r: regions[n.capital], count: 16 })),
 ]
 function flagFor(country: string) {
   if (!flags.has(country)) {
@@ -239,8 +243,16 @@ export function paintHUD(
   const taken = new Set<number>()
   const onMap = (p: Point, m = 40) => p.x > -m && p.x < v.sw + m && p.y > -m && p.y < v.sh + m
   if (z < 23 || props.mode === 'select') {
-    for (const { id, r, count } of g?.countries.vichy || props.previewOwners ? labels1941 : labelPositions) {
-      const current = g?.provinces[r.id]?.owner ?? props.previewOwners?.[r.id] ?? id
+    for (const { id, r, count } of (g?.countries.vichy && !g.chronicle) || props.previewOwners
+      ? labels1941
+      : g?.chronicle
+        ? historicalLabels
+        : labelPositions) {
+      const current =
+        (props.layer === 'sovereignty' ? g?.chronicle?.titles[r.id] : undefined) ??
+        g?.provinces[r.id]?.owner ??
+        props.previewOwners?.[r.id] ??
+        id
       if (current !== id) continue
       const p = locate(r.x, r.y, v)
       if (!onMap(p, 1)) continue
@@ -256,7 +268,7 @@ export function paintHUD(
     }
   }
   if (z >= 17 || props.mode === 'select')
-    for (const r of g?.countries.vichy || props.previewOwners ? cities1941 : cityRegions) {
+    for (const r of (g?.countries.vichy && !g.chronicle) || props.previewOwners ? cities1941 : cityRegions) {
       if (!r.capital && z < 26) continue
       const p = locate(r.x, r.y, v)
       if (!onMap(p)) continue

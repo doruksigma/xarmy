@@ -42,6 +42,7 @@ export function connectedThrace(g: Game) {
 }
 
 export function setupThrace(g: Game) {
+  delete g.chronicle
   const edirne = city(player, 'Edirne'),
     istanbul = city(player, 'İstanbul'),
     burgaz = city(rival, 'Burgaz')

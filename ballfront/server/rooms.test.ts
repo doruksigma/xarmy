@@ -9,6 +9,7 @@ import { config, stats } from '../src/balance'
 import { stacks } from '../src/balls-view'
 import { timeline } from '../src/calendar'
 import { stepHistory } from '../src/history'
+import { schedule, stepChronicle } from '../src/chronicle'
 import { earn } from '../src/squad-progress'
 import { merge, type Campaign, type Chat, type Patch, type RoomInfo } from '../src/protocol'
 import { service } from './rooms'
@@ -492,6 +493,8 @@ test('only the first co-op response to a historical decision counts, then the ta
   await request(host, 'rooms')
   await request<Campaign>(guest, 'coop', { action: 'accept', id: first.coop!.self }, 'world')
   const g = server.rooms.get(code)!.game
+  // Legacy active room upgraded across releases.
+  delete g.chronicle
   g.elapsed = timeline[0].at
   stepHistory(g)
   const sync = (socket: Socket) => request<Campaign>(socket, 'resync', undefined, 'world')
@@ -512,4 +515,36 @@ test('only the first co-op response to a historical decision counts, then the ta
   assert.equal(await accepted(target, reply), 'history')
   assert.deepEqual(g.history!.results, ['accepted'])
   assert.equal(g.countries.austria.fallen, true)
+})
+
+test('Socket.IO keeps a pending decision private and republishes the same resolution to both seats', async (t) => {
+  const { server, connect } = await harness(t)
+  const host = await connect('Berlin')
+  const guest = await connect('Paris')
+  const { room } = await join(host, { create, country: 'germany' })
+  await join(guest, seat('france', room.code))
+  const g = server.rooms.get(room.code)!.game
+  g.elapsed = schedule[0].at
+  stepChronicle(g)
+  const view = async (s: Socket) =>
+    (await request<Campaign>(s, 'resync', undefined, 'world')).game.chronicle!
+  const first = await view(host)
+  assert.equal(first.seed, undefined)
+  assert.equal(first.pending[0].event, 'rhineland')
+  assert.deepEqual((await view(guest)).pending, [])
+  const command = { type: 'history', id: first.pending[0].id, accept: false }
+  assert.ok(await refuse(guest, command))
+  async function result(s: Socket) {
+    for (let i = 0; i < 10; i++) {
+      const patch = await next<Patch>(s, 'delta')
+      if (patch.state.chronicle?.outcomes.rhineland) return patch.state.chronicle
+    }
+    throw new Error('Missing decision in delta')
+  }
+  const changes = Promise.all([result(host), result(guest)])
+  assert.equal(await accepted(host, command), 'history')
+  assert.ok(await refuse(host, { ...command, accept: true }))
+  const [own, other] = await changes
+  assert.equal(own.outcomes.rhineland.result, 'declined')
+  assert.deepEqual(own.outcomes, other.outcomes)
 })
