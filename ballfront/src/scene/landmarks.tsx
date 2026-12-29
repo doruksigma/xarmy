@@ -23,6 +23,7 @@ import { facade, belfry, airstrip, foundry, harbour, encampment, pillbox, crossi
 import { summit, spruce, broadleaf, project, weathering } from './woodland'
 import { regions, rivers, regionWeight, world } from '../atlas'
 import { townStyle, treeStyle, useArchitecture, type Architecture, type Miniature } from './architecture'
+import { cityScale, cityStreets } from './city-layout'
 import { instanceVisibility } from './culling'
 import type { Game, Point, Region } from '../contract'
 import { GROUND } from './camera'
@@ -214,28 +215,15 @@ function decorate(quality: number, assets?: Architecture) {
     const x = r.x,
       z = r.y
     const { landmark, house } = townStyle(r, world)
-    main.shade(x, z, r.capital ? 1.01 : 0.65)
-    // Two staggered streets with a clear rear quarter for civic monuments.
-    // Keep the same footprint for both LODs to avoid a jump when zooming.
-    const plan = r.capital
-      ? [
-          [-0.252, 0.015],
-          [0.237, -0.076],
-          [0, -0.09],
-          [-0.153, 0.264],
-          [0.143, 0.224],
-        ]
-      : [
-          [-0.168, 0.083],
-          [0.125, 0.12],
-          [0.097, -0.148],
-        ]
+    const s = cityScale
+    main.shade(x, z, (r.capital ? 1.01 : 0.65) * s)
+    const plan = r.capital ? cityStreets.capital : cityStreets.town
     const yaw = (rand() - 0.5) * 0.29
     for (const [i, [dx, dz]] of plan.entries()) {
-      const px = x + dx,
-        pz = z + dz
-      const h = (0.273 + rand() * 0.13) * (r.capital ? 1.19 : 0.92)
-      const w = 0.207 + 0.033 * rand()
+      const px = x + dx * s,
+        pz = z + dz * s
+      const h = (0.273 + rand() * 0.13) * (r.capital ? 1.19 : 0.92) * s
+      const w = (0.207 + 0.033 * rand()) * s
       const c = rand() < 0.5 ? '#d8af81' : '#fff0d7'
       const clay = (r.id + i) % 3 === 0
       const coarse = assets ? distant : main
@@ -270,7 +258,7 @@ function decorate(quality: number, assets?: Architecture) {
     }
     // Small, alternating cypress clusters flank the streets. Keep them
     // out of the harbour and the centre where units and facilities sit.
-    if (hi) {
+    if (hi && !world) {
       const sign = r.id % 2 ? 1 : -1
       for (let i = 0; i < 3; i++) {
         const px = x + (i - 1) * 0.17 + sign * 0.12
@@ -287,13 +275,13 @@ function decorate(quality: number, assets?: Architecture) {
       }
     }
     if (landmark) {
-      const px = x - 0.304,
-        pz = z - 0.341
-      main.shade(px, pz, 0.48)
+      const px = x - 0.304 * s,
+        pz = z - 0.341 * s
+      main.shade(px, pz, 0.48 * s)
       if (assets) {
-        const size = r.capital ? 0.831 : 0.698
+        const size = (r.capital ? 0.831 : 0.698) * s
         main.part(landmark, px, 0, pz, size, size, size, '#ffffff', -0.14)
-      } else main.part('belfry', px, 0, pz, 0.196, 0.68, 0.196, '#ffffff')
+      } else main.part('belfry', px, 0, pz, 0.196 * s, 0.68 * s, 0.196 * s, '#ffffff')
     }
   }
   for (const line of rivers) {
@@ -334,6 +322,7 @@ function facilityRows(game?: Game) {
 }
 function facilities(key: string, assets?: Architecture) {
   const { part, shade, done } = kit(assets)
+  const s = cityScale
   const chimneys: Point[] = []
   for (const row of key ? key.split('/') : []) {
     const [id, factory, barracks, armor, field, port, fort] = row.split(',').map(Number)
@@ -345,28 +334,29 @@ function facilities(key: string, assets?: Architecture) {
       if (water) {
         const pier = shoreline(r, water),
           a = Math.atan2(water.x - x, water.y - z)
-        shade(pier.x, pier.y, 0.26)
-        part(assets ? 'Lighthouse' : 'harbour', pier.x, 0, pier.y, 1, 1, 1, '#ffffff', a)
+        shade(pier.x, pier.y, 0.26 * s)
+        part(assets ? 'Lighthouse' : 'harbour', pier.x, 0, pier.y, s, s, s, '#ffffff', a)
       }
     }
     if (field) {
-      shade(x + 0.78, z, 0.37)
-      part(assets ? 'Aerodrome' : 'airstrip', x + 0.57, 0, z, 1, 1, 1, '#ffffff')
+      shade(x + 0.78 * s, z, 0.37 * s)
+      part(assets ? 'Aerodrome' : 'airstrip', x + 0.57 * s, 0, z, s, s, s, '#ffffff')
     }
     if (factory || armor) {
-      const w = 0.33 + 0.027 * (factory + armor)
-      shade(x - 0.57, z + 0.15, w * 1.33)
-      part(assets ? 'Ironworks' : 'foundry', x - 0.57, 0, z + 0.15, assets ? w / 0.4 : w, 1, 1, '#ffffff')
-      chimneys.push({ x: x - 0.57 - 0.26 * w, y: z + 0.12 })
+      const w = (0.33 + 0.027 * (factory + armor)) * s
+      const fx = x - 0.57 * s, fz = z + 0.15 * s
+      shade(fx, fz, w * 1.33)
+      part(assets ? 'Ironworks' : 'foundry', fx, 0, fz, assets ? w / 0.4 : w, s, s, '#ffffff')
+      chimneys.push({ x: fx - 0.26 * w, y: z + 0.12 * s })
     }
     if (barracks) {
-      shade(x + 0.24, z - 0.46, 0.36)
-      part(assets ? 'Barracks' : 'encampment', x + 0.24, 0, z - 0.46, 1, 1, 1, '#ffffff')
+      shade(x + 0.24 * s, z - 0.46 * s, 0.36 * s)
+      part(assets ? 'Barracks' : 'encampment', x + 0.24 * s, 0, z - 0.46 * s, s, s, s, '#ffffff')
     }
     if (fort) {
-      const h = 0.14 + 0.039 * fort
-      shade(x, z + 0.52, 0.41)
-      part(assets ? 'Bastion' : 'pillbox', x, 0, z + 0.52, 1, assets ? h / 0.24 : h, 1, '#ffffff')
+      const h = (0.14 + 0.039 * fort) * s
+      shade(x, z + 0.52 * s, 0.41 * s)
+      part(assets ? 'Bastion' : 'pillbox', x, 0, z + 0.52 * s, s, assets ? h / 0.24 : h, s, '#ffffff')
     }
   }
   return { batch: done(), chimneys }
@@ -463,11 +453,11 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
     let n = 0
     basis.quaternion.copy(camera.quaternion)
     for (const p of buildings.chimneys) {
-      if (!view.clip.containsPoint(basis.position.set(p.x, GROUND + 0.9, p.y))) continue
+      if (!view.clip.containsPoint(basis.position.set(p.x, GROUND + 0.9 * cityScale, p.y))) continue
       for (let j = 0; j < 5; j++) {
         const t = (clock.elapsedTime * 0.245 + j / 5 + p.x) % 1
-        basis.position.set(p.x + t * t * 0.42, GROUND + 0.51 + 0.71 * t, p.y)
-        basis.scale.setScalar((0.165 + 0.131 * t) * Math.sin(Math.PI * t) ** 0.54)
+        basis.position.set(p.x + t * t * 0.42 * cityScale, GROUND + (0.51 + 0.71 * t) * cityScale, p.y)
+        basis.scale.setScalar((0.165 + 0.131 * t) * Math.sin(Math.PI * t) ** 0.54 * cityScale)
         basis.updateMatrix()
         smoke.setMatrixAt(n++, basis.matrix)
       }

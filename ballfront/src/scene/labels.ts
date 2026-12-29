@@ -1,3 +1,4 @@
+import { cityScale } from './city-layout'
 import { cities1941 } from '../occupation1941'
 import { garrisonPin, selectionSight } from './insignia'
 import { nation, regions, nations, states1941, registry } from '../atlas'
@@ -288,7 +289,7 @@ export function paintHUD(
           blocked.push(p.x, below, Math.max(48, c.measureText(r.city || '').width / 2 + 24), 12)
         continue
       }
-      const y = p.y - (r.capital ? 0.77 : 0.4) * z * v.lift
+      const y = p.y - (r.capital ? 0.77 : 0.4) * cityScale * z * v.lift
       if (z < 22 && props.mode === 'select') {
         c.beginPath()
         c.arc(p.x, p.y, 2.5, 0, Math.PI * 2)
