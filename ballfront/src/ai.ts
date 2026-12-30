@@ -40,7 +40,7 @@ function nearbyCoast(port: number) {
 
 function inspect(g: Game, id: string) {
   const { canSee, allies } = sight(g, id)
-  const peers = new Map<string, number[]>(),
+  const peerSets = new Map<string, Set<number>>(),
     home: Region[] = []
   const enemyPower = new Map<string, number>(),
     strengthByProvince = new Map<number, number>()
@@ -70,15 +70,17 @@ function inspect(g: Game, id: string) {
       for (const next of r.neighbors) {
         const foreign = g.provinces[next].owner
         if (!foreign || foreign === id || g.countries[foreign].fallen) continue
-        let line = peers.get(foreign)
+        let line = peerSets.get(foreign)
         if (!line) {
-          line = []
-          peers.set(foreign, line)
+          line = new Set()
+          peerSets.set(foreign, line)
         }
-        if (!line.includes(next)) line.push(next)
+        line.add(next)
       }
     }
   }
+  const peers = new Map<string, number[]>()
+  for (const [foreign, line] of peerSets) peers.set(foreign, [...line])
   const coast = new Map<string, Set<number>>()
   for (const port of home)
     if (g.provinces[port.id].build.port && !g.provinces[port.id].attacker) {
@@ -258,7 +260,7 @@ function spend(g: Game, id: string, intel: Intel, round: number, act: Action) {
   // Reserve at most one available place for a support order before the
   // instant ground batches fill this turn. Never strand a place if it fails.
   if (slots.support && forces.length >= config.capacity) {
-    const support = (['fighter', 'bomber', 'destroyer', 'submarine'] as const)[round % 4]
+    const support = (['fighter', 'bomber', 'destroyer', 'submarine', 'battleship'] as const)[round % 5]
     const reserved = Math.min(maxBatch, slots.free - 1) * stats.infantry.cost
     if (c.money >= reserved + stats[support].cost) produce(support, 1)
   }

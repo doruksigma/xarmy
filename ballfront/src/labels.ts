@@ -57,6 +57,8 @@ const labels: Record<string, [string, string]> = {
   justify: ['Gerekçe oluştur', 'Justify war'],
   war: ['Savaş ilan et', 'Declare war'],
   leave: ['İttifaktan ayrıl', 'Leave alliance'],
+  breakNap: ['Saldırmazlığı iptal et', 'Cancel pact'],
+  revokeAccess: ['Geçiş iznini iptal et', 'Revoke access'],
   money: ['Para gönder', 'Send money'],
   join: ['Savaşa katıl', 'Join war'],
   surrender: ['Teslim ol', 'Surrender'],

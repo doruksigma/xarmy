@@ -10,8 +10,8 @@ export async function mapReady(game) {
   await game.locator(mapCanvas).waitFor()
   await game.locator('.battle .shade').first().waitFor({ state: 'hidden' })
   await game.locator('.mini canvas').waitFor({ state: 'attached' })
-  const controls = game.getByLabel(/^(Karakter|Character|Hareket kolu|Movement stick|Koş|Run|Zıpla|Jump)$/)
-  assert.equal(await controls.count(), 0)
+  const characterToggle = game.getByLabel(/^(2D Harita|2D Map|Roblox 3D|Karakter|Character)$/)
+  assert.ok((await characterToggle.count()) >= 1)
 }
 
 export async function checkCenter(frame, { x, y }, pannedWest = false) {

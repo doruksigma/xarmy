@@ -32,7 +32,10 @@ export async function POST(request: Request) {
   } catch {
     return reply({ notice: "Geçersiz istek" }, 400);
   }
-  const ip = request.headers.get("x-real-ip") || "local";
+  const ip =
+    request.headers.get("x-real-ip") ||
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "local";
   const now = Date.now();
   if (limits.size > 4096) limits.clear();
   if (body?.op === "join") {
@@ -45,7 +48,8 @@ export async function POST(request: Request) {
       ? (await import("../../../ballfront/.world-runtime/server/site")).siteRequest
       : siteRequest;
     return reply(await handle(body));
-  } catch {
+  } catch (error) {
+    console.error("[api/ballfront]", error);
     return reply({ notice: "Oda bağlantısı kurulamadı. Lütfen tekrar dene." }, 503);
   }
 }

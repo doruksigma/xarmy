@@ -198,7 +198,7 @@ export type Command =
   | {
       type: 'diplomacy'
       target: string
-      action: Treaty | 'justify' | 'war' | 'leave' | 'money' | 'join' | 'surrender'
+      action: Treaty | 'justify' | 'war' | 'leave' | 'breakNap' | 'revokeAccess' | 'money' | 'join' | 'surrender'
       amount?: number
       region?: number
     }

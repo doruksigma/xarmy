@@ -65,11 +65,11 @@ const games = [
   {
     id: "ballfront" as const,
     href: "/games/ballfront",
-    eyebrow: "GERÇEK ZAMANLI STRATEJİ · 3D",
+    eyebrow: "COUNTRYBALL STRATEJİ · 3D",
     name: "Ballfront 1936",
     description:
-      "35 ülkeden birini seç. Sınırlarını savun, müttefikler bul ve kara, hava, deniz kuvvetlerinle Avrupa’da ilerle.",
-    tags: ["3D Avrupa haritası", "Diplomasi", "10 birlik türü"],
+      "Avrupa (35 ülke) veya Dünya (93 ülke) haritasında sefere çık. Countryball ordularını yönet, düşmanı kuşat ve WASD beyaz karakterinle dünyayı gez.",
+    tags: ["Avrupa & Dünya haritası", "Otomatik asker & Diplomasi", "WASD beyaz karakter"],
     action: "Sefere başla",
   },
 ];

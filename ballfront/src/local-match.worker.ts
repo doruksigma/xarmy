@@ -30,6 +30,7 @@ type Request =
   | { op: 'switch'; data: string }
   | { op: 'resume'; data: string; code: Slot }
   | { op: 'pause'; data?: boolean }
+  | { op: 'speed'; data: number }
   | { op: 'save' | 'replay' | 'ready' | 'leave' | 'resync' }
 
 type Events = {
@@ -40,6 +41,7 @@ type Events = {
   notice: string
   expired: undefined
   paused: boolean
+  speed: number
   ok: Command['type']
 }
 function emit<K extends keyof Events>(event: K, data: Events[K]) {
@@ -53,6 +55,7 @@ let localRound = 0
 let delta = changes()
 let frame = 0
 let clock = 0
+let speed = 1
 let nextSave = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -69,22 +72,25 @@ function save(s: Snapshot, exit = false) {
   nextSave = s.game.elapsed + 15
 }
 
-// Match the server's 100 ms integration steps and 200 ms network cadence.
+// Match the server's 100 ms integration steps (scaled by 1x-5x speed in solo mode).
 // Never simulate a whole tab suspension in a single frame on return.
 function tick() {
   const s = session
   if (!s || s.paused || finished(s)) return
+  const stepMs = 100 / speed
   const now = performance.now()
-  clock = Math.max(clock, now - 500)
+  clock = Math.max(clock, now - Math.min(500, stepMs * 6))
   let publish = false
-  while (now - clock >= 100 && !finished(s)) {
+  let steps = 0
+  while (now - clock >= stepMs && !finished(s) && steps < 6) {
     step(s.game, 0.1)
-    clock += 100
+    clock += stepMs
+    steps++
     if (++frame % 2 === 0) publish = true
   }
   if (publish || finished(s)) emit('delta', delta(visionFor(s.game, s.country)))
   if (finished(s) || s.game.elapsed >= nextSave) save(s)
-  if (!finished(s)) timer = setTimeout(tick, Math.max(0, clock + 100 - performance.now()))
+  if (!finished(s)) timer = setTimeout(tick, Math.max(4, clock + stepMs - performance.now()))
 }
 
 function restartClock(s: Snapshot) {
@@ -92,7 +98,8 @@ function restartClock(s: Snapshot) {
   frame = 0
   clock = performance.now()
   emit('paused', s.paused)
-  if (ready && !s.paused && !finished(s)) timer = setTimeout(tick, 100)
+  emit('speed', speed)
+  if (ready && !s.paused && !finished(s)) timer = setTimeout(tick, Math.max(4, 100 / speed))
 }
 
 function world(s: Snapshot) {
@@ -199,7 +206,16 @@ self.onmessage = ({ data: req }: MessageEvent<Request>) => {
   }
   if (req.op === 'save') return save(s)
   if (req.op === 'resync') return world(s)
+  if (req.op === 'speed') {
+    const next = Math.max(1, Math.min(5, Math.round(Number(req.data) || 1)))
+    if (next !== speed) {
+      speed = next
+      restartClock(s)
+    } else emit('speed', speed)
+    return
+  }
   if (req.op === 'pause' || req.op === 'leave') {
+    if (req.op === 'leave') speed = 1
     s.paused = req.op === 'pause' ? (req.data ?? !s.paused) : true
     restartClock(s)
     if (s.paused) save(s, req.op === 'leave')

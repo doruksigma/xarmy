@@ -129,14 +129,14 @@ export function SettingsView() {
       </p>
       <p className="note">
         {t(
-          'Haritayı sağ fare tuşuyla veya tek parmakla sürükle. Fare tekerleğiyle ya da iki parmakla yakınlaştır. F ile başkente dön, Esc ile menüyü aç.',
-          'Drag with the right mouse button or one finger to pan. Scroll or pinch to zoom. Press F to center the capital and Esc for the menu.',
+          'Haritayı sağ fare tuşuyla veya tek parmakla sürükle. Fare tekerleğiyle ya da iki parmakla yakınlaştır. WASD ile beyaz karakterini sınırlar ötesinde gezdir, M ile 3. şahıs moduna geç. F ile başkente dön, Esc ile menüyü aç.',
+          'Drag with the right mouse button or one finger to pan. Scroll or pinch to zoom. Move your white character freely across borders with WASD and press M for 3rd-person view. Press F to center the capital and Esc for the menu.',
         )}
       </p>
       <p className="note">
         {t(
-          'Birliği seçip hedefe dokunarak emir ver. Seçim yokken başka bir ülkeye dokunarak diplomasiyi aç.',
-          'Select troops and tap a destination to give orders. With nothing selected, tap another country to open diplomacy.',
+          'Üstteki Asker kutusunun içine dokunarak manuel birlik bas; köşedeki + düğmesine basarak kaynak oldukça otomatik asker üretimini açıp kapat. Seçim yokken başka bir ülkeye dokunarak diplomasiyi aç.',
+          'Tap inside the top Soldiers box for manual recruitment, or press its + corner button to toggle automatic troop recruitment when affordable. With nothing selected, tap another country to open diplomacy.',
         )}
       </p>
     </>

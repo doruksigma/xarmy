@@ -1,5 +1,5 @@
 import { memo, useId, useRef } from 'react'
-import { Canvas, useFrame } from '@react-three/fiber'
+import { useFrame } from '@react-three/fiber'
 import type { ThreeElements } from '@react-three/fiber'
 import {
   AdditiveBlending,
@@ -19,9 +19,8 @@ import { extra, vehicle, levelMarks, treads, treadPhases } from './models/vehicl
 import { useFieldKit } from './models/field-kit'
 import { useArsenal } from './models/arsenal'
 import { enamel } from './models/enamel'
-import { GraphicsBoundary } from './GraphicsBoundary'
-import { useGraphicsReady } from './graphics'
-import { flagURL, flagSkin, standard } from './models/flags'
+import { CountryOrb } from './CountryOrb'
+import { flagSkin, standard } from './models/flags'
 export { flagURL } from './models/flags'
 
 export type ModelProps = ThreeElements['group'] & {
@@ -364,24 +363,7 @@ export const Model = memo(function Model({
   )
 })
 
-// This small independent portrait remains visible while the map camera moves.
+// Use crisp vector CountryOrb instead of spawning a second WebGL context.
 export const Portrait = memo(function Portrait({ country }: { country: string }) {
-  const fallback = <img className="flag" src={flagURL(country)} alt="" />
-  if (!useGraphicsReady()) return fallback
-  return (
-    <GraphicsBoundary fallback={fallback}>
-      <Canvas
-        frameloop="demand"
-        camera={{ position: [0, 0.76, 2.54], fov: 29, near: 0.1, far: 8 }}
-        dpr={[1, 1.5]}
-        gl={{ antialias: true, alpha: true }}
-        onCreated={({ camera }) => camera.lookAt(0, 0.51, 0)}
-      >
-        <hemisphereLight args={['#fff9ed', '#c7d4eb', 1.8]} />
-        <directionalLight position={[-3, 5, 4]} intensity={2.1} />
-        <directionalLight position={[3, 2, -2]} color="#ffdb89" intensity={2} />
-        <Model country={country} kind="commander" rotation={[0, 0.21, 0]} hero />
-      </Canvas>
-    </GraphicsBoundary>
-  )
+  return <CountryOrb id={country} size={38} />
 })

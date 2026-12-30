@@ -440,8 +440,18 @@ export default function Diplomacy(props: Common & { children?: ReactNode }) {
               {ally
                 ? me.master !== target && <button onClick={ours('leave')}>{label('leave', lang)}</button>
                 : treaty('alliance')}
-              {!pact && treaty('nap')}
-              {!passage && treaty('access')}
+              {pact ? (
+                <button className="danger" onClick={ours('breakNap')}>
+                  {label('breakNap', lang)}
+                </button>
+              ) : (
+                treaty('nap')
+              )}
+              {passage && !ally ? (
+                <button onClick={ours('revokeAccess')}>{label('revokeAccess', lang)}</button>
+              ) : (
+                !passage && treaty('access')
+              )}
             </section>
             <div className="row treatyExchange">
               <input

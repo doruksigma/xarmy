@@ -16,10 +16,11 @@ export default function BallfrontPage() {
       <h1 className="sr-only" id="ballfront-title">{title}</h1>
       <p className="sr-only" id="ballfront-controls">
         Haritayı sağ fare tuşuyla veya tek parmakla sürükle.
-        Fare tekerleğiyle ya da iki parmakla yakınlaştır. Birliğini seç ve
-        hareket edeceği yere dokun. Sarı oklar yürüyüş rotasını gösterir.
-        Seçim yokken toprağa dokunarak diplomasiyi aç. Mobilde yatay oyna. Tam ekran düğmesi
-        oyun çubuğunda ve ana menüde bulunur.
+        Fare tekerleğiyle ya da iki parmakla yakınlaştır. Beyaz karakterini WASD ile
+        tüm haritada özgürce hareket ettir, M ile 3. şahıs görünümüne geç. Üstteki asker
+        kutusuna dokunarak manuel üretim aç, köşedeki artı düğmesiyle otomatik asker
+        üretimini başlat. Birliğini seç ve hareket edeceği yere dokun. Seçim yokken
+        toprağa dokunarak diplomasiyi aç.
       </p>
       <iframe
         className={styles.frame}

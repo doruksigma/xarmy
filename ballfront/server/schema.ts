@@ -32,6 +32,7 @@ export const action = z.discriminatedUnion('type', [
     ids: z
       .array(id)
       .min(1)
+      .max(250)
       .refine((a) => new Set(a).size === a.length),
     members: ids.optional(),
     squad: id.optional(),
@@ -55,6 +56,8 @@ export const action = z.discriminatedUnion('type', [
       'justify',
       'war',
       'leave',
+      'breakNap',
+      'revokeAccess',
       'money',
       'join',
       'surrender',

@@ -401,3 +401,18 @@ test('the AI repairs an airfield and resumes a paid batch after a bombing', () =
   stepEconomy(g, 1)
   assert.equal(job.remaining, job.duration - 1)
 })
+
+test('nations can break non-aggression pacts and revoke military access', () => {
+  const g = quiet()
+  const other = 'greece'
+  g.pacts.push([tr, other])
+  g.access.push([other, tr])
+  assert.ok(command(g, tr, { type: 'diplomacy', target: other, action: 'justify' }))
+  act(g, tr, { type: 'diplomacy', target: other, action: 'breakNap' })
+  assert.equal(g.pacts.length, 0)
+  act(g, tr, { type: 'diplomacy', target: other, action: 'revokeAccess' })
+  assert.equal(g.access.length, 0)
+  act(g, tr, { type: 'diplomacy', target: other, action: 'justify' })
+  assert.ok(g.justifications.some((j) => j.from === tr && j.to === other))
+})
+

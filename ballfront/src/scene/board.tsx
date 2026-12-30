@@ -349,6 +349,26 @@ export function nearestBorder(v: View, p: Point, visible: Frontier[], radius: nu
   }
   return nearest
 }
+export function closestEdge(ground: Point, visible: Frontier[], radius: number) {
+  let nearest: Frontier | undefined,
+    best = radius ** 2
+  for (const f of visible) {
+    const line = f.e.points
+    for (let i = 1; i < line.length; i++) {
+      const a = line[i - 1],
+        b = line[i]
+      const dx = b.x - a.x,
+        dy = b.y - a.y
+      const t = Math.max(0, Math.min(1, ((ground.x - a.x) * dx + (ground.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
+      const d = (ground.x - a.x - t * dx) ** 2 + (ground.y - a.y - t * dy) ** 2
+      if (d < best) {
+        best = d
+        nearest = f
+      }
+    }
+  }
+  return nearest
+}
 export function Board({
   props,
   front,
@@ -508,17 +528,17 @@ export function Board({
       } else if (a !== z) {
         const obscured = Boolean((land.flags[e.a] | land.flags[e.b]) & 2)
         if (hostileEdge(a, z, country, enemies, obscured)) {
-          b.ridges.set(i, 4.45, 0x781712)
-          b.edges.set(i, 3.7, 0xe7221b, true)
+          b.ridges.set(i, 5.4, 0x5c0d0a)
+          b.edges.set(i, 4.1, 0xe81e17, false)
         } else {
-          b.ridges.set(i, 1.95, 0x25212a)
-          b.edges.set(i, 1.23, 0x100f16)
+          b.ridges.set(i, 2.5, 0x1a1922)
+          b.edges.set(i, 1.8, 0x0e0f15)
         }
       } else {
         b.ridges.set(i, 0, 0x000000)
         const seam =
           regions[e.a].home === regions[e.b].home && regions[e.a].province === regions[e.b].province
-        b.edges.set(i, seam ? (mode === 'menu' ? 0 : 0.56) : mode === 'menu' ? 0.42 : 0.83, 0x51453d)
+        b.edges.set(i, seam ? (mode === 'menu' ? 0 : 0.62) : mode === 'menu' ? 0.42 : 0.9, 0x5d5347)
       }
     })
     shore.forEach((e, i) => {

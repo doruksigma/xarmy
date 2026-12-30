@@ -5,6 +5,7 @@ import {
   Box3,
   Frustum,
   Matrix4,
+  PerspectiveCamera,
   Vector3,
   CircleGeometry,
   Color,
@@ -27,6 +28,7 @@ import { cityScale, cityStreets } from './city-layout'
 import { instanceVisibility } from './culling'
 import type { Game, Point, Region } from '../contract'
 import { GROUND } from './camera'
+import { effectiveZoom } from './walk'
 import { contains } from '../ground-routes'
 
 // One object per tile would make even a zoomed-out view prohibitively
@@ -447,21 +449,22 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
     }),
     [scenery, buildings],
   )
-  useFrame(({ clock, camera }) => {
-    const { zoom } = camera
+  useFrame(({ clock, camera, size }) => {
+    const zoom = effectiveZoom(camera, size.height)
     view.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    if (view.zoom !== zoom || !view.matrix.equals(view.last)) {
+    if (Math.abs(view.zoom - zoom) > 0.05 || !view.matrix.equals(view.last)) {
       view.last.copy(view.matrix)
       view.zoom = zoom
       const frustum = view.clip.setFromProjectionMatrix(view.matrix)
-      const table = world ? 56 : 45
+      const perspective = camera instanceof PerspectiveCamera
+      const table = perspective ? 14 : world ? 56 : 45
       scenery.main.group.visible = zoom > table
-      scenery.towns.group.visible = zoom > 10 && zoom <= table
+      scenery.towns.group.visible = zoom > 8 && zoom <= table
       if (scenery.towns.group.visible) scenery.towns.clip(frustum)
       buildings.batch.group.visible = scenery.main.group.visible
       if (scenery.main.group.visible) scenery.main.clip(frustum)
       if (buildings.batch.group.visible) buildings.batch.clip(frustum)
-      scenery.fine.group.visible = quality > 0 && zoom > table * 1.35
+      scenery.fine.group.visible = quality > 0 && zoom > (perspective ? 24 : table * 1.35)
       if (scenery.fine.group.visible) scenery.fine.clip(frustum)
       scenery.distant.group.visible = scenery.main.group.visible && !scenery.fine.group.visible
       if (scenery.distant.group.visible) scenery.distant.clip(frustum)

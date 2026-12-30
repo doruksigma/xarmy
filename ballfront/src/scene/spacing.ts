@@ -1,7 +1,9 @@
+import type { PerspectiveCamera } from 'three'
 import type { Unit, Point } from '../contract'
 import { regions } from '../atlas'
 import { seaDelta, oceanX } from '../dateline'
 import { GROUND, locate, type View } from './camera'
+import { projectWorld } from './walk'
 
 export { landBall as isLand } from '../balls-view'
 import { landBall as isLand } from '../balls-view'
@@ -151,7 +153,36 @@ function passingSide(disks: Disc[], i: number) {
 // Resolve overlapping miniatures in projected screen space, without changing
 // authoritative territory, point of impact, the unit's route or simulation.
 // A city has a protected central tap target even after a stack is split.
-export function separate(poses: Map<number, Pose>, v: View, models: Set<number>, dt = 1 / 60) {
+export function separate(
+  poses: Map<number, Pose>,
+  v: View,
+  models: Set<number>,
+  dt = 1 / 60,
+  camera?: PerspectiveCamera,
+) {
+  if (camera) {
+    // In 3D Roblox Perspective mode, keep every unit anchored physically on the 3D terrain
+    // and project its screen center + hitbox through the active PerspectiveCamera.
+    for (const [, p] of poses) {
+      const u = p.entity,
+        ground = isLand(u)
+      p.render.x = p.x
+      p.render.y = p.y
+      p.size = ground ? 1.05 : u.base !== undefined && !u.mission ? 0.45 : 0.85
+      const centerHeight = p.height + p.size * (ground ? 0.45 : 0.32)
+      const pt = projectWorld(p.x, p.y, centerHeight, v, camera)
+      if (!pt.visible) {
+        p.screen = { x: -9999, y: -9999 }
+        p.radius = 0
+        p.laidOut = false
+        continue
+      }
+      p.screen = { x: pt.x, y: pt.y }
+      p.radius = Math.max(ground ? 7 : 5, Math.min(28, p.size * pt.scale * (ground ? 0.5 : 0.42)))
+      p.laidOut = true
+    }
+    return
+  }
   const disks: Disc[] = [],
     cities = new Set<number>()
   const z = v.zoom,

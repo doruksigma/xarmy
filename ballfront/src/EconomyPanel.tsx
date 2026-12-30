@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   Anchor,
   Castle,
@@ -62,6 +62,15 @@ export default function Economy({ game: g, country, selected, focus, select, lan
   const rolls = useRef<HTMLElement>(null)
   const [kind, change] = useState<Kind>('infantry')
   const [qty, amount] = useState(1)
+  const own = useMemo(
+    () => regions.filter((r) => g.provinces[r.id].owner === country),
+    [g.provinces, country],
+  )
+  const counts = useMemo(() => {
+    const map = new Map<Kind, number>()
+    for (const u of g.units) if (u.owner === country) map.set(u.kind, (map.get(u.kind) ?? 0) + 1)
+    return map
+  }, [g.units, country])
   const c = g.countries[country],
     research = c.research
   const [coin, people, oil] = [t('Para', 'Money'), t('İnsan gücü', 'Manpower'), t('Petrol', 'Oil')]
@@ -125,7 +134,6 @@ export default function Economy({ game: g, country, selected, focus, select, lan
     )
 
   const title = (id: number) => provinceLabel(id) ?? label(regions[id].terrain, lang) + ' #' + (id + 1)
-  const own = regions.filter((r) => g.provinces[r.id].owner === country)
   const unit = stats[kind]
   const possible = mode === 'produce' ? own.filter((r) => !!g.provinces[r.id].build[unit.building]) : own
   const here =
@@ -250,8 +258,6 @@ export default function Economy({ game: g, country, selected, focus, select, lan
       </div>
     )
 
-  const counts = new Map<Kind, number>()
-  for (const u of g.units) if (u.owner === country) counts.set(u.kind, (counts.get(u.kind) ?? 0) + 1)
   const finish = new Map<string, number>()
   const ordered = [kind, ...kinds.filter((k) => k !== kind)]
   const total = (units: readonly Kind[]) => units.reduce((sum, k) => sum + (counts.get(k) ?? 0), 0)

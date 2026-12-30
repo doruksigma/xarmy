@@ -2,6 +2,7 @@ import { owners1941 } from './occupation1941'
 import { config } from './balance'
 import { operations, type OperationCode } from './operation-list'
 import { useEffect, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import {
   ArrowLeft,
   ChevronsRight,
@@ -78,9 +79,20 @@ function Saved({ card }: { card: SaveCard }) {
   )
 }
 export default function Menu() {
-  const { lang, connected, rooms, ping, quality, joining, profile } = useStore()
+  const { lang, connected, rooms, ping, quality, joining, profile, slots, temporary } = useStore(
+    useShallow((s) => ({
+      lang: s.lang,
+      connected: s.connected,
+      rooms: s.rooms,
+      ping: s.ping,
+      quality: s.quality,
+      joining: s.joining,
+      profile: s.profile,
+      slots: s.slots,
+      temporary: s.temporary,
+    })),
+  )
   const ready = useGraphicsReady()
-  const { slots, temporary } = useStore()
   const disabled = !ready || joining || !connected || (!!site && !slots)
   const [scenario, changeScenario] = useState<Scenario>()
   const east = slots?.find((c) => c.code === 'EAST')

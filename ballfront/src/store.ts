@@ -53,6 +53,7 @@ type Store = {
   quality: typeof quality
   volume: number
   paused: boolean
+  speed: number
   joining: boolean
   ack?: { type: string; at: number }
 }
@@ -71,10 +72,12 @@ export const useStore = create<Store>(() => ({
   quality,
   volume: Number(read('volume') ?? 0.32),
   paused: false,
+  speed: 1,
   joining: false,
 }))
 export const set = useStore.setState,
   get = useStore.getState
+const msg = (trText: string, enText: string) => (get().lang === 'en' ? enText : trText)
 const integrated = import.meta.env.MODE === 'site'
 const standard = integrated
   ? null
@@ -90,6 +93,13 @@ site?.on('temporary', (temporary: boolean) => set({ temporary }))
 site?.on('saving', (saving: boolean) => set({ saving }))
 site?.on('saved', (saved: number) => set({ saved, saveError: false }))
 site?.on('saveError', (saveError: boolean) => set({ saveError }))
+site?.on('speed', (speed: number) => set({ speed }))
+export function setGameSpeed(speed: number) {
+  if (!site) return
+  const clamped = Math.max(1, Math.min(5, Math.round(speed)))
+  set({ speed: clamped })
+  site.emit('speed', clamped)
+}
 export function resumeLocal(code: Slot) {
   if (!site || get().joining || !canStartGraphics()) return
   set({ joining: true, saved: undefined, saveError: false })
@@ -121,6 +131,7 @@ const leave = () => {
   set({
     session: undefined,
     paused: false,
+    speed: 1,
     joining: false,
     chat: [],
     muted: [],
@@ -136,20 +147,20 @@ const leave = () => {
 }
 export function send(cmd: Command) {
   const { session: s, paused, connected } = get()
-  if (!connected || !s) return toast('Bağlantı bekleniyor')
-  if (paused) return toast('Oyun duraklatıldı')
+  if (!connected || !s) return toast(msg('Bağlantı bekleniyor', 'Waiting for connection'))
+  if (paused) return toast(msg('Oyun duraklatıldı', 'Game is paused'))
   socket.emit('cmd', cmd)
 }
 export function switchCountry(id: string) {
   const { session, joining, connected } = get()
-  if (!connected) return toast('Bağlantı bekleniyor')
+  if (!connected) return toast(msg('Bağlantı bekleniyor', 'Waiting for connection'))
   if (!session || joining || id === session.country) return
   set({ joining: true })
   socket.emit('switch', id)
 }
 export function join(input: unknown) {
   if (!canStartGraphics() || get().joining) return
-  if (!get().connected) return toast('Bağlantı bekleniyor')
+  if (!get().connected) return toast(msg('Bağlantı bekleniyor', 'Waiting for connection'))
   set({ joining: true })
   socket.emit('join', input)
 }
@@ -210,16 +221,22 @@ listen('delta', (p: Patch) => {
 listen('chat', (m: Chat) => {
   if (!get().muted.includes(m.from)) set({ chat: [...get().chat.slice(-60), m] })
 })
+const noticeEn: Record<string, string> = {
+  'Oda bağlantısı kurulamadı. Lütfen tekrar dene.': 'Could not connect to room. Please try again.',
+  'Oda yeniden eşitlenmeli.': 'Room needs to resynchronize.',
+  'Geçersiz istek': 'Invalid request',
+  'Biraz bekle': 'Please wait a moment',
+}
 listen('notice', (v: string) => {
   set({ joining: false })
-  toast(v)
+  toast(get().lang === 'en' ? (noticeEn[v] ?? v) : v)
 })
 listen('ok', (type: string) => set({ ack: { type, at: performance.now() } }))
 listen('paused', (paused: boolean) => set({ paused }))
 listen('left', leave)
 listen('expired', () => {
   leave()
-  toast('Oda oturumu kapandı')
+  toast(msg('Oda oturumu kapandı', 'Room session ended'))
 })
 socket.connect()
 const check = setInterval(lobby, integrated ? 30000 : 5000)

@@ -310,6 +310,29 @@ export function diplomacyAction(g: Game, id: string, cmd: Command): string | nul
       notify(g, nation[id].tr + ' ittifaktan ayrıldı.', nation[id].en + ' left your alliance.', target)
       return null
     }
+    case 'breakNap': {
+      if (!linked(g.pacts, id, target)) return 'Saldırmazlık anlaşması yok'
+      g.pacts = g.pacts.filter((pair) => !matches(pair, id, target))
+      notify(
+        g,
+        nation[id].tr + ' saldırmazlık anlaşmasını feshetti.',
+        nation[id].en + ' cancelled the non-aggression pact.',
+        target,
+      )
+      return null
+    }
+    case 'revokeAccess': {
+      const had = g.access.some(([a, b]) => (a === id && b === target) || (a === target && b === id))
+      if (!had) return 'Askerî geçiş anlaşması yok'
+      g.access = g.access.filter(([a, b]) => !(a === id && b === target) && !(a === target && b === id))
+      notify(
+        g,
+        nation[id].tr + ' askerî geçiş iznini iptal etti.',
+        nation[id].en + ' revoked military access.',
+        target,
+      )
+      return null
+    }
     default: {
       const problem = treatyError(g, id, target, action, region)
       if (problem) return problem

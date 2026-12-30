@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import {
   Anchor,
   ArrowLeft,
@@ -52,17 +53,20 @@ import { operationByCode } from './operation-list'
 import { tutorialNeighbors } from './tutorial'
 import { FrontPanel } from './FrontPanel'
 import { cutOff, frontsFor } from './fronts'
+import { detectPockets, formatHeadcount, pocketSubtitle, type Pocket } from './encirclement'
 import { frontChime } from './sound'
 import { Officer } from './Officer'
 import Minimap from './Minimap'
+import { WalkButton, WalkControls } from './WalkControls'
+import { newWalk, zoomWalker } from './scene/walk'
 import { armyMarkers, columnIds, landBall } from './balls-view'
-import { send, set, site, socket, toast, useStore } from './store'
+import { send, set, setGameSpeed, site, socket, toast, useStore } from './store'
 import type { Aim, Common } from './panels'
 import { label, tr } from './labels'
 import { nation, countriesFor, regions, provinceLabel, world } from './atlas'
 import { air, type Layer, type Order, type Point, type SceneProps } from './contract'
 import { date, type Campaign } from './protocol'
-import { config } from './balance'
+import { config, stats } from './balance'
 
 const tabs = {
   army: Shield,
@@ -77,9 +81,22 @@ const tools = { news: Bell, wars: Swords, rank: Trophy, chat: MessageSquare }
 type Panel = keyof typeof tabs | keyof typeof tools | 'region'
 const views: Layer[] = ['political', 'sovereignty', 'terrain', 'diplomacy', 'military', 'economy', 'supply']
 const landRegions = regions.filter((r) => r.europe && r.home)
+
+function regimeTag(id: string, lang: 'tr' | 'en') {
+  const dict = new Set(['germany', 'italy', 'china', 'japan', 'spain', 'nationalists', 'vichy', 'portugal', 'austria', 'hungary', 'poland', 'manchukuo', 'brazil'])
+  const soviet = new Set(['ussr', 'mongolia', 'tannutuva'])
+  const kingdom = new Set(['uk', 'britain', 'yugoslavia', 'romania', 'bulgaria', 'greece', 'sweden', 'norway', 'denmark', 'netherlands', 'belgium', 'egypt', 'iran', 'iraq', 'saudi', 'siam', 'ethiopia'])
+  if (soviet.has(id)) return lang === 'tr' ? 'SOVYET' : 'COMMUNIST'
+  if (dict.has(id)) return lang === 'tr' ? 'OTORİTER' : 'DICTATOR'
+  if (kingdom.has(id)) return lang === 'tr' ? 'KRALLIK' : 'MONARCHY'
+  return lang === 'tr' ? 'CUMHURİYET' : 'REPUBLIC'
+}
+
 function ChatPanel() {
-  const { chat, lang, muted, session } = useStore(),
-    t = tr(lang)
+  const { chat, lang, muted, country } = useStore(
+    useShallow((s) => ({ chat: s.chat, lang: s.lang, muted: s.muted, country: s.session?.country })),
+  )
+  const t = tr(lang)
   const [value, write] = useState(''),
     [all, broadcast] = useState(true)
   const toggle = (from: string) =>
@@ -127,7 +144,7 @@ function ChatPanel() {
             <div className="line">
               <Flag id={m.from} />
               <b>{m.name}</b>
-              {session?.country !== m.from && (
+              {country !== m.from && (
                 <span className="line push">
                   <Icon click={() => toggle(m.from)} label={t('Sustur', 'Mute')}>
                     <VolumeX />
@@ -145,8 +162,21 @@ function ChatPanel() {
   )
 }
 export default function Battle({ game: g, country, room, coop }: Campaign) {
-  const { lang, quality, paused, connected, chat, saving, saved, temporary, saveError } = useStore(),
-    t = tr(lang)
+  const { lang, quality, paused, speed, connected, chat, saving, saved, temporary, saveError } = useStore(
+    useShallow((s) => ({
+      lang: s.lang,
+      quality: s.quality,
+      paused: s.paused,
+      speed: s.speed,
+      connected: s.connected,
+      chat: s.chat,
+      saving: s.saving,
+      saved: s.saved,
+      temporary: s.temporary,
+      saveError: s.saveError,
+    })),
+  )
+  const t = tr(lang)
   const mission = g.thrace ?? g.operation
   const operation = g.operation && operationByCode(g.operation.code)
   const missionTitle = operation?.[lang] ?? t('Trakya Hattı', 'Thrace Line')
@@ -263,6 +293,92 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
   }, [g.provinces])
   const lines = useMemo(() => frontsFor(g.provinces, country), [g.provinces, country])
   const isolated = useMemo(() => cutOff(g.units, country), [g.units, country])
+  const pockets = useMemo(() => detectPockets(g, country), [g.units, g.provinces, g.wars, country])
+  const walker = useMemo(() => newWalk(capital), [country, room.code, capital])
+  const [walking, setWalking] = useState(true)
+  const [autoRecruit, setAutoRecruit] = useState(false)
+  const [encircledAlert, setEncircledAlert] = useState<Pocket>()
+  const seenPockets = useRef(new Map<string, number>())
+  useEffect(() => {
+    const active = new Map<string, number>()
+    let newest: Pocket | undefined
+    for (const pk of pockets) {
+      active.set(pk.key, pk.divisions)
+      const prev = seenPockets.current.get(pk.key) ?? 0
+      if (pk.divisions > prev && (!newest || pk.manpower > newest.manpower)) newest = pk
+    }
+    seenPockets.current = active
+    if (!newest) return
+    setEncircledAlert(newest)
+    frontChime()
+    const timer = window.setTimeout(() => setEncircledAlert((cur) => (cur === newest ? undefined : cur)), 4800)
+    return () => window.clearTimeout(timer)
+  }, [pockets])
+  const [newsBanner, setNewsBanner] = useState<{ id: number; text: string }>()
+  const lastHeadline = useRef(0)
+  useEffect(() => {
+    const top = g.events[0]
+    if (!top || top.id === lastHeadline.current) return
+    const text = top[lang]
+    const major = /teslim oldu|surrendered|savaş ilan|declared war|ele geçirildi|captured|kaybedildi|lost/i.test(text)
+    lastHeadline.current = top.id
+    if (!major) return
+    setNewsBanner({ id: top.id, text })
+    const timer = window.setTimeout(() => setNewsBanner((cur) => (cur?.id === top.id ? undefined : cur)), 6200)
+    return () => window.clearTimeout(timer)
+  }, [g.events, lang])
+  const latestGame = useRef(g)
+  latestGame.current = g
+  function findSafeBarracks() {
+    const game = latestGame.current
+    const cap = game.provinces[capital]
+    if (cap?.owner === country && !cap.attacker && cap.build.barracks) return capital
+    for (const r of regions) {
+      const prov = game.provinces[r.id]
+      if (prov?.owner === country && !prov.attacker && prov.build.barracks) return r.id
+    }
+    return undefined
+  }
+  function recruitOneInfantry(): boolean {
+    const game = latestGame.current
+    const c = game.countries[country]
+    if (!c || c.fallen || game.winners) return false
+    if (c.money < stats.infantry.cost || c.people < stats.infantry.people) return false
+    const siteId = findSafeBarracks()
+    if (siteId === undefined) return false
+    send({ type: 'produce', kind: 'infantry', qty: 1, region: siteId })
+    return true
+  }
+  useEffect(() => {
+    if (!autoRecruit || paused || finished || !connected || me.fallen) return
+    const timer = window.setInterval(() => {
+      recruitOneInfantry()
+    }, 1450)
+    return () => window.clearInterval(timer)
+  }, [autoRecruit, paused, finished, connected, me.fallen, country, capital])
+  function toggleAutoRecruit(e: MouseEvent<HTMLButtonElement>) {
+    e.stopPropagation()
+    e.currentTarget.blur()
+    if (autoRecruit) {
+      setAutoRecruit(false)
+      toast(t('Otomatik asker üretimi kapatıldı', 'Auto-recruit disabled'))
+      return
+    }
+    setAutoRecruit(true)
+    const spawned = recruitOneInfantry()
+    toast(
+      spawned
+        ? t('Otomatik asker üretimi açık · +1 Piyade', 'Auto-recruit active · +1 Infantry')
+        : t('Otomatik asker üretimi açık · Kaynak yetince asker gelir', 'Auto-recruit active · Trains when affordable'),
+    )
+  }
+  function toggleWalk() {
+    setWalking((v) => {
+      const next = !v
+      if (!next) walker.recenter = true
+      return next
+    })
+  }
   const danger = lines.fronts[0]
   const [flash, highlight] = useState<{ id: number; units?: number[] }>()
   useEffect(() => {
@@ -281,6 +397,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
   function visit(id: number, units?: number[]) {
     open(undefined)
     pop(false)
+    setWalking(false)
     if (units) setLayer('supply')
     highlight({ id, units })
     go({ ...regions[id], zoom: Math.min(86, Math.max(42, innerWidth / 17)), key: performance.now() })
@@ -310,6 +427,8 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     pop(false)
   }
   function homeView() {
+    walker.recenter = false
+    setWalking(false)
     if (g.operation) go({ ...missionFocus(g.operation), key: performance.now() })
     else focusRegion(capital)
   }
@@ -380,6 +499,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       }
       if (blocked) return
       if (e.code === 'KeyF') homeView()
+      if (e.code === 'KeyM') toggleWalk()
       // Let the same controls handle shortcuts, including the current
       // selection and any open split choices. Do not intercept typing.
       if (['KeyX', 'KeyC', 'KeyH'].includes(e.code)) {
@@ -389,7 +509,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [menu, paused, capital, blocked, officer, council])
+  }, [menu, paused, capital, blocked, officer, council, walking])
   const members = squad === undefined ? undefined : allIds
   function squadOrder(id: number, action: 'guard' | 'attack', border?: string) {
     // Dispatch from the clicked card's soldiers, even if another commander
@@ -535,10 +655,13 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     setIds([u.id])
   }
   function focusPoint(pt: Point) {
+    walker.recenter = false
+    setWalking(false)
     go({ ...pt, key: performance.now() })
   }
   function magnify(by: number) {
-    scale({ key: performance.now(), by })
+    if (walking) zoomWalker(walker, 1 / by)
+    else scale({ key: performance.now(), by })
   }
   const exit = () => socket.emit('leave')
   const info = () => {
@@ -656,6 +779,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     <main
       className={
         'battle ' +
+        (walking ? 'following ' : '') +
         (panel ? (right ? 'hasPanel rightPanel ' : 'hasPanel ') : '') +
         (showDeck ? 'hasDeck ' : '')
       }
@@ -663,6 +787,10 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       <Scene
         game={g}
         mode="play"
+        walker={walker}
+        walking={walking}
+        onWalk={toggleWalk}
+        pockets={pockets}
         blocked={blocked}
         lang={lang}
         quality={quality}
@@ -679,10 +807,62 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
         focus={focus}
         onCamera={(v) => locate((old) => (old && Math.hypot(old.x - v.x, old.y - v.y) < 0.02 ? old : v))}
       />
-      <header className="glass hud">
+      <header className="glass hud grandHud">
+        <div
+          className="hudPill treasury"
+          title={t('Para ve 10 saniyelik gelir', 'Treasury and income per 10 seconds')}
+        >
+          <Coins />
+          <b>{me.money}</b>
+          <small className="hudChip">+{me.income}</small>
+        </div>
+        <div className="troopBox" data-auto={autoRecruit || undefined}>
+          <button
+            className="hudPill troopTotal"
+            title={t(
+              'Manuel asker eğitmek için kutuya dokun · Otomatik üretim için + düğmesine bas',
+              'Tap box for manual recruitment · Tap + to toggle auto-recruit',
+            )}
+            onClick={(e) => {
+              e.currentTarget.blur()
+              tab('produce')
+            }}
+          >
+            <Shield />
+            <b>{soldiers}</b>
+            <small className={'hudChip ' + (autoRecruit ? 'autoOn' : '')}>
+              {autoRecruit ? t('OTO', 'AUTO') : t('EĞİT', 'TRAIN')}
+            </small>
+          </button>
+          <button
+            type="button"
+            className={'autoRecruitBtn' + (autoRecruit ? ' active' : '')}
+            aria-pressed={autoRecruit}
+            aria-label={t('Otomatik asker üretimi', 'Auto-recruit soldiers')}
+            title={
+              autoRecruit
+                ? t('Otomatik asker üretimi açık (kapatmak için bas)', 'Auto-recruit active (tap to stop)')
+                : t('Otomatik asker üretimi başlat (+1 piyade)', 'Enable auto-recruit (+1 infantry)')
+            }
+            onClick={toggleAutoRecruit}
+          >
+            <Plus />
+          </button>
+        </div>
+        <div className="hudPill manpower" title={t('İnsan gücü', 'Manpower')}>
+          <Users />
+          <b>{me.people}</b>
+        </div>
+        <div className="hudPill petroleum" title={t('Petrol', 'Oil')}>
+          <Fuel />
+          <b>{me.oil}</b>
+        </div>
         <button
-          className="hudNation"
-          onClick={homeView}
+          className="hudPill hudNation"
+          onClick={(e) => {
+            e.currentTarget.blur()
+            homeView()
+          }}
           title={
             operation
               ? t('Operasyona dön (F)', 'Return to operation (F)')
@@ -690,54 +870,55 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           }
         >
           <CountryOrb id={country} size={26} />
-          <span>{home[lang]}</span>
+          <span className="nationStack">
+            <strong>{home[lang]}</strong>
+            <small className="regimeTag">{regimeTag(country, lang)}</small>
+          </span>
         </button>
-        <div
-          className="treasury"
-          title={t('Para ve 10 saniyelik gelir', 'Treasury and income per 10 seconds')}
-        >
-          <Coins />
-          {me.money}
-          <small>+{me.income}</small>
+        <div className="dayBox">
+          {mission || tutorial ? (
+            <div className="hudPill day">
+              <CalendarDays />
+              {date(g.elapsed, lang)}
+            </div>
+          ) : (
+            <button
+              className="hudPill day"
+              title={
+                g.chronicle
+                  ? world
+                    ? t('Dünya olayları', 'World events')
+                    : t('Avrupa olayları', 'European events')
+                  : t('Sefer takvimi', 'Campaign calendar')
+              }
+              onClick={(e) => {
+                e.currentTarget.blur()
+                readArticle()
+              }}
+            >
+              <CalendarDays />
+              {date(g.elapsed, lang, g.scenario)}
+              {pending !== undefined && <i>!</i>}
+            </button>
+          )}
+          {local && (
+            <div className="speedBars" role="group" aria-label={t('Oyun hızı', 'Game speed')}>
+              {[1, 2, 3, 4, 5].map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  className={speed >= level ? 'on' : ''}
+                  aria-label={level + '×'}
+                  title={t('Hız ', 'Speed ') + level + '×'}
+                  onClick={(e) => {
+                    e.currentTarget.blur()
+                    setGameSpeed(level)
+                  }}
+                />
+              ))}
+            </div>
+          )}
         </div>
-        <div className="manpower" title={t('İnsan gücü', 'Manpower')}>
-          <Users />
-          {me.people}
-        </div>
-        <div className="petroleum" title={t('Petrol', 'Oil')}>
-          <Fuel />
-          {me.oil}
-        </div>
-        <button
-          className="troopTotal"
-          title={t('Sahadaki kara birlikleri', 'Deployed land units')}
-          onClick={() => tab('army')}
-        >
-          <Shield />
-          {soldiers}
-        </button>
-        {mission || tutorial ? (
-          <div className="day">
-            <CalendarDays />
-            {date(g.elapsed, lang)}
-          </div>
-        ) : (
-          <button
-            className="day"
-            title={
-              g.chronicle
-                ? world
-                  ? t('Dünya olayları', 'World events')
-                  : t('Avrupa olayları', 'European events')
-                : t('Sefer takvimi', 'Campaign calendar')
-            }
-            onClick={() => readArticle()}
-          >
-            <CalendarDays />
-            {date(g.elapsed, lang, g.scenario)}
-            {pending !== undefined && <i>!</i>}
-          </button>
-        )}
         {!room.training && (
           <button className="roomCode" onClick={info} title={t('Davet kodunu kopyala', 'Copy invite code')}>
             {room.code}
@@ -745,16 +926,31 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           </button>
         )}
         <div className="viewButtons">
+          <WalkButton lang={lang} walking={walking} toggle={toggleWalk} />
           <DisplayButton lang={lang} />
           <Icon click={() => dialog(true)} label={t('Menü', 'Menu')}>
             <Menu />
           </Icon>
         </div>
       </header>
+      {newsBanner && !menu && !council && (
+        <div className="newsRibbon" role="status" aria-live="polite">
+          <span className="ribbonAccent" aria-hidden="true" />
+          <p>{newsBanner.text}</p>
+        </div>
+      )}
+      {encircledAlert && !menu && !council && (
+        <div className="encircledBanner" role="status" aria-live="assertive" aria-atomic="true">
+          <div className="encircledCount">{formatHeadcount(encircledAlert.manpower, lang)}</div>
+          <div className="encircledTitle">{t('KUŞATILDI!', 'ENCIRCLED!')}</div>
+          <div className="encircledSub">{pocketSubtitle(encircledAlert, lang)}</div>
+        </div>
+      )}
+      {!blocked && <WalkControls walk={walker} map={!walking} lang={lang} game={g} />}
       {coop && !room.training && (!panel || !(panel in tools)) && !finished && (
         <Partners coop={coop} country={country} open={() => showCouncil('team')} />
       )}
-      {!panel && !menu && !mission && !tutorial && !instruction && !danger && !flash && (
+      {!panel && !menu && !mission && !tutorial && !instruction && !danger && !flash && !walking && (
         <button
           className="controlMeter"
           onClick={() => tab('rank')}
@@ -1022,7 +1218,9 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
                   {operation?.goal[lang] ??
                     (mission
                       ? missionTitle
-                      : t('Avrupa’nın %75’ini 60 saniye kontrol et.', 'Hold 75% of Europe for 60 seconds.'))}
+                      : world
+                        ? t('Dünya’nın %75’ini 60 saniye kontrol et.', 'Hold 75% of the world for 60 seconds.')
+                        : t('Avrupa’nın %75’ini 60 saniye kontrol et.', 'Hold 75% of Europe for 60 seconds.'))}
                 </span>
                 {countriesFor(g)
                   .slice()

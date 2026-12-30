@@ -766,3 +766,334 @@
 .missionHUD[data-cut]{background:#612a27ed; border-color:#ff754d}
 .ticker .missionHUD {pointer-events:none}
 .panel .missionHUD { margin:0 8px; padding:4px; font-size:13px }
+
+/* Screenshot-inspired Grand Strategy top HUD pills & Auto/Manual soldier box */
+.hud.grandHud {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: clamp(6px, 1vw, 12px);
+  padding: 2px 6px;
+  pointer-events: none;
+}
+.hud.grandHud > * {
+  pointer-events: auto;
+}
+.hudPill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  min-height: 40px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #35383ff2, #22252bf5);
+  border: 1.5px solid #12151b;
+  box-shadow:
+    inset 0 1px 0 #ffffff24,
+    0 3px 10px #00000044;
+  color: #f8f5ea;
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.hudPill b {
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+.hudChip {
+  position: absolute;
+  bottom: -9px;
+  left: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #ede6d3;
+  border: 1.2px solid #2b2e35;
+  color: #1f7a3e !important;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.25;
+  box-shadow: 0 1px 3px #0004;
+}
+.hudChip.autoOn {
+  background: #35c767;
+  border-color: #11361e;
+  color: #ffffff !important;
+}
+.troopBox {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.troopBox .troopTotal {
+  border-radius: 11px;
+  padding: 6px 18px 6px 12px;
+  border: 1.5px solid #151922;
+  background: linear-gradient(180deg, #3d3e46f5, #252830f8);
+  cursor: pointer;
+}
+.troopBox .troopTotal:hover {
+  border-color: #ffe27c;
+  background: linear-gradient(180deg, #494b55f8, #2d313bf8);
+}
+.troopBox .troopTotal svg {
+  color: #eb5d4d;
+  width: 18px;
+  height: 18px;
+}
+.troopBox[data-auto] .troopTotal {
+  border-color: #46df7b;
+  box-shadow:
+    inset 0 1px 0 #8cffb244,
+    0 0 0 2px #36d26d44,
+    0 3px 10px #0005;
+}
+.autoRecruitBtn {
+  position: absolute;
+  right: -9px;
+  bottom: -7px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(180deg, #48dc7b, #23964c);
+  border: 2px solid #102418;
+  color: #ffffff;
+  box-shadow: 0 2px 6px #0006;
+  cursor: pointer;
+  z-index: 2;
+  transition: transform 0.12s ease, box-shadow 0.15s ease;
+}
+.autoRecruitBtn svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3;
+}
+.autoRecruitBtn:hover {
+  transform: scale(1.1);
+}
+.autoRecruitBtn.active {
+  background: linear-gradient(180deg, #62f593, #27b85a);
+  box-shadow:
+    0 0 0 3px #4bf08455,
+    0 2px 8px #0007;
+  animation: autoPulse 1.6s ease-in-out infinite;
+}
+@keyframes autoPulse {
+  0%, 100% { box-shadow: 0 0 0 2px #4bf08444, 0 2px 6px #0007; }
+  50% { box-shadow: 0 0 0 5px #4bf08488, 0 2px 10px #0008; }
+}
+.hudNation {
+  padding: 4px 12px 4px 7px;
+  gap: 8px;
+  cursor: pointer;
+}
+.nationStack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.05;
+}
+.nationStack strong {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+}
+.regimeTag {
+  margin-top: 2px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #ede6d3;
+  border: 1px solid #2b2e35;
+  color: #b5362c !important;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+.dayBox {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+.dayBox .day {
+  margin-left: 0;
+  font-size: 14px;
+  padding: 6px 12px;
+}
+.speedBars {
+  position: absolute;
+  bottom: -10px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #ede6d3;
+  border: 1.2px solid #24272e;
+  box-shadow: 0 1px 3px #0005;
+}
+.speedBars button {
+  width: 5px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: #a9a293;
+  cursor: pointer;
+}
+.speedBars button:nth-child(1) { height: 5px; }
+.speedBars button:nth-child(2) { height: 7px; }
+.speedBars button:nth-child(3) { height: 9px; }
+.speedBars button:nth-child(4) { height: 11px; }
+.speedBars button:nth-child(5) { height: 13px; }
+.speedBars button.on {
+  background: #1b222c;
+}
+.hud.grandHud .viewButtons {
+  margin-left: 4px;
+}
+.hud.grandHud .viewButtons button {
+  background: linear-gradient(180deg, #35383ff2, #22252bf5);
+  border: 1.5px solid #12151b;
+  border-radius: 14px;
+  color: #f8f5ea;
+}
+.hud.grandHud .viewButtons button:hover {
+  border-color: #ffe27c;
+}
+
+/* Capitulation / Major Event parchment ribbon (like "Romania has capitulated...") */
+.newsRibbon {
+  position: absolute;
+  top: calc(var(--top) - 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(520px, calc(100vw - 140px));
+  padding: 8px 18px 8px 12px;
+  background: linear-gradient(180deg, #ede5cf, #ddd3b8);
+  border: 2px solid #2b2722;
+  border-radius: 6px;
+  box-shadow: 0 5px 18px #0000004d;
+  color: #2c241d;
+  font-size: 14px;
+  font-weight: 700;
+  pointer-events: none;
+  z-index: 6;
+  animation: ribbonIn 0.28s ease-out;
+}
+.newsRibbon .ribbonAccent {
+  width: 4px;
+  align-self: stretch;
+  min-height: 20px;
+  border-radius: 2px;
+  background: #c8332b;
+  flex: none;
+}
+.newsRibbon p {
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes ribbonIn {
+  from { opacity: 0; transform: translate(-50%, -10px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* Dramatic comic-outlined ENCIRCLED! / KUŞATILDI! celebration popup */
+.encircledBanner {
+  position: absolute;
+  top: calc(var(--top) + 38px);
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  pointer-events: none;
+  z-index: 7;
+  user-select: none;
+  animation: encircledPop 0.36s cubic-bezier(0.2, 1.35, 0.35, 1);
+}
+.encircledCount {
+  font-family: 'Barlow Condensed', Barlow, sans-serif;
+  font-size: clamp(28px, 4.4vw, 48px);
+  font-weight: 900;
+  line-height: 0.92;
+  color: #f6f2e8;
+  -webkit-text-stroke: 2px #1a1626;
+  text-shadow: 0 4px 0 #1a1626, 0 8px 18px #0006;
+}
+.encircledTitle {
+  font-family: 'Barlow Condensed', Barlow, sans-serif;
+  font-size: clamp(44px, 6.8vw, 76px);
+  font-weight: 900;
+  font-style: italic;
+  line-height: 0.88;
+  letter-spacing: 0.02em;
+  background: linear-gradient(180deg, #ffffff 10%, #cfd4ff 95%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 2.8px #1f1738;
+  filter: drop-shadow(0 5px 0 #1f1738) drop-shadow(0 10px 20px #0008);
+}
+.encircledSub {
+  margin-top: 4px;
+  font-family: 'Barlow Condensed', Barlow, sans-serif;
+  font-size: clamp(14px, 2vw, 22px);
+  font-weight: 900;
+  font-style: italic;
+  color: #e7e9ff;
+  -webkit-text-stroke: 1.2px #1c1633;
+  text-shadow: 0 2px 0 #1c1633, 0 4px 10px #0008;
+  letter-spacing: 0.03em;
+}
+@keyframes encircledPop {
+  from { opacity: 0; transform: translate(-50%, -12px) scale(0.76); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+@media (max-width: 980px) {
+  .hudPill {
+    padding: 4px 8px;
+    min-height: 34px;
+    font-size: 13px;
+  }
+  .troopBox .troopTotal {
+    padding: 4px 15px 4px 8px;
+  }
+  .regimeTag,
+  .hud.grandHud .petroleum {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  .hud.grandHud {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 5px;
+    min-height: 0;
+    padding: 2px 4px;
+  }
+  .hudChip,
+  .speedBars {
+    display: none;
+  }
+  .hud.grandHud .viewButtons {
+    position: static;
+    margin-left: auto;
+  }
+  .hud.grandHud > .dayBox {
+    margin: 0;
+  }
+}
+

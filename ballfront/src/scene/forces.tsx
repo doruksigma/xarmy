@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
   Color,
+  PerspectiveCamera,
   Vector3,
   Group,
   InstancedMesh,
@@ -17,12 +18,15 @@ import { advancePose, samplePose, separate, poseFor, visualStacks, isLand, type 
 import { Model } from '../Models'
 import { GROUND, locate, type View } from './camera'
 import { paintHUD, type Hit } from './labels'
+import type { Pocket } from '../encirclement'
 export type { Hit } from './labels'
 type Props = {
   view: View
   props: SceneProps
   hits: RefObject<Hit[]>
   overlay: RefObject<HTMLCanvasElement | null>
+  walking?: boolean
+  pockets?: Pocket[]
 }
 
 const moving = (u: Entity) => u.path.length > 0 || u.tx !== undefined
@@ -68,9 +72,30 @@ function updatePoses(g: Game | undefined, poses: Map<number, Pose>, interval: nu
   }
   for (const id of poses.keys()) if (!living.has(id)) poses.delete(id)
 }
-function vignetteCandidates(view: View, props: SceneProps, poses: Map<number, Pose>, models: Set<number>) {
+function vignetteCandidates(
+  view: View,
+  props: SceneProps,
+  poses: Map<number, Pose>,
+  models: Set<number>,
+  walking: boolean,
+  camera?: PerspectiveCamera,
+) {
   const list: { key: number; rank: number }[] = []
   const picked = new Set(props.unitIds ?? [])
+  if (walking && camera) {
+    for (const [key, p] of poses) {
+      if (p.screen.x < -140 || p.screen.y < -140 || p.screen.x > view.sw + 140 || p.screen.y > view.sh + 140)
+        continue
+      const dist = Math.hypot(p.x - camera.position.x, p.y - camera.position.z)
+      const priority = p.members.some((m) => picked.has(m.id)) ? 0 : p.entity.owner === props.country ? 1 : 2
+      const rank = priority * 80 + dist - (models.has(key) ? 2.5 : 0)
+      list.push({ key, rank })
+    }
+    return list
+      .sort((a, b) => a.rank - b.rank)
+      .slice(0, [36, 68, 108, 160][props.quality])
+      .map((p) => p.key)
+  }
   if (view.zoom >= 14)
     for (const [key, p] of poses) {
       const point = locate(p.x, p.y, view, p.height)
@@ -85,7 +110,7 @@ function vignetteCandidates(view: View, props: SceneProps, poses: Map<number, Po
     }
   return list
     .sort((a, b) => a.rank - b.rank)
-    .slice(0, [16, 32, 48, 72][props.quality])
+    .slice(0, [24, 48, 72, 110][props.quality])
     .map((p) => p.key)
 }
 
@@ -95,32 +120,35 @@ function Miniature({
   view,
   g,
   high,
+  walking,
 }: {
   pose: Pose
   level: number
   view: View
   g: Game
   high: boolean
+  walking: boolean
 }) {
   const ref = useRef<Group>(null)
   const e = pose.entity,
     flight = 'mission' in e && !!e.mission
   const ground = isLand(e)
-  // Mixed columns share the infantry marker. Pure armored formations
-  // display their actual machine up close without changing the selected IDs.
   const machine = ground && high && e.kind !== 'infantry' && pose.members.every((u) => u.kind === e.kind)
   const face = ground && !machine
   const kind = e.embarked ? 'destroyer' : face ? 'infantry' : e.kind
   const active = moving(e) || flight
   const firing = g.elapsed - pose.attack < 0.36,
     damaged = g.elapsed - pose.hit < 0.26
-  useFrame((_, dt) => {
+  useFrame(({ camera }, dt) => {
     const obj = ref.current
     if (!obj) return
     obj.position.set(pose.render.x, pose.height, pose.render.y)
     obj.scale.setScalar(pose.size)
-    // Faces stay readable as units march in any direction.
-    const yaw = face ? view.angle + 0.18 : pose.travelYaw
+    const yaw = face
+      ? walking
+        ? Math.atan2(camera.position.x - pose.render.x, camera.position.z - pose.render.y)
+        : view.angle + 0.18
+      : pose.travelYaw
     const change = Math.atan2(Math.sin(yaw - pose.yaw), Math.cos(yaw - pose.yaw))
     pose.yaw += change * (1 - Math.exp(-dt * 8))
     obj.rotation.set(0, pose.yaw, flight ? Math.max(-0.42, Math.min(0.42, -change)) : 0, 'YXZ')
@@ -128,8 +156,8 @@ function Miniature({
   return (
     <group ref={ref}>
       <Model
-        rotation={[face ? -0.5 : 0, 0, 0]}
-        position={face ? [0, 0.053, 0.206] : [0, 0, 0]}
+        rotation={[face && !walking ? -0.5 : 0, 0, 0]}
+        position={face && !walking ? [0, 0.053, 0.206] : [0, 0, 0]}
         country={e.owner}
         kind={kind}
         detail={high ? 'high' : 'low'}
@@ -237,7 +265,7 @@ function Salvos({ game }: { game?: Game }) {
   })
   return <primitive object={particles} />
 }
-export function Forces({ view, props, hits, overlay }: Props) {
+export function Forces({ view, props, hits, overlay, walking = false, pockets }: Props) {
   const poses = useMemo(() => new Map<number, Pose>(), [])
   const [roster, setRoster] = useState<number[]>([])
   const models = useMemo(() => new Set(roster), [roster])
@@ -257,34 +285,51 @@ export function Forces({ view, props, hits, overlay }: Props) {
     }
     updatePoses(game, poses, tick.interval || 0.12)
   }, [game, poses])
-  useFrame(({ clock }, dt) => {
+  useFrame(({ clock, camera }, dt) => {
     const t = clock.elapsedTime,
       tick = last.current
     const k = 1 - Math.exp(-dt * 12)
     for (const p of poses.values()) advancePose(p, dt, k)
+    const perspective = walking && camera instanceof PerspectiveCamera ? camera : undefined
+    if (perspective) perspective.updateMatrixWorld()
+    separate(poses, view, models, dt, perspective)
     if (t - tick.list > 0.17) {
       tick.list = t
-      const next = vignetteCandidates(view, props, poses, models)
+      const next = vignetteCandidates(view, props, poses, models, walking, perspective)
       if (next.length !== models.size || next.some((id) => !models.has(id))) setRoster(next)
     }
-    separate(poses, view, models, dt)
     if (!overlay.current) return
-    const key = [
-      view.x,
-      view.y,
-      view.sw,
-      view.sh,
-      view.zoom,
-      view.angle,
-      props.country,
-      props.lang,
-      props.unitIds?.join(),
-    ].join('/')
+    const key = perspective
+      ? [
+          perspective.position.x.toFixed(2),
+          perspective.position.y.toFixed(2),
+          perspective.position.z.toFixed(2),
+          perspective.rotation.x.toFixed(3),
+          perspective.rotation.y.toFixed(3),
+          view.sw,
+          view.sh,
+          props.country,
+          props.lang,
+          props.unitIds?.join(),
+          pockets?.map((p) => p.key + ':' + p.divisions).join(','),
+        ].join('/')
+      : [
+          view.x,
+          view.y,
+          view.sw,
+          view.sh,
+          view.zoom,
+          view.angle,
+          props.country,
+          props.lang,
+          props.unitIds?.join(),
+          pockets?.map((p) => p.key + ':' + p.divisions).join(','),
+        ].join('/')
     const rate = props.mode === 'select' ? 5 : props.quality === 0 ? 22 : 33
     if (key === tick.camera && t - tick.hud < 1 / rate) return
     tick.hud = t
     tick.camera = key
-    paintHUD(overlay.current, props, view, hits.current, poses, models, t)
+    paintHUD(overlay.current, props, view, hits.current, poses, models, t, pockets, perspective)
   }, -1)
   return (
     <>
@@ -301,7 +346,8 @@ export function Forces({ view, props, hits, overlay }: Props) {
               view={view}
               g={game}
               level={level}
-              high={props.quality > 0 && view.zoom > 39}
+              high={props.quality > 0 && (walking || view.zoom > 39)}
+              walking={walking}
             />
           )
         })}

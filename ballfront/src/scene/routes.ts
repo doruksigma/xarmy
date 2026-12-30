@@ -1,9 +1,11 @@
+import type { PerspectiveCamera } from 'three'
 import { regions, width } from '../atlas'
 import { seaDelta } from '../dateline'
 import type { Game, Point, Unit } from '../contract'
 import { groundSpeed } from '../ground-front'
 import { landWaypoints, travelTime } from '../ground-routes'
-import { locate, type View } from './camera'
+import { type View } from './camera'
+import { projectWorld } from './walk'
 import { isLand, type Pose } from './spacing'
 
 type Batch = { lines: number[]; arrows: number[] }
@@ -58,6 +60,7 @@ export function movementRoutes(
   poses: Map<number, Pose>,
   selected: Set<number>,
   view: View,
+  camera?: PerspectiveCamera,
 ) {
   const layers: Batch[] = [
     { lines: [], arrows: [] },
@@ -95,21 +98,26 @@ export function movementRoutes(
       const groundSteps = land ? landWaypoints(u) : undefined
       const steps = groundSteps ?? route.path
       let a = p.screen,
+        aVisible = p.screen.x > -5000,
         prev: Point = p
       for (const point of steps) {
         const target = typeof point === 'number' ? regions[point] : point
-        const b = locate(target.x, target.y, view, p.height)
+        const bp = projectWorld(target.x, target.y, p.height, view, camera)
         const dx = seaDelta(prev.x, target.x)
         if (dx && dx !== target.x - prev.x && !land) {
           // End the old track at the cut and resume at the opposite edge.
           // Never draw a trans-Pacific voyage through Africa and Asia.
           const edge = dx > 0 ? width : 0
           const y = prev.y + ((edge - prev.x) / dx) * (target.y - prev.y)
-          segment(a, locate(edge, y, view, p.height), view.sw, view.sh, lines)
-          a = locate(width - edge, y, view, p.height)
+          const edgeA = projectWorld(edge, y, p.height, view, camera)
+          if (aVisible && edgeA.visible) segment(a, edgeA, view.sw, view.sh, lines)
+          const edgeB = projectWorld(width - edge, y, p.height, view, camera)
+          a = edgeB
+          aVisible = edgeB.visible
         }
-        segment(a, b, view.sw, view.sh, lines)
-        a = b
+        if (aVisible && bp.visible) segment(a, bp, view.sw, view.sh, lines)
+        a = bp
+        aVisible = bp.visible
         prev = target
       }
       if (lines.length === base) continue
