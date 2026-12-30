@@ -121,6 +121,7 @@ function Colours({ country }: { country: string }) {
           float braid = min(min(at.y,1.-at.y),1.5*(1.-at.x));
           float trim = 1.-smoothstep(.006,.019,braid);
           gl_FragColor=vec4(mix(ink,vec3(1.,.58,.12),trim)*light + vec3(.019,.01,.018),1.);
+          #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`}
         />

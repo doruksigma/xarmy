@@ -60,8 +60,10 @@ uniform.onBeforeCompile = (shader) => {
         '#include <opaque_fragment>',
         `
       vec3 eyeRay=isOrthographic?vec3(0.,0.,1.):normalize(vViewPosition);
-      float catchlight=smoothstep(.66,1.,dot(reflect(-eyeRay,normal),vec3(-.6,.72,.34)));
-      outgoingLight+=vec3(.92,.95,1.)*sheen*sheen*catchlight*.42;
+      float rimEdge=1.-max(dot(normal,eyeRay),0.);
+      float catchlight=smoothstep(.60,1.,dot(reflect(-eyeRay,normal),vec3(-.56,.68,.46)));
+      outgoingLight+=vec3(1.,.97,.90)*sheen*sheen*catchlight*.56;
+      outgoingLight+=vec3(.72,.88,1.)*rimEdge*rimEdge*(.14+.22*sheen);
       #include <opaque_fragment>
     `,
       )

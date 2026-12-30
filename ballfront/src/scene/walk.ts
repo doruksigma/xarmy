@@ -102,11 +102,13 @@ export function newWalk(capital: number) {
     tilt: DEFAULT_TILT,
     distance: DEFAULT_DISTANCE,
     orbit: undefined as { azimuth: number; tilt: number; distance: number } | undefined,
+    goal: undefined as { x: number; y: number; started: number } | undefined,
   }
 }
 export type Walk = ReturnType<typeof newWalk>
 
 export function moveWalkerTo(w: Walk, x: number, y: number) {
+  w.goal = undefined
   w.pose.x = clamp(x, 1, width - 1)
   w.pose.y = clamp(y, 1, height - 1)
   w.camX = w.pose.x
@@ -116,11 +118,19 @@ export function moveWalkerTo(w: Walk, x: number, y: number) {
   w.vertical = 0
 }
 
+// Smoothly walk/glide the 3D character & camera to a right-clicked world coordinate.
+export function walkTo(w: Walk, x: number, y: number) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return
+  const dest = walkStep(w.pose, seaDelta(w.pose.x, x), y - w.pose.y)
+  w.goal = { x: dest.x, y: dest.y, started: performance.now() }
+}
+
 export function stopWalk(w: Walk) {
   w.drive.clear()
   w.stick.x = w.stick.y = w.spin = w.pose.speed = 0
   w.sprint = false
   w.orbit = undefined
+  w.goal = undefined
 }
 
 export function jump(w: Walk) {
@@ -147,6 +157,7 @@ export function zoomWalker(w: Walk, factor: number) {
 // the entire 3D map with pure mouse dragging even if browser extensions hijack WASD keys.
 export function panWalker(w: Walk, dx: number, dy: number, viewportHeight: number) {
   if (!dx && !dy) return
+  w.goal = undefined
   const depth = Math.max(2.6, w.distance)
   const worldPerPx = (2 * depth * Math.tan((50 * Math.PI) / 360)) / Math.max(320, viewportHeight)
   const foreshorten = clamp(1 / Math.max(0.42, Math.sin(Math.max(0.32, w.tilt))), 1, 2.2)
@@ -199,13 +210,15 @@ export function stepWalker(w: Walk, delta: number, map?: View) {
   if (!map) updateOrbit(w, dt, (Number(keys.has('KeyQ')) - Number(keys.has('KeyE')) + w.spin) * dt * 2.1)
   const bearing = map?.angle ?? w.azimuth
   const moving = drive.sample(dt, w.stick, bearing)
+  const zoomScale = map
+    ? clamp(28 / Math.max(map.zoom, 6), 0.75, 2.6)
+    : clamp(w.distance / DEFAULT_DISTANCE, 0.65, 3.2)
   let motion = 0
+  let autoMoved = false
   if (moving) {
+    w.goal = undefined
     const run = w.sprint || keys.has('ShiftLeft') || keys.has('ShiftRight')
     // Scale walking speed gently with camera altitude so close-up feels natural and continent traversal feels snappy.
-    const zoomScale = map
-      ? clamp(28 / Math.max(map.zoom, 6), 0.75, 2.6)
-      : clamp(w.distance / DEFAULT_DISTANCE, 0.65, 3.2)
     const speed = (run ? RUN_SPEED : WALK_SPEED) * zoomScale
     const next = walkStep(p, drive.x * speed, drive.y * speed)
     const dx = seaDelta(p.x, next.x)
@@ -219,12 +232,41 @@ export function stepWalker(w: Walk, delta: number, map?: View) {
       p.stride += moved * (0.82 / zoomScale)
       motion = Math.min(1, moved / (dt * WALK_SPEED * zoomScale))
     }
+  } else if (w.goal) {
+    const gx = seaDelta(p.x, w.goal.x)
+    const gy = w.goal.y - p.y
+    const dist = Math.hypot(gx, gy)
+    const speed = (dist > 2.4 ? RUN_SPEED * 0.92 : WALK_SPEED * 1.1) * zoomScale
+    const stepLen = speed * dt
+    if (dist <= Math.max(0.16, stepLen)) {
+      p.x = w.goal.x
+      p.y = w.goal.y
+      w.goal = undefined
+      autoMoved = true
+      motion = 0.22
+    } else {
+      const next = walkStep(p, (gx / dist) * stepLen, (gy / dist) * stepLen)
+      const dx = seaDelta(p.x, next.x)
+      const dy = next.y - p.y
+      const moved = Math.hypot(dx, dy)
+      if (moved > 1e-5) {
+        p.x = next.x
+        p.y = next.y
+        const turn = Math.atan2(-dx, -dy) - p.yaw
+        p.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 18))
+        p.stride += moved * (0.82 / zoomScale)
+        motion = Math.min(1, moved / (dt * WALK_SPEED * zoomScale))
+        autoMoved = true
+      } else {
+        w.goal = undefined
+      }
+    }
   }
   const water = overWater(p)
   const targetElevation = water ? -GROUND * 0.65 : 0
   p.elevation += (targetElevation - p.elevation) * (1 - Math.exp(-dt * 12))
   // Keep the tactical map smoothly centered on the walking white character while moving.
-  if (map && (moving || p.jump || w.vertical || w.recenter) && !map.drag) {
+  if (map && (moving || autoMoved || p.jump || w.vertical || w.recenter) && !map.drag) {
     if (w.recenter) map.tz = Math.max(map.tz, clamp(map.sh * 0.11, 28, 60))
     w.recenter = false
     const clearance = clamp(w.deckHeight + 24 - map.sh / 2, 0, Math.max(0, map.sh / 2 - 92))
@@ -297,7 +339,7 @@ export function followWalker(
   camera.userData.firstPerson = eye
   const zoom = Math.max(1, 1.32 / distance)
   const near = Math.max(0.08, (boom - 10) * 0.025)
-  const far = Math.min(135, Math.max(60, boom * 3.5 + 28))
+  const far = Math.min(340, Math.max(95, boom * 3.8 + 42))
   if (camera.aspect !== aspect || camera.zoom !== zoom || camera.near !== near || camera.far !== far) {
     camera.aspect = aspect
     camera.zoom = zoom
@@ -321,12 +363,14 @@ export function bindWalk(
   canvas: HTMLCanvasElement,
   w: Walk,
   onTap: (p: Point, touch: boolean) => void,
+  onRightTap?: (p: Point) => void,
 ) {
   const controller = new AbortController()
   const { signal } = controller
   const pointers = new Map<number, Point>()
   let start: Point | undefined,
-    orbiting = false
+    orbiting = false,
+    button = -1
   canvas.tabIndex = 0
   canvas.style.touchAction = 'none'
   canvas.addEventListener(
@@ -346,8 +390,14 @@ export function bindWalk(
       orbiting = e.button === 2 || e.button === 1
       const p = { x: e.clientX, y: e.clientY }
       pointers.set(e.pointerId, p)
-      start = pointers.size === 1 ? p : undefined
-      if (orbiting || e.pointerType !== 'mouse') canvas.style.cursor = 'grabbing'
+      if (pointers.size === 1) {
+        start = p
+        button = e.button
+      } else {
+        start = undefined
+        button = -1
+      }
+      if (e.button === 1 || e.pointerType !== 'mouse') canvas.style.cursor = 'grabbing'
     },
     { signal },
   )
@@ -370,6 +420,7 @@ export function bindWalk(
             Math.max(1, Math.hypot(x - other.x, y - other.y)),
         )
       } else if (!mouse || orbiting) {
+        canvas.style.cursor = 'grabbing'
         const target = orbitTarget(w)
         const sensitivity = mouse ? 0.0065 : 5.6 / Math.max(420, canvas.clientWidth)
         target.azimuth -= (x - prev.x) * sensitivity
@@ -391,21 +442,22 @@ export function bindWalk(
   const release = (e: PointerEvent) => {
     if (!pointers.delete(e.pointerId)) return
     if (!pointers.size) canvas.style.cursor = 'default'
-    const tap =
-      start &&
-      !orbiting &&
+    const shortClick =
+      !!start &&
       e.type === 'pointerup' &&
-      e.button === 0 &&
       Math.hypot(e.clientX - start.x, e.clientY - start.y) < (e.pointerType === 'mouse' ? 5 : 8)
+    const clickedButton = button
     start = undefined
-    if (!tap) return
+    button = -1
+    if (!shortClick) return
     const r = canvas.getBoundingClientRect()
     if (!r.width || !r.height) return
     const x = (e.clientX - r.left) / r.width,
       y = (e.clientY - r.top) / r.height
     if (x < 0 || x > 1 || y < 0 || y > 1) return
     const local = { x: x * canvas.clientWidth, y: y * canvas.clientHeight }
-    onTap(local, e.pointerType !== 'mouse')
+    if (clickedButton === 0 && e.button === 0) onTap(local, e.pointerType !== 'mouse')
+    else if (clickedButton === 2 && e.button === 2) onRightTap?.(local)
   }
   for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
     canvas.addEventListener(event, release, { signal })
@@ -421,6 +473,7 @@ export function bindWalk(
     pointers.clear()
     start = undefined
     orbiting = false
+    button = -1
     w.orbit = undefined
     canvas.style.cursor = 'default'
   }

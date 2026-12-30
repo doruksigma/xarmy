@@ -103,30 +103,36 @@ function makeAtlas() {
 // Layered cut edge of the raised board. Reuse the top surface shader's
 // noise atlas and drift so the sides also respond to passing clouds.
 const cliffVertex = `
-  varying vec3 vPoint, vTint;
+  varying vec3 vPoint, vTint, vWorldPos;
   varying vec2 vClip;
   void main() {
     vPoint = position;
     vTint = color;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+    vec4 wp = modelMatrix * vec4(position, 1.);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
     vClip = gl_Position.xy;
   }
 `
 const cliffFragment =
   surfaceCommon +
   `
-  varying vec3 vPoint, vTint;
+  varying vec3 vPoint, vTint, vWorldPos;
   varying vec2 vClip;
   void main() {
     float y = vPoint.y / ${GROUND};
     vec2 p = vPoint.xz;
-    float rock = texture2D(paper, p * .65).r - .5;
-    float layer = y + rock * .16;
-    float strata = smoothstep(.29,.33,layer) - .68 * smoothstep(.73,.78,layer);
-    float lip = smoothstep(.86,.9,layer) - .84 * smoothstep(.96,1.,layer);
-    vec3 col = vTint * (.82 + strata*.42 - lip*.32 + rock*.53);
-    col += vec3(.008,.057,.068) * (1. - smoothstep(.08,.35,y));
-    gl_FragColor = vec4(daylight(col,p,vClip),1.);
+    float rock = texture2D(paper, p * .68).r - .5;
+    float layer = y + rock * .17;
+    float strata = smoothstep(.28, .33, layer) - .64 * smoothstep(.72, .78, layer);
+    float lip = smoothstep(.85, .90, layer) - .78 * smoothstep(.96, 1., layer);
+    // Warm sunlit sandstone/limestone cliff edge with cool wet splash line at sea level.
+    vec3 col = vTint * 1.12 * (.86 + strata * .45 - lip * .28 + rock * .52);
+    col += vec3(.07, .055, .028) * smoothstep(.78, .98, y);
+    col = mix(col * vec3(.65, .82, .94) + vec3(.018, .085, .105), col, smoothstep(.05, .36, y));
+    vec3 lit = daylight(col, p, vClip);
+    gl_FragColor = vec4(aerialHaze(lit, vWorldPos), 1.);
+    #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
 `
@@ -236,12 +242,17 @@ void main(){
   vec3 col=abs(vColor);
   if(vColor.r<0.) {
     float stripe=smoothstep(.215,.285,abs(fract(along)-.5));
-    col=mix(vec3(1.,.96,.84),col,stripe);
+    col=mix(vec3(1.08,1.02,.88),col,stripe);
   }
-  if(river) col=mix(col,vec3(.003,.052,.235),smoothstep(.36,.93,abs(across)));
+  if(river) {
+    float bank = smoothstep(.34, .92, abs(across));
+    float sheen = (1. - smoothstep(0., .38, abs(across))) * .22;
+    col = mix(col + vec3(.08, .18, .28) * sheen, vec3(.012, .085, .28), bank);
+  }
   float aa=min(.83,.55*fwidth(across));
   float edge=1.-smoothstep(1.-aa,1.,abs(across));
   gl_FragColor=vec4(col,opacity*coverage*edge);
+  #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
 `

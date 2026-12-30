@@ -15,7 +15,7 @@ import {
   Group,
   InstancedMesh,
   MeshBasicMaterial,
-  MeshLambertMaterial,
+  MeshStandardMaterial,
   Object3D,
   PlaneGeometry,
   Float32BufferAttribute,
@@ -100,10 +100,12 @@ function kit(assets?: Architecture) {
       if (name !== 'shade') project(geometry)
       const material =
         name === 'shade'
-          ? new MeshBasicMaterial({ transparent: true, opacity: 0.68, depthWrite: false, vertexColors: true })
-          : new MeshLambertMaterial({
+          ? new MeshBasicMaterial({ transparent: true, opacity: 0.64, depthWrite: false, vertexColors: true })
+          : new MeshStandardMaterial({
               map: weathering,
-              color: new Color(1.207, 1.207, 1.207),
+              color: new Color(1.16, 1.15, 1.13),
+              roughness: name === 'snow' || name === 'Glacier' ? 0.42 : 0.66,
+              metalness: name === 'foundry' || name === 'harbour' || name === 'airstrip' ? 0.18 : 0.06,
               vertexColors: geometry.hasAttribute('color'),
             })
       let count = 0
@@ -453,23 +455,23 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
     const zoom = effectiveZoom(camera, size.height)
     view.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     const perspective = camera instanceof PerspectiveCamera
-    const mainMax = perspective ? 54 : undefined
+    const mainMax = perspective ? 70 : undefined
     const mainMaxSq = mainMax ? mainMax * mainMax : undefined
-    const fineMaxSq = perspective ? 28 * 28 : undefined
-    const townMaxSq = perspective ? 95 * 95 : undefined
+    const fineMaxSq = perspective ? 36 * 36 : undefined
+    const townMaxSq = perspective ? 115 * 115 : undefined
     if (Math.abs(view.zoom - zoom) > 0.08 || !view.matrix.equals(view.last)) {
       view.last.copy(view.matrix)
       view.zoom = zoom
       const frustum = view.clip.setFromProjectionMatrix(view.matrix)
       const origin = perspective ? camera.position : undefined
-      const table = perspective ? 20 : world ? 56 : 45
+      const table = perspective ? 18 : world ? 56 : 45
       scenery.main.group.visible = zoom > table
-      scenery.towns.group.visible = zoom > 8 && zoom <= table
+      scenery.towns.group.visible = zoom > 7 && zoom <= table
       if (scenery.towns.group.visible) scenery.towns.clip(frustum, origin, townMaxSq)
       buildings.batch.group.visible = scenery.main.group.visible
       if (scenery.main.group.visible) scenery.main.clip(frustum, origin, mainMaxSq)
       if (buildings.batch.group.visible) buildings.batch.clip(frustum, origin, mainMaxSq)
-      scenery.fine.group.visible = quality >= 2 && zoom > (perspective ? 44 : table * 1.35)
+      scenery.fine.group.visible = quality >= 2 && zoom > (perspective ? 38 : table * 1.35)
       if (scenery.fine.group.visible) scenery.fine.clip(frustum, origin, fineMaxSq)
       scenery.distant.group.visible = scenery.main.group.visible && !scenery.fine.group.visible
       if (scenery.distant.group.visible) scenery.distant.clip(frustum, origin, mainMaxSq)

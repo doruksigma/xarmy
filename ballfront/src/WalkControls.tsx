@@ -324,11 +324,11 @@ export function WalkControls({ map, walk, lang, game, showAvatar, onToggleAvatar
             </button>
           </div>
           <div className="walkHint" aria-hidden="true">
-            <span>{t('Sol sürükle: 3D Gez', 'Left-drag: Pan 3D')}</span>
+            <span>{t('Sağ tık: Oraya Git', 'Right-click: Walk here')}</span>
             <i>·</i>
             <span>{t('Sağ sürükle: 3D Döndür', 'Right-drag: Orbit')}</span>
             <i>·</i>
-            <span>{t('Ok Tuşları / WASD', 'Arrows / WASD')}</span>
+            <span>{t('Sol sürükle: 3D Gez', 'Left-drag: Pan')}</span>
           </div>
           {padOpen && (
             <div

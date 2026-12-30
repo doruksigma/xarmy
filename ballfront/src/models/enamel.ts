@@ -80,14 +80,14 @@ export function enamel(material: MeshStandardMaterial) {
           vec3 ray = reflect(-look,normal);
           float edge = 1. - max(dot(normal,look),0.);
           float rim = edge*edge;
-          float strip = smoothstep(.5 + finish*.23,1.,dot(ray,vec3(-.727,.644,.241)));
-          float bounce = smoothstep(.36,1.,ray.y);
-          vec3 reflection = mix(vec3(.93,.97,1.),diffuseColor.rgb,metalnessFactor*2.);
-          outgoingLight += reflection * (.051 * rim + finish *
-            (.056 * bounce + .45 * strip*strip + .105 * rim));
-          // Cool edge-light against warm flag colours and brushed brass.
-          float kicker = smoothstep(.42,.98,dot(ray,vec3(.79,.52,-.317)));
-          outgoingLight += vec3(.32,.54,.72) * kicker * (rim + .084) * finish;
+          float strip = smoothstep(.46 + finish*.22,1.,dot(ray,vec3(-.727,.644,.241)));
+          float bounce = smoothstep(.32,1.,ray.y);
+          vec3 reflection = mix(vec3(.96,.98,1.),diffuseColor.rgb,metalnessFactor*1.85);
+          outgoingLight += reflection * (.082 * rim + finish *
+            (.082 * bounce + .62 * strip*strip + .155 * rim));
+          // Crisp sky-cyan edge-light against warm flag colours and brushed brass.
+          float kicker = smoothstep(.38,.96,dot(ray,vec3(.79,.52,-.317)));
+          outgoingLight += vec3(.40,.66,.90) * kicker * (rim + .11) * (.35 + .65 * finish);
           #ifdef USE_MAP
             float visor = smoothstep(.065,.203,vMini.y);
             vec2 eye = (vec2(abs(vMini.x),vMini.y) - vec2(.153,.005)) * vec2(6.,7.4);

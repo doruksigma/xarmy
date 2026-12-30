@@ -1,6 +1,16 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { Fog, NoToneMapping, PerspectiveCamera, Vector2, type OrthographicCamera } from 'three'
+import {
+  ACESFilmicToneMapping,
+  DoubleSide,
+  Fog,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  Vector2,
+  type OrthographicCamera,
+} from 'three'
 import { GraphicsBoundary, GraphicsFrame } from './GraphicsBoundary'
 import { mountGraphics, useGraphicsStatus } from './graphics'
 import { regions } from './atlas'
@@ -24,9 +34,11 @@ import {
   followWalker,
   mapWalkerSize,
   moveWalkerTo,
+  overWater,
   stepWalker,
   viewDepth,
   walkPoint,
+  walkTo,
   type Walk,
 } from './scene/walk'
 import { frameBudget } from './scene/frame-budget'
@@ -41,6 +53,80 @@ type MapProps = SceneProps & {
   pockets?: Pocket[]
 }
 
+function WalkBeacon({ walker }: { walker: Walk }) {
+  const root = useRef<Group>(null)
+  const ring = useRef<Mesh>(null)
+  const pulse = useRef<Mesh>(null)
+  const pulseMat = useRef<MeshBasicMaterial>(null)
+  const gem = useRef<Mesh>(null)
+
+  useFrame(({ clock }) => {
+    const group = root.current
+    if (!group) return
+    const goal = walker.goal
+    if (!goal) {
+      group.visible = false
+      return
+    }
+    group.visible = true
+    const surfaceY = overWater(goal) ? 0.05 : GROUND + 0.045
+    const scale = Math.max(0.45, Math.min(2.5, walker.distance * 0.072))
+    group.position.set(goal.x, surfaceY, goal.y)
+    group.scale.setScalar(scale)
+
+    const t = clock.elapsedTime
+    if (ring.current) ring.current.rotation.z = t * 1.4
+    if (pulse.current && pulseMat.current) {
+      const cycle = (t * 1.25) % 1
+      pulse.current.scale.setScalar(0.65 + cycle * 1.85)
+      pulseMat.current.opacity = (1 - cycle) * (1 - cycle) * 0.82
+    }
+    if (gem.current) {
+      gem.current.position.y = 1.48 + Math.sin(t * 4.8) * 0.14
+      gem.current.rotation.y = t * 2.2
+    }
+  })
+
+  return (
+    <group ref={root} visible={false} renderOrder={24}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]}>
+        <circleGeometry args={[0.24, 24]} />
+        <meshBasicMaterial color="#fff3b8" transparent opacity={0.92} depthWrite={false} toneMapped={false} />
+      </mesh>
+      <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]}>
+        <ringGeometry args={[0.42, 0.56, 32]} />
+        <meshBasicMaterial color="#ffd24c" transparent opacity={0.95} depthWrite={false} toneMapped={false} />
+      </mesh>
+      <mesh ref={pulse} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.015, 0]}>
+        <ringGeometry args={[0.48, 0.62, 32]} />
+        <meshBasicMaterial
+          ref={pulseMat}
+          color="#ffe680"
+          transparent
+          opacity={0.75}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh position={[0, 0.66, 0]}>
+        <cylinderGeometry args={[0.024, 0.095, 1.32, 12, 1, true]} />
+        <meshBasicMaterial
+          color="#ffda66"
+          transparent
+          opacity={0.42}
+          depthWrite={false}
+          side={DoubleSide}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh ref={gem} position={[0, 1.48, 0]}>
+        <octahedronGeometry args={[0.17, 0]} />
+        <meshBasicMaterial color="#fff6cc" depthWrite={false} toneMapped={false} />
+      </mesh>
+    </group>
+  )
+}
+
 function Atlas({
   props,
   frontier,
@@ -51,20 +137,21 @@ function Atlas({
   hover?: number
 }) {
   const surface = useSurface(props.quality, false)
-  const fog = useMemo(() => new Fog('#c9e2ed', 22, 66), [])
+  const fog = useMemo(() => new Fog('#cde7f7', 26, 78), [])
   useFrame(({ camera }) => {
     if (!props.walking || !(camera instanceof PerspectiveCamera)) return
     const depth = viewDepth(camera)
-    fog.near = Math.max(20, depth * 1.55)
-    fog.far = Math.max(58, depth * 3.3 + 22)
+    fog.near = Math.max(26, depth * 1.75)
+    fog.far = Math.max(76, depth * 3.9 + 34)
   })
   return (
     <>
-      <color attach="background" args={[props.walking ? '#c9e2ed' : '#3278ab']} />
+      <color attach="background" args={[props.walking ? '#cde7f7' : '#1b5f94']} />
       {props.walking && <primitive object={fog} attach="fog" />}
-      <hemisphereLight args={['#f7fbff', '#9bb2d6', 1.62]} />
-      <directionalLight position={[-6, 8, 4]} color="#fff3df" intensity={2.85} />
-      <directionalLight position={[4, 3, -5]} color="#ffe5ab" intensity={2.15} />
+      <hemisphereLight args={['#eef7ff', '#6c85a6', 1.48]} />
+      <directionalLight position={[-12, 16, 14]} color="#fff1d4" intensity={2.95} />
+      <directionalLight position={[10, 7, -12]} color="#9cd3ff" intensity={1.15} />
+      <directionalLight position={[5, 4, 8]} color="#ffe1a8" intensity={0.65} />
       {props.walking && <Sky surface={surface} />}
       <Ocean surface={surface} />
       <Board surface={surface} props={props} front={frontier} hovered={hover} />
@@ -140,50 +227,68 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
     hits.current.length = 0
     if (walking && walker) {
       setHover(undefined)
-      return bindWalk(canvas, walker, (p, touch) => {
-        const { props: state, frontier: edges } = hot.current
-        // First check 3D-projected Countryball units & badges so clicking armies works seamlessly in Roblox 3D mode.
-        let best = Infinity,
-          hit: Hit | undefined
-        for (const candidate of hits.current) {
-          const d = Math.hypot(candidate.x - p.x, candidate.y - p.y)
-          if (d < Math.max(candidate.radius, touch ? 22 : 12) && d < best) {
-            best = d
-            hit = candidate
+      return bindWalk(
+        canvas,
+        walker,
+        (p, touch) => {
+          const { props: state, frontier: edges } = hot.current
+          // First check 3D-projected Countryball units & badges so clicking armies works seamlessly in Roblox 3D mode.
+          let best = Infinity,
+            hit: Hit | undefined
+          for (const candidate of hits.current) {
+            const d = Math.hypot(candidate.x - p.x, candidate.y - p.y)
+            if (d < Math.max(candidate.radius, touch ? 22 : 12) && d < best) {
+              best = d
+              hit = candidate
+            }
           }
-        }
-        const ndc = new Vector2((p.x * 2) / canvas.clientWidth - 1, 1 - (p.y * 2) / canvas.clientHeight)
-        const ground = walkPoint(follow, ndc)
-        const id = ground ? tile(ground) : undefined
-        const direct = hit && best <= hit.radius
-        if (
-          hit &&
-          state.pickingRegion &&
-          direct &&
-          regions[hit.region].city &&
-          state.game?.provinces[hit.region].owner === state.country
-        ) {
-          state.onRegion(hit.region)
-          return
-        }
-        if (hit && !state.pickingRegion) {
-          state.onUnit(hit.id)
-          return
-        }
-        if (!ground || id === undefined) {
-          state.onCancel()
-          return
-        }
-        const distance = Math.hypot(
-          ground.x - follow.position.x,
-          ground.y - follow.position.z,
-          follow.position.y - GROUND,
-        )
-        const radius = Math.min(1.8, ((touch ? 22 : 12) * distance) / (canvas.clientHeight * follow.zoom))
-        const border = closestEdge(ground, edges, radius)
-        if (border) state.onRegion(border.region, border.country)
-        else state.onRegion(id)
-      })
+          const ndc = new Vector2((p.x * 2) / canvas.clientWidth - 1, 1 - (p.y * 2) / canvas.clientHeight)
+          const ground = walkPoint(follow, ndc)
+          const id = ground ? tile(ground) : undefined
+          const direct = hit && best <= hit.radius
+          if (
+            hit &&
+            state.pickingRegion &&
+            direct &&
+            regions[hit.region].city &&
+            state.game?.provinces[hit.region].owner === state.country
+          ) {
+            state.onRegion(hit.region)
+            return
+          }
+          if (hit && !state.pickingRegion) {
+            state.onUnit(hit.id)
+            return
+          }
+          if (!ground || id === undefined) {
+            state.onCancel()
+            return
+          }
+          const distance = Math.hypot(
+            ground.x - follow.position.x,
+            ground.y - follow.position.z,
+            follow.position.y - GROUND,
+          )
+          const radius = Math.min(1.8, ((touch ? 22 : 12) * distance) / (canvas.clientHeight * follow.zoom))
+          const border = closestEdge(ground, edges, radius)
+          if (border) state.onRegion(border.region, border.country)
+          else state.onRegion(id)
+        },
+        (p) => {
+          const ndc = new Vector2((p.x * 2) / canvas.clientWidth - 1, 1 - (p.y * 2) / canvas.clientHeight)
+          const ground = walkPoint(follow, ndc)
+          if (!ground) return
+          const dx = ground.x - follow.position.x
+          const dz = ground.y - follow.position.z
+          const dist = Math.hypot(dx, dz)
+          if (dist > 260) {
+            const k = 260 / dist
+            walkTo(walker, follow.position.x + dx * k, follow.position.z + dz * k)
+          } else {
+            walkTo(walker, ground.x, ground.y)
+          }
+        },
+      )
     }
     function click(p: Point, touch: boolean) {
       const { props: state, frontier: edges } = hot.current
@@ -297,6 +402,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
       ) : (
         <>
           <Atlas props={props} frontier={frontier} hover={hover} />
+          {props.mode === 'play' && walker && walking && <WalkBeacon walker={walker} />}
           {props.mode === 'play' && walker && props.showAvatar !== false && (
             <WalkerModel pose={walker.pose} map={walking ? undefined : view} />
           )}
@@ -343,7 +449,7 @@ function MapCanvas(props: MapProps) {
         position: 'absolute',
         inset: 0,
         pointerEvents: props.mode === 'menu' ? 'none' : 'auto',
-        background: '#3d79a8',
+        background: '#1b5f94',
         overflow: 'hidden',
       }}
     >
@@ -352,15 +458,15 @@ function MapCanvas(props: MapProps) {
         camera={{ near: 0.1, far: 610, position: [0, 230, 100] }}
         dpr={
           scale *
-          Math.min(window.devicePixelRatio || 1, [props.mode === 'menu' ? 1 : 0.85, 1, 1.5, 2][props.quality])
+          Math.min(window.devicePixelRatio || 1, [props.mode === 'menu' ? 1 : 0.9, 1.15, 1.65, 2][props.quality])
         }
         gl={{
-          antialias: props.quality >= 2,
+          antialias: props.quality >= 1,
           alpha: false,
           powerPreference: 'high-performance',
-          toneMapping: NoToneMapping,
+          toneMapping: ACESFilmicToneMapping,
+          toneMappingExposure: 1.08,
         }}
-        flat
       >
         <GraphicsFrame />
         <Resolution scale={scale} change={setScale} />

@@ -93,7 +93,7 @@ function vignetteCandidates(
     }
     return list
       .sort((a, b) => a.rank - b.rank)
-      .slice(0, [16, 28, 44, 64][props.quality])
+      .slice(0, [20, 34, 52, 72][props.quality])
       .map((p) => p.key)
   }
   if (view.zoom >= 14)

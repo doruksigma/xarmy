@@ -5,6 +5,7 @@ import { nation, regions, width, world } from '../atlas'
 import { GROUND, viewState } from './camera'
 import {
   bindMovement,
+  bindWalk,
   effectiveZoom,
   followWalker,
   jump,
@@ -13,6 +14,7 @@ import {
   panWalker,
   projectWorld,
   stepWalker,
+  walkTo,
 } from './walk'
 import { walkStep } from './walkground'
 
@@ -219,4 +221,107 @@ test('3D mouse panWalker, on-screen spin, and avatar-free 3D perspective camera 
   assert.ok(Math.abs(w.pose.x - berlin.x) < 0.01)
   assert.ok(Math.abs(w.pose.y - berlin.y) < 0.01)
 })
+
+test('right-click walkTo smoothly guides the 3D character to destination and cancels on manual input', () => {
+  const w = newWalk(nation.turkey.capital)
+  const targetX = w.pose.x - 10
+  const targetY = w.pose.y - 6
+  walkTo(w, targetX, targetY)
+  assert.ok(w.goal, 'walkTo sets active waypoint goal')
+  const startDist = Math.hypot(w.goal!.x - w.pose.x, w.goal!.y - w.pose.y)
+
+  stepWalker(w, 0.08)
+  const midDist = Math.hypot((w.goal?.x ?? targetX) - w.pose.x, (w.goal?.y ?? targetY) - w.pose.y)
+  assert.ok(midDist < startDist, 'stepWalker moves character closer to right-clicked goal')
+  assert.ok(w.pose.speed > 0, 'character animates walking speed toward goal')
+  assert.ok(w.pose.stride > 0, 'character animates stride toward goal')
+
+  // Stepping until arrival lands cleanly on the goal and clears the waypoint beacon.
+  for (let i = 0; i < 40 && w.goal; i++) stepWalker(w, 0.05)
+  assert.equal(w.goal, undefined, 'goal clears upon reaching destination')
+  assert.ok(Math.hypot(w.pose.x - targetX, w.pose.y - targetY) < 0.2, 'arrived at right-clicked point')
+
+  // Manual directional input or mouse pan immediately cancels an active walkTo goal.
+  walkTo(w, w.pose.x + 12, w.pose.y + 8)
+  assert.ok(w.goal)
+  w.drive.press('KeyW', 1)
+  stepWalker(w, 0.05)
+  assert.equal(w.goal, undefined, 'manual movement cancels walkTo goal')
+  w.drive.release('KeyW', 2)
+
+  walkTo(w, w.pose.x + 12, w.pose.y + 8)
+  assert.ok(w.goal)
+  panWalker(w, 20, 10, 720)
+  assert.equal(w.goal, undefined, 'panWalker cancels walkTo goal')
+})
+
+test('bindWalk triggers onRightTap for short right-click while keeping right-drag for 3D orbit', () => {
+  const win = Object.assign(new EventTarget(), { screen: {} })
+  const doc = Object.assign(new EventTarget(), { hidden: false })
+  const canvas = Object.assign(new EventTarget(), {
+    tabIndex: -1,
+    clientWidth: 1000,
+    clientHeight: 600,
+    style: { touchAction: '', cursor: '' },
+    focus: () => {},
+    setPointerCapture: () => {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 600 }),
+  }) as unknown as HTMLCanvasElement
+  const old = { window: globalThis.window, document: globalThis.document }
+  Object.assign(globalThis, { window: win, document: doc })
+  try {
+    const w = newWalk(nation.turkey.capital)
+    const leftTaps: Array<{ x: number; y: number }> = []
+    const rightTaps: Array<{ x: number; y: number }> = []
+    const off = bindWalk(
+      canvas,
+      w,
+      (p) => leftTaps.push(p),
+      (p) => rightTaps.push(p),
+    )
+
+    const ptr = (type: string, init: Record<string, unknown>) =>
+      Object.assign(new Event(type, { cancelable: true }), {
+        pointerId: 1,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: 0,
+        clientY: 0,
+        ...init,
+      })
+
+    // Context menu is prevented so right-click works natively as walk-to-point.
+    const ctx = new Event('contextmenu', { cancelable: true })
+    canvas.dispatchEvent(ctx)
+    assert.equal(ctx.defaultPrevented, true)
+
+    // Short right-click tap fires onRightTap and does not orbit.
+    canvas.dispatchEvent(ptr('pointerdown', { pointerId: 1, button: 2, clientX: 420, clientY: 260 }))
+    canvas.dispatchEvent(ptr('pointermove', { pointerId: 1, button: 2, clientX: 421, clientY: 261 }))
+    canvas.dispatchEvent(ptr('pointerup', { pointerId: 1, button: 2, clientX: 421, clientY: 261 }))
+    assert.equal(rightTaps.length, 1)
+    assert.equal(leftTaps.length, 0)
+    assert.equal(w.orbit, undefined)
+    assert.ok(Math.abs(rightTaps[0].x - 421) < 1 && Math.abs(rightTaps[0].y - 261) < 1)
+
+    // Right-click drag (>= 5px) orbits 3D camera and does NOT fire onRightTap.
+    const az0 = w.azimuth
+    canvas.dispatchEvent(ptr('pointerdown', { pointerId: 2, button: 2, clientX: 500, clientY: 300 }))
+    canvas.dispatchEvent(ptr('pointermove', { pointerId: 2, button: 2, clientX: 580, clientY: 320 }))
+    canvas.dispatchEvent(ptr('pointerup', { pointerId: 2, button: 2, clientX: 580, clientY: 320 }))
+    assert.equal(rightTaps.length, 1, 'right-drag must not fire onRightTap')
+    assert.ok(w.orbit && w.orbit.azimuth < az0, 'right-drag orbits camera azimuth')
+
+    // Short left-click tap still fires onTap for selecting armies/provinces.
+    canvas.dispatchEvent(ptr('pointerdown', { pointerId: 3, button: 0, clientX: 300, clientY: 200 }))
+    canvas.dispatchEvent(ptr('pointerup', { pointerId: 3, button: 0, clientX: 301, clientY: 200 }))
+    assert.equal(leftTaps.length, 1)
+    assert.equal(rightTaps.length, 1)
+
+    off()
+  } finally {
+    Object.assign(globalThis, old)
+  }
+})
+
 
