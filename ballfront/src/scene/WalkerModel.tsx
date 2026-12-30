@@ -334,21 +334,21 @@ export const WalkerModel = memo(function WalkerModel({ pose, map }: { pose: Walk
     root.current.rotation.y = map
       ? root.current.rotation.y + Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 16))
       : pose.yaw
-    body.current.position.y = pose.jump / size + swing * swing * 0.025 + Math.abs(swing) * 0.013
-    body.current.position.x = -0.014 * swing
+    body.current.position.y = pose.jump / size + swing * swing * 0.045 + Math.abs(swing) * 0.024
+    body.current.position.x = -0.018 * swing
     chest.current.position.y = 0.348 + breath * 0.005
-    chest.current.rotation.set(-0.12 * pose.speed + air * 0.09, -0.155 * swing, 0.052 * swing)
+    chest.current.rotation.set(-0.15 * pose.speed + air * 0.1, -0.18 * swing, 0.065 * swing)
     face.current.rotation.set(
       (map ? 0.59 : 0.094) + 0.033 * breath,
-      0.09 * swing + 0.073 * Math.sin(t * 1.36),
+      0.11 * swing + 0.073 * Math.sin(t * 1.36),
       0,
     )
     gaze.current.scale.y = Math.max(0.09, Math.min(1, Math.abs((t % 4.2) - 2.6) * 14))
-    leftLeg.current.rotation.x = swing * 0.66 + air * 0.51
-    rightLeg.current.rotation.x = -swing * 0.66 - air * 0.4
-    const spread = 0.055 + 0.024 * breath + 1.96 * air
-    leftArm.current.rotation.set(-swing * 0.75, 0, -spread)
-    rightArm.current.rotation.set(swing * 0.75, 0, spread)
+    leftLeg.current.rotation.x = swing * 0.88 + air * 0.55
+    rightLeg.current.rotation.x = -swing * 0.88 - air * 0.44
+    const spread = 0.06 + 0.024 * breath + 1.96 * air
+    leftArm.current.rotation.set(-swing * 0.92, 0, -spread)
+    rightArm.current.rotation.set(swing * 0.92, 0, spread)
     if (map) {
       shade.current.opacity = 0.78 / (1 + pose.jump * 3)
     } else if (patch.current) {

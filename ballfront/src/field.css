@@ -31,7 +31,7 @@
 .battle .hud > * {
   pointer-events: auto;
 }
-.battle .hud > :is(button, div):not(.viewButtons),
+.battle .hud > :is(button, div):not(.viewButtons):not(.troopBox):not(.dayBox),
 .battle .hud .viewButtons button,
 .battle :is(.rail, .tools, .fieldOrders, .mapTools .line) button,
 .battle .fieldPlayers button,
@@ -42,36 +42,77 @@
   box-shadow: var(--edge);
   color: #fff6df;
 }
-.battle .hud > :is(button, div):not(.viewButtons),
+.battle .hud > :is(button, div):not(.viewButtons):not(.troopBox):not(.dayBox),
 .battle .hud .viewButtons button {
-  height: 32px;
+  height: 36px;
   min-height: 0;
   gap: 6px;
-  padding: 0 10px;
+  padding: 0 11px;
   margin: 0;
   border-radius: 40px;
   font-family: var(--book);
   font-size: inherit;
 }
-.battle .hud .viewButtons {
-  gap: 3px;
-  order: 5;
+.battle .hud .troopBox,
+.battle .hud .dayBox {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  height: auto;
+  flex: none;
 }
-.battle .hud .viewButtons button {
-  width: 32px;
+.battle .hud .troopBox .troopTotal,
+.battle .hud .dayBox .day {
+  height: 36px;
+  min-height: 0;
+  padding: 0 12px;
+  margin: 0;
+  background: var(--enamel);
+  border: var(--rule);
+  box-shadow: var(--edge);
+  color: #fff6df;
+  font-family: var(--book);
+  font-size: inherit;
+}
+.battle .hud .troopBox .troopTotal {
+  border-radius: 12px;
+  padding: 0 18px 0 11px;
+}
+.battle .hud .dayBox .day {
+  border-radius: 40px;
+}
+.battle .hud .viewButtons {
+  gap: 5px;
+  order: 5;
+  flex: none;
+}
+.battle .hud .viewButtons button.ico {
+  width: 36px;
   padding: 0;
   color: #fbd485;
 }
+.battle .hud .viewButtons :is(.walkEnter, .walkExit) {
+  width: auto;
+  padding: 0 10px;
+  gap: 5px;
+  color: #fff6df;
+  font-family: Barlow, sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+}
 .battle .hud .hudNation {
-  order: 2;
-  max-width: 21vw;
+  order: 0;
+  max-width: 19vw;
+  padding: 0 12px 0 7px;
+  flex: none;
 }
 .battle .hud .hudNation > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.battle .hud .day {
-  order: 3;
+.battle .hud .dayBox {
+  order: 0;
 }
 .battle .hud .roomCode {
   order: 4;

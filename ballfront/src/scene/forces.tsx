@@ -93,7 +93,7 @@ function vignetteCandidates(
     }
     return list
       .sort((a, b) => a.rank - b.rank)
-      .slice(0, [36, 68, 108, 160][props.quality])
+      .slice(0, [16, 28, 44, 64][props.quality])
       .map((p) => p.key)
   }
   if (view.zoom >= 14)
@@ -325,8 +325,9 @@ export function Forces({ view, props, hits, overlay, walking = false, pockets }:
           props.unitIds?.join(),
           pockets?.map((p) => p.key + ':' + p.divisions).join(','),
         ].join('/')
-    const rate = props.mode === 'select' ? 5 : props.quality === 0 ? 22 : 33
-    if (key === tick.camera && t - tick.hud < 1 / rate) return
+    const rate = props.mode === 'select' ? 5 : perspective ? (props.quality === 0 ? 15 : 24) : props.quality === 0 ? 22 : 33
+    const minInterval = key === tick.camera ? 1 / Math.min(rate, 12) : 1 / rate
+    if (t - tick.hud < minInterval) return
     tick.hud = t
     tick.camera = key
     paintHUD(overlay.current, props, view, hits.current, poses, models, t, pockets, perspective)

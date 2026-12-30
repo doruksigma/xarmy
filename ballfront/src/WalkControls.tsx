@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ArrowUp, Footprints, Map as MapIcon, Navigation2, Rabbit } from 'lucide-react'
-import { nation, provinceLabel, regions } from './atlas'
+import { nation, regions } from './atlas'
 import type { Lang } from './panels'
 import { tr } from './labels'
 import { resetOnInterrupt } from './scene/camera'
@@ -176,7 +176,7 @@ export function WalkControls({ map, walk, lang, game }: Controls) {
   const id = map ? undefined : groundRegion(walk.pose)
   const water = id !== undefined && regions[id].terrain === 'sea'
   const owner = id !== undefined && nation[game.provinces[id].owner]
-  const place = id !== undefined && (provinceLabel(id) || regions[id].province)
+  const place = id !== undefined && (regions[id].city || regions[id].province)
   return (
     <section
       className={map ? 'walkControls mapWalk' : 'walkControls'}

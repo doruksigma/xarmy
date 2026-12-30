@@ -15,6 +15,7 @@ import type { Border, Point, SceneProps } from '../contract'
 import { boardVisibility } from './culling'
 import { terrainVertex, terrainFragment, surfaceCommon, type Surface } from './surface'
 import { GROUND, locate, type View } from './camera'
+import { effectiveZoom } from './walk'
 
 const habitat = { plain: 1, forest: 2, mountain: 3, desert: 4 }
 const relief = { forest: '#519969', mountain: '#cbb299', sea: '#146492', desert: '#f1cc78', plain: '#b7d483' }
@@ -382,7 +383,7 @@ export function Board({
 }) {
   const b = useMemo(buffers, [])
   const shader = useMemo(() => ({ uniforms: surface }), [surface])
-  useFrame(({ camera }) => b.clip(camera, camera.zoom), -2)
+  useFrame(({ camera, size }) => b.clip(camera, effectiveZoom(camera, size.height)), -2)
   useEffect(
     () => () => {
       b.land.base.dispose()

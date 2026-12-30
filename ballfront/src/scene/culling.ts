@@ -149,10 +149,14 @@ export function instanceVisibility(mesh: InstancedMesh, cells: { bounds: Box3; c
       colors: colors.subarray(start * 3, end * 3),
     }
   })
-  return (frustum: Frustum) => {
+  return (frustum: Frustum, origin?: Vector3, maxDistSq?: number) => {
     let changed = false
     for (const cell of sections) {
-      const visible = frustum.intersectsBox(cell.bounds)
+      let visible = frustum.intersectsBox(cell.bounds)
+      if (visible && origin && maxDistSq !== undefined) {
+        const d = cell.bounds.distanceToPoint(origin)
+        if (d * d > maxDistSq) visible = false
+      }
       if (visible !== cell.visible) {
         cell.visible = visible
         changed = true

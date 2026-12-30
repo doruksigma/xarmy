@@ -50,12 +50,12 @@ function Atlas({
   hover?: number
 }) {
   const surface = useSurface(props.quality, false)
-  const fog = useMemo(() => new Fog('#c9e2ed', 28, 130), [])
+  const fog = useMemo(() => new Fog('#c9e2ed', 22, 66), [])
   useFrame(({ camera }) => {
     if (!props.walking || !(camera instanceof PerspectiveCamera)) return
     const depth = viewDepth(camera)
-    fog.near = Math.max(26, depth * 2.15)
-    fog.far = Math.max(120, depth * 5.2)
+    fog.near = Math.max(20, depth * 1.55)
+    fog.far = Math.max(58, depth * 3.3 + 22)
   })
   return (
     <>
@@ -123,6 +123,8 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
   // Bind WASD / Space / Shift stably across the entire play session so UI/modal updates never drop keys.
   useEffect(() => {
     if (props.mode !== 'play' || !walker) return
+    canvas.tabIndex = 0
+    canvas.focus({ preventScroll: true })
     return bindMovement(
       view,
       walker,
@@ -267,7 +269,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
     if (walking && walker) {
       view.sw = size.width
       view.sh = size.height
-      followWalker(walker, follow, size.width / Math.max(1, size.height))
+      followWalker(walker, follow, size.width / Math.max(1, size.height), stepDt)
       view.x = view.tx = walker.pose.x
       view.y = view.ty = walker.pose.y
       view.zoom = effectiveZoom(follow, size.height)

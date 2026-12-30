@@ -8,11 +8,11 @@ import { Drive, movementCode } from './drive'
 import type { WalkerPose } from './WalkerModel'
 
 export const WALKER_SIZE = 3.2
-export const WALK_SPEED = 16.5
-export const RUN_SPEED = 31.0
+export const WALK_SPEED = 19.5
+export const RUN_SPEED = 36.0
 export const OVERVIEW_DEPTH = 25
-const DEFAULT_DISTANCE = 15.5
-const DEFAULT_TILT = 0.54
+const DEFAULT_DISTANCE = 12.2
+const DEFAULT_TILT = 0.48
 const EYE_DISTANCE = 2.15
 const MIN_DISTANCE = 0.75
 const MAX_DISTANCE = 190
@@ -95,6 +95,8 @@ export function newWalk(capital: number) {
     deckHeight: 0,
     recenter: false,
     vertical: 0,
+    camX: pose.x,
+    camY: pose.y,
     azimuth: pose.yaw,
     tilt: DEFAULT_TILT,
     distance: DEFAULT_DISTANCE,
@@ -106,6 +108,8 @@ export type Walk = ReturnType<typeof newWalk>
 export function moveWalkerTo(w: Walk, x: number, y: number) {
   w.pose.x = clamp(x, 1, width - 1)
   w.pose.y = clamp(y, 1, height - 1)
+  w.camX = w.pose.x
+  w.camY = w.pose.y
   w.pose.elevation = overWater(w.pose) ? -GROUND * 0.65 : 0
   w.pose.jump = 0
   w.vertical = 0
@@ -204,8 +208,17 @@ function smooth(low: number, high: number, x: number) {
   return t * t * (3 - 2 * t)
 }
 
-export function followWalker(w: Walk, camera: PerspectiveCamera, aspect: number) {
+export function followWalker(w: Walk, camera: PerspectiveCamera, aspect: number, dt = 0) {
   const { pose: p, distance, azimuth } = w
+  if (dt > 0) {
+    const chase = 1 - Math.exp(-Math.min(0.1, dt) * 11)
+    const dx = seaDelta(w.camX, p.x)
+    w.camX = Math.abs(dx) > 12 ? p.x : w.camX + dx * chase
+    w.camY = Math.abs(p.y - w.camY) > 12 ? p.y : w.camY + (p.y - w.camY) * chase
+  } else {
+    w.camX = p.x
+    w.camY = p.y
+  }
   const eye = distance < EYE_DISTANCE
   const close = 1 - smooth(EYE_DISTANCE, 8.5, distance)
   const wide = smooth(24, 115, distance)
@@ -230,16 +243,16 @@ export function followWalker(w: Walk, camera: PerspectiveCamera, aspect: number)
   const reach = Math.max(tilt < 0 && !eye ? 1.8 : 0, boom * Math.cos(tilt))
   const center = overview * 0.35
   camera.position.set(
-    p.x + (width / 2 - p.x) * center + x * reach + z * shoulder,
+    w.camX + (width / 2 - w.camX) * center + x * reach + z * shoulder,
     Math.max(floor, h + vertical * boom),
-    p.y + (height / 2 - p.y) * center + z * reach - x * shoulder,
+    w.camY + (height / 2 - w.camY) * center + z * reach - x * shoulder,
   )
   camera.rotation.set(framing - tilt, azimuth, 0, 'YXZ')
   camera.userData.viewDepth = Math.max(MIN_DISTANCE, boom)
   camera.userData.firstPerson = eye
   const zoom = Math.max(1, 1.32 / distance)
   const near = Math.max(0.08, (boom - 10) * 0.025)
-  const far = Math.max(180, 4.5 * boom + 90)
+  const far = Math.min(135, Math.max(60, boom * 3.5 + 28))
   if (camera.aspect !== aspect || camera.zoom !== zoom || camera.near !== near || camera.far !== far) {
     camera.aspect = aspect
     camera.zoom = zoom
@@ -464,7 +477,14 @@ export function bindMovement(
         capture,
       )
       host.addEventListener('keyup', up, capture)
-      host.addEventListener('blur', reset, { signal })
+      host.addEventListener(
+        'blur',
+        () => {
+          // Focusing the game iframe blurs the parent page; never wipe WASD while the iframe is active.
+          if (typeof document.hasFocus === 'function' ? !document.hasFocus() : false) reset()
+        },
+        { signal },
+      )
     }
   } catch {
     // Cross-origin embedding falls back cleanly to iframe-local window events.

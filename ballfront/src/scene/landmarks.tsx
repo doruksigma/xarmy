@@ -131,8 +131,8 @@ function kit(assets?: Architecture) {
     }
     return {
       group,
-      clip(frustum: Frustum) {
-        for (const update of batches) update(frustum)
+      clip(frustum: Frustum, origin?: Vector3, maxDistSq?: number) {
+        for (const update of batches) update(frustum, origin, maxDistSq)
       },
     }
   }
@@ -452,29 +452,36 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
   useFrame(({ clock, camera, size }) => {
     const zoom = effectiveZoom(camera, size.height)
     view.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    if (Math.abs(view.zoom - zoom) > 0.05 || !view.matrix.equals(view.last)) {
+    const perspective = camera instanceof PerspectiveCamera
+    const mainMax = perspective ? 54 : undefined
+    const mainMaxSq = mainMax ? mainMax * mainMax : undefined
+    const fineMaxSq = perspective ? 28 * 28 : undefined
+    const townMaxSq = perspective ? 95 * 95 : undefined
+    if (Math.abs(view.zoom - zoom) > 0.08 || !view.matrix.equals(view.last)) {
       view.last.copy(view.matrix)
       view.zoom = zoom
       const frustum = view.clip.setFromProjectionMatrix(view.matrix)
-      const perspective = camera instanceof PerspectiveCamera
-      const table = perspective ? 14 : world ? 56 : 45
+      const origin = perspective ? camera.position : undefined
+      const table = perspective ? 20 : world ? 56 : 45
       scenery.main.group.visible = zoom > table
       scenery.towns.group.visible = zoom > 8 && zoom <= table
-      if (scenery.towns.group.visible) scenery.towns.clip(frustum)
+      if (scenery.towns.group.visible) scenery.towns.clip(frustum, origin, townMaxSq)
       buildings.batch.group.visible = scenery.main.group.visible
-      if (scenery.main.group.visible) scenery.main.clip(frustum)
-      if (buildings.batch.group.visible) buildings.batch.clip(frustum)
-      scenery.fine.group.visible = quality > 0 && zoom > (perspective ? 24 : table * 1.35)
-      if (scenery.fine.group.visible) scenery.fine.clip(frustum)
+      if (scenery.main.group.visible) scenery.main.clip(frustum, origin, mainMaxSq)
+      if (buildings.batch.group.visible) buildings.batch.clip(frustum, origin, mainMaxSq)
+      scenery.fine.group.visible = quality >= 2 && zoom > (perspective ? 44 : table * 1.35)
+      if (scenery.fine.group.visible) scenery.fine.clip(frustum, origin, fineMaxSq)
       scenery.distant.group.visible = scenery.main.group.visible && !scenery.fine.group.visible
-      if (scenery.distant.group.visible) scenery.distant.clip(frustum)
+      if (scenery.distant.group.visible) scenery.distant.clip(frustum, origin, mainMaxSq)
     }
     smoke.visible = quality > 0 && buildings.batch.group.visible
     if (!smoke.visible) return
     let n = 0
     basis.quaternion.copy(camera.quaternion)
     for (const p of buildings.chimneys) {
-      if (!view.clip.containsPoint(basis.position.set(p.x, GROUND + 0.9 * cityScale, p.y))) continue
+      basis.position.set(p.x, GROUND + 0.9 * cityScale, p.y)
+      if (perspective && basis.position.distanceToSquared(camera.position) > 38 * 38) continue
+      if (!view.clip.containsPoint(basis.position)) continue
       for (let j = 0; j < 5; j++) {
         const t = (clock.elapsedTime * 0.245 + j / 5 + p.x) % 1
         basis.position.set(p.x + t * t * 0.42 * cityScale, GROUND + (0.51 + 0.71 * t) * cityScale, p.y)

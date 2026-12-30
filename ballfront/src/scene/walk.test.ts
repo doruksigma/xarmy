@@ -37,9 +37,15 @@ test('WASD drives the white character freely across borders, recovers from paren
     screen: {},
     frameElement: { ownerDocument: { defaultView: hostWin } },
   })
-  const doc = Object.assign(new EventTarget(), { hidden: false, activeElement: null })
+  const doc = Object.assign(new EventTarget(), {
+    hidden: false,
+    activeElement: null,
+    hasFocus: () => true,
+  })
   const canvas = Object.assign(new EventTarget(), {
-    focus: () => {},
+    focus: () => {
+      hostWin.dispatchEvent(new Event('blur'))
+    },
   }) as unknown as HTMLCanvasElement
   const old = { window: globalThis.window, document: globalThis.document, HTMLButtonElement: globalThis.HTMLButtonElement }
   class FakeButton {
