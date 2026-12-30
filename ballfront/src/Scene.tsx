@@ -35,6 +35,7 @@ import { groundRegion as tile } from './scene/region-index'
 type MapProps = SceneProps & {
   walker?: Walk
   walking?: boolean
+  showAvatar?: boolean
   blocked?: boolean
   onWalk?: () => void
   pockets?: Pocket[]
@@ -197,8 +198,15 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
             hit = candidate
           }
         }
-        // Clicking directly on the white character (when no troops are selected) toggles 3rd-person walk view.
-        if (!hit && state.walker && state.onWalk && !state.pickingRegion && !state.unitIds?.length) {
+        // Clicking directly on the white character (when visible and no troops are selected) toggles 3rd-person walk view.
+        if (
+          !hit &&
+          state.walker &&
+          state.showAvatar !== false &&
+          state.onWalk &&
+          !state.pickingRegion &&
+          !state.unitIds?.length
+        ) {
           const { x, y } = state.walker.pose
           const projected = locate(
             x,
@@ -269,7 +277,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
     if (walking && walker) {
       view.sw = size.width
       view.sh = size.height
-      followWalker(walker, follow, size.width / Math.max(1, size.height), stepDt)
+      followWalker(walker, follow, size.width / Math.max(1, size.height), stepDt, props.showAvatar !== false)
       view.x = view.tx = walker.pose.x
       view.y = view.ty = walker.pose.y
       view.zoom = effectiveZoom(follow, size.height)
@@ -289,7 +297,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
       ) : (
         <>
           <Atlas props={props} frontier={frontier} hover={hover} />
-          {props.mode === 'play' && walker && (
+          {props.mode === 'play' && walker && props.showAvatar !== false && (
             <WalkerModel pose={walker.pose} map={walking ? undefined : view} />
           )}
           <Forces

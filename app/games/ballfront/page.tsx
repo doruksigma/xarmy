@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import BallfrontFrame from "./BallfrontFrame";
 import styles from "./game.module.css";
 
 const title = "Ballfront 1936 – World Conquest";
@@ -15,20 +16,16 @@ export default function BallfrontPage() {
     <section className={styles.stage} data-ballfront-stage="" aria-labelledby="ballfront-title">
       <h1 className="sr-only" id="ballfront-title">{title}</h1>
       <p className="sr-only" id="ballfront-controls">
-        Haritayı sağ fare tuşuyla veya tek parmakla sürükle.
-        Fare tekerleğiyle ya da iki parmakla yakınlaştır. Beyaz karakterini WASD ile
-        tüm haritada özgürce hareket ettir, M ile 3. şahıs görünümüne geç. Üstteki asker
-        kutusuna dokunarak manuel üretim aç, köşedeki artı düğmesiyle otomatik asker
-        üretimini başlat. Birliğini seç ve hareket edeceği yere dokun. Seçim yokken
-        toprağa dokunarak diplomasiyi aç.
+        3D haritada sol fare tuşuyla sürükleyerek gez, sağ fare tuşuyla 3D açıyı döndür,
+        fare tekerleğiyle yakınlaştır. Klavyede WASD veya ok tuşlarıyla ya da ekrandaki
+        yön düğmeleriyle hareket et. Üst çubuktan beyaz karakteri açıp kapatabilir veya
+        M ile 2D haritaya geçebilirsin. Asker kutusundan manuel, artı düğmesiyle otomatik
+        asker üretimi başlatabilirsin.
       </p>
-      <iframe
+      <BallfrontFrame
         className={styles.frame}
         title={title}
-        src="/ballfront/index.html"
-        aria-describedby="ballfront-controls"
-        allow="autoplay; clipboard-write; fullscreen"
-        allowFullScreen
+        describedBy="ballfront-controls"
       />
     </section>
   );

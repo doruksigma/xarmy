@@ -42,13 +42,15 @@
   font-size: 13px;
   line-height: 1.2;
   font-weight: 600;
-  padding: 6px 11px;
-  border: 1px solid #fff3ce47;
-  border-radius: 16px;
-  background: linear-gradient(150deg, #15314beb, #0a1629d9);
-  box-shadow: 0 2px 9px #13243226;
-  max-width: 45%;
+  padding: 5px 8px 5px 11px;
+  border: 1px solid #ceae70b8;
+  border-radius: 18px;
+  background: linear-gradient(150deg, #1b2d42ef, #121c2ce6);
+  box-shadow: 0 3px 10px #0d162448;
+  max-width: min(92vw, 620px);
   white-space: nowrap;
+  pointer-events: auto;
+  z-index: 2;
 }
 .heading {
   display: inline-flex;
@@ -69,41 +71,130 @@
   padding-left: 9px;
   border-left: 1px solid #c8deef50;
 }
-.following:has(.ticker:not(:empty)) .walkBar,
-.following:has(.newsRibbon) .walkBar,
-.hasPanel .walkBar {
-  visibility: hidden;
-}
-.walkHelp {
-  display: grid;
-  grid-template-columns: max-content max-content;
-  gap: 6px 12px;
-  padding: 9px 12px;
-  position: absolute;
-  left: calc(var(--rail) + 2 * var(--gap));
-  bottom: var(--gap);
-  font-size: 13px;
-}
-.walkHelp span {
-  display: flex;
-  gap: 6px;
+.walkToggle {
+  display: inline-flex;
   align-items: center;
+  gap: 5px;
+  height: 24px;
+  min-height: 0;
+  padding: 0 8px;
+  margin: 0;
+  border-radius: 12px;
+  border: 1px solid #ceae706e;
+  background: #222937d9;
+  color: #dfe8f4;
+  font: 700 11.5px / 1 Barlow, sans-serif;
+  cursor: pointer;
 }
-.hasPanel .walkHelp,
+.walkToggle svg {
+  width: 13px;
+  height: 13px;
+  color: #f4c872;
+  flex: none;
+}
+.walkToggle.active {
+  background: linear-gradient(#6a532a, #4a371b);
+  border-color: #f4d28b;
+  color: #fff6df;
+}
+.walkHint {
+  position: absolute;
+  top: calc(var(--top) + 39px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 12px;
+  background: #101b29b8;
+  border: 1px solid #ceae7042;
+  color: #e6eef8d9;
+  font: 600 11.5px / 1.2 Barlow, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.walkHint i {
+  font-style: normal;
+  color: #f2c86f;
+}
+.following:has(.ticker:not(:empty)) :is(.walkBar, .walkHint),
+.following:has(.newsRibbon) :is(.walkBar, .walkHint),
+.hasPanel :is(.walkBar, .walkHint, .walkPad) {
+  visibility: hidden;
+  pointer-events: none;
+}
+.walkPad {
+  position: absolute;
+  left: calc(var(--gap) + 3 * clamp(54px, 5vw, 75px) + 14px);
+  bottom: var(--gap);
+  display: grid;
+  grid-template-columns: repeat(3, 34px);
+  grid-template-rows: repeat(2, 30px);
+  gap: 3px;
+  padding: 4px;
+  border-radius: 10px;
+  background: linear-gradient(#2d2f38e8, #1e2028e8);
+  border: 1px solid #ceae70cc;
+  box-shadow:
+    inset 0 1px #fff2,
+    0 3px 10px #090d1666;
+  pointer-events: auto;
+  z-index: 2;
+}
+.battle:not(:has(.fieldOrders)) .walkPad {
+  left: var(--gap);
+}
+.walkPadBtn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border-radius: 6px;
+  border: 1px solid #ceae707a;
+  background: linear-gradient(#3f414b, #292a32);
+  color: #ffeec4;
+  cursor: pointer;
+}
+.walkPadBtn svg {
+  width: 17px;
+  height: 17px;
+  pointer-events: none;
+}
+.walkPadBtn:hover {
+  border-color: #ffe7a8;
+  background: linear-gradient(#564932, #382e1f);
+}
+.walkPadBtn[data-held] {
+  border-color: #fff3c4;
+  background: linear-gradient(#8a6935, #634822);
+  transform: translateY(1px);
+}
 .walkTouch {
   display: none;
 }
 .following .mapTools {
   right: calc(var(--gap) * 2 + var(--tools));
 }
-@media (max-width: 1230px), (max-height: 560px) {
-  .walkHelp {
+@media (max-width: 1180px) {
+  .hasDeck:has(.hasSelection) .walkPad {
+    left: var(--gap);
+    bottom: calc(var(--deck-height, 64px) + 2 * var(--gap) + 8px);
+  }
+}
+@media (max-width: 900px), (max-height: 540px) {
+  .walkHint {
     display: none;
   }
 }
 @media (any-pointer: coarse), (max-width: 720px) {
   .viewButtons kbd,
-  .walkHelp,
+  .walkHint,
+  .walkPad,
+  .walkPadToggle,
   .following .mapTools {
     display: none;
   }
@@ -289,10 +380,5 @@
     right: auto;
     bottom: calc(57dvh + 18px);
     --stick-size: 70px;
-  }
-}
-@media (min-width: 1231px) and (max-width: 1360px) {
-  .hasDeck:has(.hasSelection) .walkHelp {
-    display: none;
   }
 }

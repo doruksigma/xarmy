@@ -10,6 +10,7 @@ import {
   jump,
   moveWalkerTo,
   newWalk,
+  panWalker,
   projectWorld,
   stepWalker,
 } from './walk'
@@ -20,6 +21,7 @@ function keyEvent(type: 'keydown' | 'keyup', init: Partial<KeyboardEvent> & { ta
   const ev = Object.assign(new Event(type, { cancelable: true }), {
     code: '',
     key: '',
+    keyCode: 0,
     repeat: false,
     ctrlKey: false,
     altKey: false,
@@ -31,11 +33,13 @@ function keyEvent(type: 'keydown' | 'keyup', init: Partial<KeyboardEvent> & { ta
   return ev
 }
 
-test('WASD drives the white character freely across borders, recovers from parent iframe elements and survives resize', () => {
+test('WASD, Arrow keys and postMessage bridge drive 3D movement reliably across borders and iframe focus changes', () => {
   const hostWin = Object.assign(new EventTarget(), { screen: {} })
   const win = Object.assign(new EventTarget(), {
     screen: {},
-    frameElement: { ownerDocument: { defaultView: hostWin } },
+    location: { origin: 'https://www.xarmygames.online' },
+    focus: () => {},
+    frameElement: { ownerDocument: { defaultView: hostWin }, focus: () => {} },
   })
   const doc = Object.assign(new EventTarget(), {
     hidden: false,
@@ -81,6 +85,13 @@ test('WASD drives the white character freely across borders, recovers from paren
     assert.ok(walk.pose.y < midY, 'WASD continues after resize')
     win.dispatchEvent(keyEvent('keyup', { code: 'KeyW', key: 'w' }))
 
+    // Arrow keys move the character/camera too (immune to Video Speed / Global Speed A/S/D hijack).
+    const beforeArrowY = walk.pose.y
+    win.dispatchEvent(keyEvent('keydown', { code: 'ArrowDown', key: 'ArrowDown' }))
+    stepWalker(walk, 0.1, map)
+    assert.ok(walk.pose.y > beforeArrowY, 'ArrowDown moves south')
+    win.dispatchEvent(keyEvent('keyup', { code: 'ArrowDown', key: 'ArrowDown' }))
+
     // Key pressed while focus is on ANY non-input element in the parent Next.js page still moves the character!
     const navLink = { tagName: 'A', closest: () => null } as unknown as EventTarget
     const startX = walk.pose.x
@@ -88,6 +99,32 @@ test('WASD drives the white character freely across borders, recovers from paren
     stepWalker(walk, 0.1, map)
     assert.ok(walk.pose.x > startX, 'Parent iframe D key moves character east even on repeat')
     hostWin.dispatchEvent(keyEvent('keyup', { code: 'KeyD', key: 'd' }))
+
+    // Same-origin postMessage bridge moves camera/character; cross-origin messages are ignored.
+    const beforeBridgeX = walk.pose.x
+    win.dispatchEvent(
+      Object.assign(new Event('message'), {
+        origin: 'https://evil.example',
+        data: { type: 'ballfront:key', phase: 'down', code: 'ArrowRight', key: 'ArrowRight' },
+      }),
+    )
+    stepWalker(walk, 0.1, map)
+    assert.equal(walk.pose.x, beforeBridgeX, 'Cross-origin message rejected')
+
+    win.dispatchEvent(
+      Object.assign(new Event('message'), {
+        origin: 'https://www.xarmygames.online',
+        data: { type: 'ballfront:key', phase: 'down', code: 'ArrowRight', key: 'ArrowRight' },
+      }),
+    )
+    stepWalker(walk, 0.1, map)
+    assert.ok(walk.pose.x > beforeBridgeX, 'Same-origin postMessage ArrowRight moves east')
+    win.dispatchEvent(
+      Object.assign(new Event('message'), {
+        origin: 'https://www.xarmygames.online',
+        data: { type: 'ballfront:key', phase: 'up', code: 'ArrowRight', key: 'ArrowRight' },
+      }),
+    )
 
     // Space jumps even after walking.
     win.dispatchEvent(keyEvent('keydown', { code: 'Space', key: ' ' }))
@@ -128,20 +165,43 @@ test('white character roams freely into foreign territory and sea without border
   assert.ok(w.vertical > 0)
 })
 
-test('Roblox 3D perspective camera computes effective zoom, projects in-front targets and culls behind-camera targets', () => {
+test('3D mouse panWalker, on-screen spin, and avatar-free 3D perspective camera work cleanly', () => {
   const w = newWalk(nation.turkey.capital)
+  w.azimuth = 0
   const cam = new PerspectiveCamera(50, 16 / 9, 0.08, 220)
   const v = { ...viewState(), sw: 1280, sh: 720, zoom: 30 }
-  followWalker(w, cam, 16 / 9)
+  followWalker(w, cam, 16 / 9, 0, true)
   cam.updateMatrixWorld()
 
   const z = effectiveZoom(cam, 720)
   assert.ok(z > 30 && z < 90, `expected crisp Roblox 3D effectiveZoom, got ${z}`)
 
+  // Dragging right/down pulls ground right/down, moving camera target west/north.
+  const px0 = w.pose.x
+  const py0 = w.pose.y
+  panWalker(w, 60, 40, 720)
+  assert.ok(w.pose.x < px0, 'Rightward mouse drag pans camera target west')
+  assert.ok(w.pose.y < py0, 'Downward mouse drag pans camera target north')
+  assert.equal(w.camX, w.pose.x)
+  assert.equal(w.camY, w.pose.y)
+
+  // On-screen spin smoothly orbits azimuth in 3D mode.
+  const az0 = w.azimuth
+  w.spin = 1
+  stepWalker(w, 0.1)
+  assert.ok(w.azimuth > az0, 'On-screen spin rotates 3D camera left')
+  w.spin = 0
+
+  // Avatar-free mode stays in true 3D perspective with centered framing.
+  followWalker(w, cam, 16 / 9, 0, false)
+  cam.updateMatrixWorld()
+  assert.equal(cam.userData.firstPerson, false)
+  assert.ok(cam.position.y > GROUND + 2, 'Free 3D camera stays elevated above terrain')
+
   const front = projectWorld(w.pose.x, w.pose.y, GROUND + 0.5, v, cam)
   assert.equal(front.visible, true)
-  assert.ok(front.x > 300 && front.x < 980, 'character projects near horizontal center')
-  assert.ok(front.y > 100 && front.y < 680, 'character projects cleanly inside viewport')
+  assert.ok(front.x > 300 && front.x < 980, 'target projects near horizontal center')
+  assert.ok(front.y > 100 && front.y < 680, 'target projects cleanly inside viewport')
 
   // Point far behind the camera must be culled (visible = false) so HUD labels never mirror upside-down.
   const behind = projectWorld(
@@ -153,7 +213,7 @@ test('Roblox 3D perspective camera computes effective zoom, projects in-front ta
   )
   assert.equal(behind.visible, false)
 
-  // Moving walker via minimap/focus teleports cleanly across borders.
+  // Moving walker via minimap/focus teleports cleanly across borders while staying in 3D.
   const berlin = regions[nation.germany.capital]
   moveWalkerTo(w, berlin.x, berlin.y)
   assert.ok(Math.abs(w.pose.x - berlin.x) < 0.01)

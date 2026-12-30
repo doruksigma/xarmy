@@ -1,12 +1,32 @@
 // Keyboard state lives with the avatar, not the camera or the current UI panel.
 const directions = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD'])
-const legacy: Record<number, string> = { 87: 'KeyW', 65: 'KeyA', 83: 'KeyS', 68: 'KeyD' }
+const arrowMap: Record<string, string> = {
+  ArrowUp: 'KeyW',
+  ArrowDown: 'KeyS',
+  ArrowLeft: 'KeyA',
+  ArrowRight: 'KeyD',
+}
+const legacy: Record<number, string> = {
+  37: 'KeyA',
+  38: 'KeyW',
+  39: 'KeyD',
+  40: 'KeyS',
+  65: 'KeyA',
+  68: 'KeyD',
+  69: 'KeyE',
+  81: 'KeyQ',
+  83: 'KeyS',
+  87: 'KeyW',
+}
 
-export function movementCode(e: KeyboardEvent) {
-  if (e.code?.startsWith('Arrow') || e.key?.startsWith('Arrow')) return 'Arrow'
+export function movementCode(e: Pick<KeyboardEvent, 'code' | 'key' | 'keyCode'>) {
+  // Support Arrow keys alongside WASD so speed-controller extensions hijacking A/S/D never block movement.
+  if (e.code && arrowMap[e.code]) return arrowMap[e.code]
+  if (e.key && arrowMap[e.key]) return arrowMap[e.key]
   // Support both a physical WASD cluster and the actual letters on remapped keyboards.
   if (directions.has(e.code)) return e.code
-  if (/^[wasd]$/i.test(e.key)) return 'Key' + e.key.toUpperCase()
+  if (e.code === 'KeyQ' || e.code === 'KeyE') return e.code
+  if (/^[wasdqe]$/i.test(e.key)) return 'Key' + e.key.toUpperCase()
   if (e.code === 'Space' || e.key === ' ') return 'Space'
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.key === 'Shift') return 'ShiftLeft'
   if (!e.code || e.code === 'Unidentified') return legacy[e.keyCode] ?? e.key

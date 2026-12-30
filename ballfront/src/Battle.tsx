@@ -58,7 +58,7 @@ import { frontChime } from './sound'
 import { Officer } from './Officer'
 import Minimap from './Minimap'
 import { WalkButton, WalkControls } from './WalkControls'
-import { newWalk, zoomWalker } from './scene/walk'
+import { moveWalkerTo, newWalk, zoomWalker } from './scene/walk'
 import { armyMarkers, columnIds, landBall } from './balls-view'
 import { send, set, setGameSpeed, site, socket, toast, useStore } from './store'
 import type { Aim, Common } from './panels'
@@ -296,6 +296,13 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
   const pockets = useMemo(() => detectPockets(g, country), [g.units, g.provinces, g.wars, country])
   const walker = useMemo(() => newWalk(capital), [country, room.code, capital])
   const [walking, setWalking] = useState(true)
+  const [showAvatar, setShowAvatar] = useState(() => {
+    try {
+      return localStorage.getItem('ballfront:1936:avatar') !== '0'
+    } catch {
+      return true
+    }
+  })
   const [autoRecruit, setAutoRecruit] = useState(false)
   const [encircledAlert, setEncircledAlert] = useState<Pocket>()
   const seenPockets = useRef(new Map<string, number>())
@@ -379,6 +386,20 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       return next
     })
   }
+  function toggleAvatar() {
+    setShowAvatar((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem('ballfront:1936:avatar', next ? '1' : '0')
+      } catch {}
+      toast(
+        next
+          ? t('3D karakter görünür', '3D character visible')
+          : t('Serbest 3D kamera · Karakter gizlendi', 'Free 3D camera · Character hidden'),
+      )
+      return next
+    })
+  }
   const danger = lines.fronts[0]
   const [flash, highlight] = useState<{ id: number; units?: number[] }>()
   useEffect(() => {
@@ -397,9 +418,12 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
   function visit(id: number, units?: number[]) {
     open(undefined)
     pop(false)
-    setWalking(false)
     if (units) setLayer('supply')
     highlight({ id, units })
+    if (walking) {
+      moveWalkerTo(walker, regions[id].x, regions[id].y)
+      return
+    }
     go({ ...regions[id], zoom: Math.min(86, Math.max(42, innerWidth / 17)), key: performance.now() })
   }
   // Camera updates must not invalidate the expensive reachable-border search.
@@ -428,7 +452,11 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
   }
   function homeView() {
     walker.recenter = false
-    setWalking(false)
+    if (walking) {
+      const dest = g.operation ? missionFocus(g.operation) : regions[capital]
+      moveWalkerTo(walker, dest.x, dest.y)
+      return
+    }
     if (g.operation) go({ ...missionFocus(g.operation), key: performance.now() })
     else focusRegion(capital)
   }
@@ -656,7 +684,10 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
   }
   function focusPoint(pt: Point) {
     walker.recenter = false
-    setWalking(false)
+    if (walking) {
+      moveWalkerTo(walker, pt.x, pt.y)
+      return
+    }
     go({ ...pt, key: performance.now() })
   }
   function magnify(by: number) {
@@ -789,6 +820,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
         mode="play"
         walker={walker}
         walking={walking}
+        showAvatar={showAvatar}
         onWalk={toggleWalk}
         pockets={pockets}
         blocked={blocked}
@@ -946,7 +978,16 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           <div className="encircledSub">{pocketSubtitle(encircledAlert, lang)}</div>
         </div>
       )}
-      {!blocked && <WalkControls walk={walker} map={!walking} lang={lang} game={g} />}
+      {!blocked && (
+        <WalkControls
+          walk={walker}
+          map={!walking}
+          lang={lang}
+          game={g}
+          showAvatar={showAvatar}
+          onToggleAvatar={toggleAvatar}
+        />
+      )}
       {coop && !room.training && (!panel || !(panel in tools)) && !finished && (
         <Partners coop={coop} country={country} open={() => showCouncil('team')} />
       )}

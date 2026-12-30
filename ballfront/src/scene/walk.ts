@@ -91,6 +91,7 @@ export function newWalk(capital: number) {
     drive,
     keys: drive.held,
     stick: { x: 0, y: 0 },
+    spin: 0,
     sprint: false,
     deckHeight: 0,
     recenter: false,
@@ -117,7 +118,7 @@ export function moveWalkerTo(w: Walk, x: number, y: number) {
 
 export function stopWalk(w: Walk) {
   w.drive.clear()
-  w.stick.x = w.stick.y = w.pose.speed = 0
+  w.stick.x = w.stick.y = w.spin = w.pose.speed = 0
   w.sprint = false
   w.orbit = undefined
 }
@@ -130,10 +131,45 @@ function orbitTarget(w: Walk) {
   return (w.orbit ??= { azimuth: w.azimuth, tilt: w.tilt, distance: w.distance })
 }
 
+export function orbitWalker(w: Walk, dAzimuth: number, dTilt = 0) {
+  const target = orbitTarget(w)
+  target.azimuth += dAzimuth
+  if (dTilt) target.tilt = clamp(target.tilt + dTilt, -MAX_LOOK_UP, MAX_LOOK_DOWN)
+}
+
 export function zoomWalker(w: Walk, factor: number) {
   if (!Number.isFinite(factor) || factor <= 0) return
   const target = orbitTarget(w)
   target.distance = clamp(target.distance * factor, MIN_DISTANCE, MAX_DISTANCE)
+}
+
+// Drag-pan across the 3D ground plane in camera-relative space so players can freely explore
+// the entire 3D map with pure mouse dragging even if browser extensions hijack WASD keys.
+export function panWalker(w: Walk, dx: number, dy: number, viewportHeight: number) {
+  if (!dx && !dy) return
+  const depth = Math.max(2.6, w.distance)
+  const worldPerPx = (2 * depth * Math.tan((50 * Math.PI) / 360)) / Math.max(320, viewportHeight)
+  const foreshorten = clamp(1 / Math.max(0.42, Math.sin(Math.max(0.32, w.tilt))), 1, 2.2)
+  const sx = dx * worldPerPx * 1.15
+  const sy = dy * worldPerPx * foreshorten * 1.15
+  const cos = Math.cos(w.azimuth)
+  const sin = Math.sin(w.azimuth)
+  const moveX = -sx * cos - sy * sin
+  const moveY = sx * sin - sy * cos
+  const next = walkStep(w.pose, moveX, moveY)
+  const stepDx = seaDelta(w.pose.x, next.x)
+  const stepDy = next.y - w.pose.y
+  const moved = Math.hypot(stepDx, stepDy)
+  w.pose.x = next.x
+  w.pose.y = next.y
+  w.camX = next.x
+  w.camY = next.y
+  if (moved > 0.002) {
+    const turn = Math.atan2(-stepDx, -stepDy) - w.pose.yaw
+    w.pose.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.25
+    w.pose.stride += moved * 0.45
+  }
+  w.pose.elevation = overWater(w.pose) ? -GROUND * 0.65 : 0
 }
 
 function updateOrbit(w: Walk, dt: number, keyboard: number) {
@@ -160,7 +196,7 @@ export function stepWalker(w: Walk, delta: number, map?: View) {
   if (!(delta > 0)) return
   const dt = Math.min(0.1, delta)
   const { pose: p, drive, keys } = w
-  if (!map) updateOrbit(w, dt, (Number(keys.has('KeyQ')) - Number(keys.has('KeyE'))) * dt * 2.1)
+  if (!map) updateOrbit(w, dt, (Number(keys.has('KeyQ')) - Number(keys.has('KeyE')) + w.spin) * dt * 2.1)
   const bearing = map?.angle ?? w.azimuth
   const moving = drive.sample(dt, w.stick, bearing)
   let motion = 0
@@ -208,8 +244,15 @@ function smooth(low: number, high: number, x: number) {
   return t * t * (3 - 2 * t)
 }
 
-export function followWalker(w: Walk, camera: PerspectiveCamera, aspect: number, dt = 0) {
-  const { pose: p, distance, azimuth } = w
+export function followWalker(
+  w: Walk,
+  camera: PerspectiveCamera,
+  aspect: number,
+  dt = 0,
+  avatarVisible = true,
+) {
+  const { pose: p, azimuth } = w
+  const distance = avatarVisible ? w.distance : Math.max(4.5, w.distance)
   if (dt > 0) {
     const chase = 1 - Math.exp(-Math.min(0.1, dt) * 11)
     const dx = seaDelta(w.camX, p.x)
@@ -219,23 +262,25 @@ export function followWalker(w: Walk, camera: PerspectiveCamera, aspect: number,
     w.camX = p.x
     w.camY = p.y
   }
-  const eye = distance < EYE_DISTANCE
-  const close = 1 - smooth(EYE_DISTANCE, 8.5, distance)
+  const eye = avatarVisible && distance < EYE_DISTANCE
+  const close = avatarVisible ? 1 - smooth(EYE_DISTANCE, 8.5, distance) : 0
   const wide = smooth(24, 115, distance)
   const overview = smooth(110, MAX_DISTANCE, distance)
-  const elevation = clamp(w.tilt, -MAX_LOOK_UP, MAX_LOOK_DOWN)
+  const minTilt = avatarVisible ? -MAX_LOOK_UP : 0.24
+  const elevation = clamp(avatarVisible ? w.tilt : Math.max(w.tilt, 0.56), minTilt, MAX_LOOK_DOWN)
   // Smoothly tilt from Roblox 3rd-person shoulder angle up toward high 3D grand-strategy angle on zoom-out.
   const highAngle = clamp(Math.max(elevation, 0.96), 0.72, 1.32)
   const tilt = elevation + (highAngle - elevation) * wide
-  const framing = (0.04 + 0.025 * close) * (1 - wide)
-  const shoulder = smooth(1, EYE_DISTANCE, distance) * close * 1.15
+  const framing = avatarVisible ? (0.04 + 0.025 * close) * (1 - wide) : 0
+  const shoulder = avatarVisible ? smooth(1, EYE_DISTANCE, distance) * close * 1.15 : 0
   const x = Math.sin(azimuth)
   const z = Math.cos(azimuth)
-  const h =
-    GROUND +
-    WALKER_SIZE * (0.58 + 0.28 * close) +
-    p.elevation * (0.86 + 0.14 * close) +
-    p.jump * (0.35 + 0.65 * close)
+  const h = avatarVisible
+    ? GROUND +
+      WALKER_SIZE * (0.58 + 0.28 * close) +
+      p.elevation * (0.86 + 0.14 * close) +
+      p.jump * (0.35 + 0.65 * close)
+    : GROUND + 0.65
   const floor = GROUND + 0.25
   const vertical = Math.sin(tilt)
   const orbit = eye ? distance * smooth(0.8, EYE_DISTANCE, distance) : distance
@@ -281,7 +326,7 @@ export function bindWalk(
   const { signal } = controller
   const pointers = new Map<number, Point>()
   let start: Point | undefined,
-    secondary = false
+    orbiting = false
   canvas.tabIndex = 0
   canvas.style.touchAction = 'none'
   canvas.addEventListener(
@@ -294,14 +339,15 @@ export function bindWalk(
   canvas.addEventListener(
     'pointerdown',
     (e) => {
-      if ((e.button !== 0 && e.button !== 2) || pointers.size >= 2) return
+      if ((e.button !== 0 && e.button !== 1 && e.button !== 2) || pointers.size >= 2) return
+      if (e.button === 1) e.preventDefault()
       canvas.focus({ preventScroll: true })
       canvas.setPointerCapture?.(e.pointerId)
-      secondary = e.button === 2
+      orbiting = e.button === 2 || e.button === 1
       const p = { x: e.clientX, y: e.clientY }
       pointers.set(e.pointerId, p)
       start = pointers.size === 1 ? p : undefined
-      if (secondary || e.pointerType !== 'mouse') canvas.style.cursor = 'grabbing'
+      if (orbiting || e.pointerType !== 'mouse') canvas.style.cursor = 'grabbing'
     },
     { signal },
   )
@@ -313,7 +359,7 @@ export function bindWalk(
       const x = e.clientX,
         y = e.clientY,
         mouse = e.pointerType === 'mouse'
-      if (start && Math.hypot(x - start.x, y - start.y) < (mouse ? 3 : 8)) return
+      if (start && Math.hypot(x - start.x, y - start.y) < (mouse ? 5 : 8)) return
       start = undefined
       if (pointers.size === 2) {
         const [a, b] = pointers.values()
@@ -323,7 +369,7 @@ export function bindWalk(
           Math.max(1, Math.hypot(prev.x - other.x, prev.y - other.y)) /
             Math.max(1, Math.hypot(x - other.x, y - other.y)),
         )
-      } else if (!mouse || secondary) {
+      } else if (!mouse || orbiting) {
         const target = orbitTarget(w)
         const sensitivity = mouse ? 0.0065 : 5.6 / Math.max(420, canvas.clientWidth)
         target.azimuth -= (x - prev.x) * sensitivity
@@ -332,6 +378,10 @@ export function bindWalk(
           -MAX_LOOK_UP,
           MAX_LOOK_DOWN,
         )
+      } else {
+        // Left-click drag smoothly pans across the 3D world with zero keyboard needed.
+        canvas.style.cursor = 'grabbing'
+        panWalker(w, x - prev.x, y - prev.y, canvas.clientHeight)
       }
       prev.x = x
       prev.y = y
@@ -343,10 +393,10 @@ export function bindWalk(
     if (!pointers.size) canvas.style.cursor = 'default'
     const tap =
       start &&
-      !secondary &&
+      !orbiting &&
       e.type === 'pointerup' &&
       e.button === 0 &&
-      Math.hypot(e.clientX - start.x, e.clientY - start.y) < (e.pointerType === 'mouse' ? 3 : 8)
+      Math.hypot(e.clientX - start.x, e.clientY - start.y) < (e.pointerType === 'mouse' ? 5 : 8)
     start = undefined
     if (!tap) return
     const r = canvas.getBoundingClientRect()
@@ -370,6 +420,7 @@ export function bindWalk(
   const reset = () => {
     pointers.clear()
     start = undefined
+    orbiting = false
     w.orbit = undefined
     canvas.style.cursor = 'default'
   }
@@ -399,7 +450,17 @@ function isTextInput(target: EventTarget | null): boolean {
   return !!el.closest('[contenteditable]:not([contenteditable="false"])')
 }
 
-// Bulletproof WASD capture across both the game canvas and any parent Next.js iframe host.
+type KeyBridgePayload = {
+  type: 'ballfront:key'
+  phase: 'down' | 'up'
+  code?: string
+  key?: string
+  keyCode?: number
+  repeat?: boolean
+  timeStamp?: number
+}
+
+// Bulletproof WASD + Arrow key capture across iframe document, window, parent Next.js host, and postMessage bridge.
 export function bindMovement(
   map?: View,
   walk?: Walk,
@@ -410,42 +471,65 @@ export function bindMovement(
   const controller = new AbortController()
   const { signal } = controller
   const capture = { capture: true, signal }
+  let seenDown: Event | undefined
+  let seenUp: Event | undefined
   const reset = () => {
     map?.keys.clear()
     if (walk) stopWalk(walk)
   }
-  const down = (e: KeyboardEvent) => {
-    if (isBlocked?.() || isTextInput(e.target) || document.hidden || e.isComposing || e.ctrlKey || e.altKey || e.metaKey)
-      return
-    const code = movementCode(e)
-    if (code === 'Arrow') {
-      e.preventDefault()
-      return
+  const focusGame = () => {
+    try {
+      ;(window.frameElement as HTMLElement | null)?.focus?.({ preventScroll: true })
+    } catch {
+      /* ignore cross-origin */
     }
+    try {
+      window.focus?.()
+    } catch {
+      /* ignore */
+    }
+    canvas?.focus?.({ preventScroll: true })
+  }
+  const applyDown = (code: string, timeStamp: number, repeat: boolean, defaultPrevented: boolean) => {
     const owner = keyOwner(code, following?.() ? undefined : map, walk)
-    if (!owner) return
-    const movement = /^Key[WASD]$/.test(code) || code === 'Space' || /^Shift/.test(code)
-    if (e.defaultPrevented && !movement) return
-    // If a HUD button still has keyboard focus, blur it so Space/WASD never re-clicks UI buttons.
+    if (!owner) return false
+    const movement = /^Key[WASDQE]$/.test(code) || code === 'Space' || /^Shift/.test(code)
+    if (defaultPrevented && !movement) return false
     if (movement && document.activeElement instanceof HTMLButtonElement) {
       document.activeElement.blur()
     }
-    e.preventDefault()
-    if (movement) e.stopPropagation()
     if (walk && owner === walk) {
       if (code === 'Space' && !walk.keys.has(code)) jump(walk)
-      walk.drive.press(code, e.timeStamp)
-    } else if (!e.repeat) {
+      walk.drive.press(code, timeStamp)
+    } else if (!repeat) {
       owner.keys.add(code)
     }
+    return movement
+  }
+  const applyUp = (code: string, timeStamp: number) => {
+    map?.keys.delete(code)
+    walk?.drive.release(code, timeStamp)
+  }
+  const down = (e: KeyboardEvent) => {
+    if (e === seenDown) return
+    if (isBlocked?.() || isTextInput(e.target) || document.hidden || e.isComposing || e.ctrlKey || e.altKey || e.metaKey)
+      return
+    const code = movementCode(e)
+    const handled = applyDown(code, e.timeStamp || performance.now(), !!e.repeat, !!e.defaultPrevented)
+    if (!handled) return
+    seenDown = e
+    e.preventDefault()
+    if (/^Key[WASD]$|^Space$|^Shift/.test(code)) e.stopPropagation()
   }
   const up = (e: KeyboardEvent) => {
-    const code = movementCode(e)
-    map?.keys.delete(code)
-    walk?.drive.release(code, e.timeStamp)
+    if (e === seenUp) return
+    seenUp = e
+    applyUp(movementCode(e), e.timeStamp || performance.now())
   }
   window.addEventListener('keydown', down, capture)
   window.addEventListener('keyup', up, capture)
+  document.addEventListener('keydown', down, capture)
+  document.addEventListener('keyup', up, capture)
   window.addEventListener(
     'focusin',
     (e) => {
@@ -454,33 +538,54 @@ export function bindMovement(
     capture,
   )
 
+  // Same-origin postMessage bridge from Next.js host page for browsers that withhold direct parent-window listeners.
+  window.addEventListener(
+    'message',
+    (e: MessageEvent<KeyBridgePayload>) => {
+      const origin = window.location?.origin
+      if (origin && e.origin && e.origin !== origin) return
+      const data = e.data
+      if (!data || data.type !== 'ballfront:key') return
+      if (isBlocked?.() || document.hidden || isTextInput(document.activeElement)) return
+      const code = movementCode({
+        code: data.code ?? '',
+        key: data.key ?? '',
+        keyCode: data.keyCode ?? 0,
+      })
+      const ts = typeof data.timeStamp === 'number' && data.timeStamp > 0 ? data.timeStamp : performance.now()
+      if (data.phase === 'down') {
+        if (applyDown(code, ts, !!data.repeat, false)) focusGame()
+      } else if (data.phase === 'up') {
+        applyUp(code, ts)
+      }
+    },
+    { signal },
+  )
+
   // Recover keyboard input from the Next.js host page regardless of which non-input
   // element received focus (navbar links, wrapper sections, fullscreen toggles, etc.).
   try {
     const frame = window.frameElement
-    const host = frame?.ownerDocument?.defaultView
+    const hostDoc = frame?.ownerDocument
+    const host = hostDoc?.defaultView
     if (walk && host && host !== window) {
-      host.addEventListener(
-        'keydown',
-        (e: KeyboardEvent) => {
-          if (isBlocked?.() || isTextInput(e.target) || isTextInput(document.activeElement)) return
-          if (e.metaKey || e.altKey || e.ctrlKey || e.isComposing || document.hidden) return
-          const code = movementCode(e)
-          if (code === 'Arrow') {
-            e.preventDefault()
-            return
-          }
-          if (!/^Key[WASD]$|^Space$|^Shift/.test(code)) return
-          canvas?.focus?.({ preventScroll: true })
-          down(e)
-        },
-        capture,
-      )
+      const hostDown = (e: KeyboardEvent) => {
+        if (e === seenDown) return
+        if (isBlocked?.() || isTextInput(e.target) || isTextInput(document.activeElement)) return
+        if (e.metaKey || e.altKey || e.ctrlKey || e.isComposing || document.hidden) return
+        const code = movementCode(e)
+        if (!/^Key[WASDQE]$|^Space$|^Shift/.test(code)) return
+        focusGame()
+        down(e)
+      }
+      host.addEventListener('keydown', hostDown, capture)
       host.addEventListener('keyup', up, capture)
+      hostDoc?.addEventListener?.('keydown', hostDown, capture)
+      hostDoc?.addEventListener?.('keyup', up, capture)
       host.addEventListener(
         'blur',
         () => {
-          // Focusing the game iframe blurs the parent page; never wipe WASD while the iframe is active.
+          // Focusing the game iframe blurs the parent page; never wipe movement while the iframe is active.
           if (typeof document.hasFocus === 'function' ? !document.hasFocus() : false) reset()
         },
         { signal },
@@ -490,10 +595,10 @@ export function bindMovement(
     // Cross-origin embedding falls back cleanly to iframe-local window events.
   }
 
-  // Keep WASD keys active across resize/fullscreen layout shifts; only clear touch stick on layout changes.
+  // Keep WASD/Arrow keys active across resize/fullscreen layout shifts; only clear touch/pad hold on layout changes.
   resetOnInterrupt(reset, signal, () => {
     if (walk) {
-      walk.stick.x = walk.stick.y = 0
+      walk.stick.x = walk.stick.y = walk.spin = 0
       walk.sprint = false
     }
   })
