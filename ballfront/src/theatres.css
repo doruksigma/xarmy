@@ -38,16 +38,6 @@
   color: inherit;
 }
 @media (max-height: 540px) {
-  .picker:has(.theatre) {
-    gap: 4px;
-    padding: 6px 10px;
-  }
-  .picker .theatre button {
-    height: 26px;
-  }
-  .picker .nations {
-    min-height: 48px;
-  }
   .home .playOptions:has(.theatre) {
     gap: 4px;
   }

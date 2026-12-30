@@ -1,0 +1,765 @@
+.battle .panel:is(.foreignOffice, .recruitment) {
+  --line: #ab9875;
+  --seal: #302a24;
+  --fine: #a893724c;
+  --parchment: linear-gradient(138deg, #f6ecd6, #e1d0af);
+  --folio: Georgia, 'Times New Roman', serif;
+  --frame: #231f1c;
+  --muted: #64543e;
+  --accent: #eac580;
+  z-index: 6;
+  border: 2px solid var(--frame);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #292a31;
+  color: #fff9eb;
+  box-shadow: 0 5px 18px #0b07054a;
+  max-height: calc(100% - var(--top) - var(--gap));
+}
+.battle .panel:is(.foreignOffice, .recruitment) > header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0 10px;
+  padding: 7px 10px;
+  flex: none;
+  border: 0;
+  text-shadow:
+    0 2px 2px #14110d,
+    0 0 4px #000;
+}
+.battle .panel:is(.foreignOffice, .recruitment) > header > svg {
+  grid-row: 1/3;
+  border: 1.5px solid #e5bf79;
+  outline: 1px solid var(--frame);
+  padding: 8px;
+  border-radius: 50%;
+  color: var(--accent);
+  background: #292a31;
+  width: 43px;
+  height: 43px;
+}
+.battle .panel:is(.foreignOffice, .recruitment) > header h2 {
+  font: 700 24px/1 var(--folio);
+}
+.battle .panel:is(.foreignOffice, .recruitment) > header small {
+  grid-column: 2;
+  color: #f0cb8e;
+  font: 700 11px/1 var(--folio);
+  letter-spacing: 0.65px;
+  text-transform: uppercase;
+}
+.battle .panel:is(.foreignOffice, .recruitment) > header button {
+  grid-column: 3;
+  grid-row: 1/3;
+  background: #48484e;
+  border: 1px solid #16151c;
+  box-shadow:
+    inset 0 1px #ffffff44,
+    0 2px 2px #0003;
+  width: 37px;
+  height: 37px;
+  padding: 0;
+}
+.battle .panel:is(.foreignOffice, .recruitment) > header button svg {
+  color: #fff7e5;
+}
+.battle .panel:is(.foreignOffice, .recruitment) .content {
+  min-height: 0;
+  flex: auto;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  display: flex;
+}
+.battle .panel:is(.foreignOffice, .recruitment) .lessonTip {
+  color: #fff6d7;
+  background: #2a2724;
+}
+.battle .panel:is(.foreignOffice, .recruitment) :is(button, select, input) {
+  min-height: 34px;
+  gap: 6px;
+  border-radius: 5px;
+  font-size: 14px;
+}
+.battle .panel:is(.foreignOffice, .recruitment) button:not(:disabled):hover {
+  filter: brightness(1.08);
+  border-color: #966327;
+}
+.battle .panel:is(.foreignOffice, .recruitment) button:disabled {
+  opacity: 0.7;
+}
+.battle .panel:is(.foreignOffice, .recruitment) :is(select, input) {
+  color: var(--seal);
+  background: #fcf5e3;
+  border: 1px solid #916e4f;
+  color-scheme: light;
+  padding: 5px;
+}
+.battle .panel:is(.foreignOffice, .recruitment) :is(.officeLabel, .foreignTies .officeLabel) {
+  color: #665036;
+  font: 700 11px/1.15 var(--folio);
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+}
+.battle .panel:is(.foreignOffice, .recruitment) .officeStats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.battle .panel:is(.foreignOffice, .recruitment) .officeStats > span {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0 6px;
+  border: 1px solid #c6b494;
+  background: #fffaf0a3;
+  border-radius: 6px;
+  padding: 4px 7px;
+  font: 700 14px/1 var(--folio);
+}
+.battle .panel:is(.foreignOffice, .recruitment) .officeStats svg {
+  grid-row: 1/3;
+  color: #564631;
+  width: 18px;
+  height: 18px;
+}
+.battle .panel:is(.foreignOffice, .recruitment) .officeStats small {
+  font:
+    600 12px/1.2 Barlow,
+    sans-serif;
+}
+.battle .panel.foreignOffice {
+  left: 50%;
+  top: var(--top);
+  right: auto;
+  bottom: auto;
+  transform: translateX(-50%);
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  width: min(840px, calc(100% - 2 * (var(--rail) + var(--gap) + 6px)));
+  height: min(540px, calc(100% - var(--top) - var(--gap)));
+}
+.battle .panel.foreignOffice > header {
+  padding: 2px 2px 10px;
+}
+.battle .panel.foreignOffice > header h2 {
+  font-size: 29px;
+}
+.battle .panel.foreignOffice .diplomaticDesk {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 9px;
+  flex: auto;
+  min-height: 0;
+}
+.diplomaticDesk > * {
+  border: 2px solid var(--frame);
+  border-radius: 9px;
+  overflow: hidden;
+  box-shadow:
+    inset 0 1px #ffffff5c,
+    0 2px 3px #0002;
+}
+.battle .foreignOffice .dossier {
+  color: var(--seal);
+  background: var(--parchment);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 15px;
+  overflow-y: auto;
+  scrollbar-color: #9b8064 transparent;
+  overscroll-behavior: contain;
+}
+.dossier > * {
+  flex: none;
+}
+.battle .foreignOffice .dossier .gold:not(button) {
+  color: #7d4718;
+  background: #ad8d4c2b;
+  padding: 5px;
+}
+.dossierCover {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 5px 2px 13px;
+  border-bottom: 1px solid #ad845c;
+}
+.dossierIdentity {
+  display: grid;
+  gap: 4px;
+}
+.dossierName {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+}
+.dossierName:hover h3 {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+}
+.dossierName:focus-within {
+  outline: 2px solid #8a5718;
+}
+.dossierName select {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  opacity: 0;
+}
+.battle .foreignOffice .dossierName h3 {
+  font: 700 25px/1.12 var(--folio);
+  letter-spacing: 0;
+}
+.dossierName svg.lucide {
+  color: #816744;
+  width: 15px;
+}
+.dossierIdentity strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 14px var(--folio);
+}
+.dossierIdentity strong svg.lucide {
+  fill: #e7b956;
+  color: #744c26;
+  width: 17px;
+}
+.battle .panel.foreignOffice button.capitalLink {
+  background: none;
+  color: #644e34;
+  border: 0;
+  padding: 0;
+  min-height: 22px;
+  font: 700 12px var(--folio);
+  justify-content: start;
+  text-transform: uppercase;
+  text-align: left;
+  box-shadow: none;
+  width: fit-content;
+}
+.capitalLink svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+.waxStamp {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  transform: rotate(-9deg);
+  border: 2px solid currentColor;
+  border-radius: 5px;
+  font: 700 13px var(--folio);
+  text-transform: uppercase;
+  color: #61513e;
+  padding: 9px 7px;
+}
+.waxStamp.hostile,
+.foreignTies p:last-child b {
+  color: #943529;
+}
+.waxStamp.friendly,
+.foreignTies p:first-of-type b {
+  color: #2e6541;
+}
+.foreignTies {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid #a38e6b70;
+}
+.foreignTies p {
+  font: 500 15px/1.3 var(--folio);
+}
+.foreignTies p b {
+  display: inline-block;
+  min-width: 97px;
+}
+.treatyActions,
+.domesticActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.domesticActions > :not(button),
+.treatyActions > :last-child:nth-child(odd) {
+  grid-column: span 2;
+}
+.battle .foreignOffice :is(.treatyActions, .treatyExchange, .domesticActions) button {
+  color: #fff8e6;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 6px 8px;
+  border: 1.5px solid #372516;
+  font: 700 14px/1.15 var(--folio);
+  background: #635376;
+  box-shadow:
+    inset 0 1px #ffffff4d,
+    0 1px 1px #0002;
+  text-shadow: 0 1px 1px #160f09;
+}
+.battle .foreignOffice .treatyExchange button {
+  flex: 1 1 0;
+}
+.battle .foreignOffice .treatyExchange input {
+  flex: 1 1 0;
+}
+.battle .foreignOffice .treatyActions .prepareWar {
+  background: #9d5a16;
+}
+.battle .foreignOffice .treatyActions .danger {
+  background: #953b34;
+}
+.battle .foreignOffice .treatyActions :is(.treaty-peace, .treaty-alliance) {
+  background: #36704d;
+}
+.battle .foreignOffice .treatyActions .treaty-access {
+  background: #326e83;
+}
+.battle .foreignOffice .treatyExchange input + button {
+  background: #23736b;
+}
+.battle .foreignOffice .foreignRoster {
+  background: #292a31;
+  display: flex;
+  flex-direction: column;
+  padding: 9px;
+}
+.foreignRoster label {
+  position: relative;
+  margin-bottom: 8px;
+}
+.foreignRoster label svg {
+  position: absolute;
+  left: 7px;
+  top: 10px;
+  color: #d7be92;
+}
+.battle .panel.foreignOffice .foreignRoster input {
+  width: 100%;
+  padding: 8px 8px 8px 31px;
+  background: #46464e;
+  color: #fff9ea;
+  border: 1px solid #171519;
+  color-scheme: dark;
+  font: 15px var(--folio);
+}
+.foreignRoster input::placeholder {
+  color: #e5dacc;
+}
+.dispatchList {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #978779 transparent;
+}
+.battle .panel.foreignOffice .dispatchList button {
+  justify-content: start;
+  text-align: left;
+  gap: 9px;
+  flex: none;
+  background: #494a51;
+  border: 1.5px solid #18161a;
+  box-shadow: inset 0 1px #ffffff27;
+  padding: 4px 7px;
+  font: 700 15px/1.05 var(--folio);
+}
+.battle .panel.foreignOffice .dispatchList button[aria-pressed='true'] {
+  background: #62523e;
+  border-color: #dfb467;
+}
+.dispatchList .lucide {
+  margin-left: auto;
+  color: #dbd8cd;
+}
+.dispatchList .hostile {
+  color: #ffb4a0;
+}
+.dispatchList .friendly {
+  color: #a6e4ba;
+}
+.battle .panel.recruitment {
+  width: min(357px, calc(100% - 2 * (var(--gap) + var(--rail))));
+  height: min(750px, calc(100% - var(--top) - var(--gap)));
+  top: var(--top);
+  bottom: auto;
+  left: calc(var(--rail) + var(--gap) + 7px);
+  right: auto;
+}
+.battle .panel.recruitment .recruitDesk {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  gap: 0;
+  padding: 0 6px;
+}
+.recruitPaper {
+  background: var(--parchment);
+  color: var(--seal);
+  border: 1px solid var(--frame);
+  border-radius: 7px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #907253 transparent;
+  padding: 10px;
+  min-height: 0;
+  flex: 1;
+}
+.deploymentSite {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px;
+  align-items: center;
+}
+.deploymentSite > svg.lucide {
+  width: 28px;
+  height: 28px;
+  fill: #a24b3b;
+  stroke: #443425;
+}
+.battle .panel.recruitment .deploymentSite select {
+  background: transparent;
+  font: 700 18px var(--folio);
+  padding: 3px 0;
+  border: 0;
+}
+.battle .panel.recruitment .deploymentSite button {
+  background: #ede2c9;
+  color: var(--seal);
+  border: 1px solid #aa926a;
+  padding: 2px 7px;
+  flex: none;
+}
+.stock {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+  margin: 6px 0;
+  border-block: 1px solid var(--line);
+}
+.battle .panel.recruitment .officeStats > span {
+  gap: 0 4px;
+  padding: 3px 5px;
+}
+.battle .panel.recruitment .officeStats small {
+  font-size: 11px;
+}
+.recruitPicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.battle .panel.recruitment .recruitPicker select {
+  font-family: var(--folio);
+  max-width: 53%;
+}
+.unitRoll {
+  background: #fffaf0b8;
+  border: 1px solid #cab99a;
+  box-shadow: inset 0 1px #ffffff86;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.unitRoll + .unitRoll {
+  margin-top: 5px;
+}
+.unitRoll.openRoll {
+  border-color: #986f3e;
+}
+.battle .panel.recruitment .unitRoll .rollHeading {
+  width: 100%;
+  padding: 7px 6px;
+  color: var(--seal);
+  background: none;
+  opacity: 1;
+  border: 0;
+  filter: none;
+  justify-content: start;
+  text-align: left;
+  border-radius: 0;
+  box-shadow: none;
+  gap: 6px;
+}
+.battle .panel.recruitment .unitRoll .rollHeading:not(:disabled):hover {
+  background: #f9e1ab;
+}
+.battle .panel.recruitment .unitRoll .rollHeading:disabled {
+  cursor: default;
+}
+.rollHeading > span {
+  display: flex;
+  flex-direction: column;
+}
+.rollHeading b {
+  font: 700 14px var(--folio);
+}
+.rollHeading .regimentSeal {
+  width: 37px;
+  height: 37px;
+  border-radius: 50%;
+  border: 2px solid #d0ac67;
+  background: #292a31;
+  box-shadow: 0 0 0 1px #373130;
+  flex: none;
+}
+.rollHeading > svg.lucide {
+  width: 13px;
+  color: #806944;
+}
+.rollHeading > span.batchCosts {
+  display: flex;
+  align-items: center;
+  flex-flow: row wrap;
+  justify-content: end;
+  gap: 2px;
+  margin-left: auto;
+  min-width: 99px;
+}
+.batchCosts > span {
+  font: 700 12px var(--folio);
+  border: 1px solid #906b32;
+  border-radius: 4px;
+  background: #ebc778;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px;
+}
+.batchCosts svg.lucide {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+.adjustBatch {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  background: #dac9a57d;
+}
+.adjustBatch b {
+  text-align: center;
+  min-width: 19px;
+}
+.battle .panel.recruitment .adjustBatch button {
+  min-width: 35px;
+  border: 1px solid #231d1a;
+  font: 700 18px var(--folio);
+  padding: 4px 7px;
+  background: #3d3b40;
+}
+.battle .panel.recruitment .adjustBatch button.success {
+  margin-left: auto;
+  flex: 1;
+  background: #346449;
+  font-size: 14px;
+}
+.unitRoll details,
+.unitRoll .note {
+  padding: 0 8px;
+  color: #665036;
+  font-size: 13px;
+}
+.unitRoll details[open],
+.unitRoll .note {
+  padding-bottom: 6px;
+}
+.recruitLedger {
+  padding: 7px;
+  color: #edce94;
+  max-height: 27%;
+  overflow: auto;
+  font: 700 14px var(--folio);
+}
+.recruitLedger > b,
+.deployedCount {
+  display: block;
+  text-align: center;
+}
+.recruitLedger > div:not(.deployedCount) {
+  margin-top: 5px;
+  color: #fff8e6;
+}
+.recruitLedger .note {
+  color: #cfc6b2;
+}
+@media (max-height: 620px), (max-width: 900px) {
+  .battle .panel:is(.foreignOffice, .recruitment) > header {
+    padding: 4px 7px;
+  }
+  .battle .panel:is(.foreignOffice, .recruitment) > header > svg {
+    width: 34px;
+    height: 34px;
+    padding: 6px;
+  }
+  .battle .panel:is(.foreignOffice, .recruitment) > header h2 {
+    font-size: 21px;
+  }
+  .battle .panel:is(.foreignOffice, .recruitment) > header small {
+    font-size: 10px;
+  }
+  .battle .panel.foreignOffice .dossier {
+    padding: 9px;
+    gap: 6px;
+  }
+  .battle .panel.foreignOffice .dossierName h3 {
+    font-size: 20px;
+  }
+  .dossierCover {
+    padding: 0 0 6px;
+    gap: 5px;
+  }
+  .dossierCover .countryOrb {
+    max-width: 58px;
+    max-height: 58px;
+  }
+  .waxStamp {
+    font-size: 11px;
+    padding: 6px 4px;
+    gap: 3px;
+  }
+  .foreignTies {
+    gap: 3px;
+    padding-bottom: 5px;
+  }
+  .foreignTies p {
+    font-size: 14px;
+  }
+  .battle .panel.foreignOffice .dispatchList button {
+    font-size: 14px;
+    gap: 6px;
+  }
+  .battle .panel.foreignOffice .foreignRoster {
+    padding: 6px;
+  }
+  .battle .panel.foreignOffice .treatyActions button {
+    font-size: 13px;
+    padding: 5px;
+  }
+  .battle .panel.foreignOffice .officeStats > span {
+    padding: 3px;
+    gap: 0 3px;
+  }
+  .battle .panel.foreignOffice .officeStats small {
+    font-size: 11px;
+  }
+  .battle .panel.foreignOffice .diplomaticDesk {
+    gap: 6px;
+  }
+  .recruitPaper {
+    padding: 6px;
+  }
+  .recruitLedger {
+    padding: 5px;
+  }
+}
+@media (max-width: 760px) {
+  .battle .panel.foreignOffice .diplomaticDesk {
+    grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  }
+  .battle .panel.foreignOffice .dispatchList button {
+    font-size: 13px;
+    padding: 4px;
+  }
+  .battle .panel.foreignOffice .dispatchList button .lucide {
+    width: 15px;
+  }
+  .battle .panel.foreignOffice .dossierCover .countryOrb {
+    max-width: 47px;
+    max-height: 47px;
+  }
+  .battle .panel.foreignOffice .dossierName h3 {
+    font-size: 17px;
+  }
+}
+@media (max-width: 610px) {
+  .battle .panel.foreignOffice {
+    width: calc(100% - 2 * var(--gap));
+  }
+  .battle .panel.recruitment {
+    width: min(348px, calc(100% - var(--rail) - 2 * var(--gap) - 8px));
+  }
+}
+@media (max-width: 520px) {
+  .battle .panel.foreignOffice .diplomaticDesk {
+    display: flex;
+    flex-direction: column-reverse;
+  }
+  .dossier {
+    min-height: 0;
+    flex: 1;
+  }
+  .battle .panel.foreignOffice .foreignRoster {
+    flex: none;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .foreignRoster label {
+    margin: 0;
+  }
+  .dispatchList {
+    flex-direction: row;
+  }
+}
+/* In short landscape viewports, leave the selected company's controls above the fold. */
+@media (max-height: 490px) and (orientation: landscape) {
+  .battle .panel.recruitment .recruitPaper {
+    display: flex;
+    flex-direction: column;
+  }
+  .recruitPaper > * {
+    flex: none;
+  }
+  .recruitPaper .stock {
+    order: 1;
+  }
+  .recruitPaper .unitRoll:not(.openRoll) {
+    order: 2;
+  }
+  .battle .panel.recruitment .deploymentSite {
+    grid-template-columns: auto 1fr;
+    margin-bottom: 4px;
+  }
+  .deploymentSite .officeLabel {
+    display: none;
+  }
+  .battle .panel.recruitment .recruitPicker select {
+    min-height: 30px;
+  }
+  .battle .panel.recruitment .rollHeading {
+    padding-block: 5px;
+  }
+  .battle .panel.foreignOffice .foreignTies {
+    grid-template-columns: 1fr 1fr;
+  }
+  .foreignTies .officeLabel {
+    grid-column: span 2;
+  }
+  .foreignTies p b {
+    min-width: 0;
+  }
+  .battle .panel.foreignOffice .dossierCover {
+    padding-bottom: 3px;
+  }
+  .dossierCover .countryOrb {
+    max-width: 48px;
+    max-height: 48px;
+  }
+  .dossierIdentity {
+    gap: 1px;
+  }
+}

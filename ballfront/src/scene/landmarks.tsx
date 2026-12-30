@@ -147,6 +147,7 @@ function free({ group }: { group: Group }) {
 
 function decorate(quality: number, assets?: Architecture) {
   const main = kit(assets),
+    towns = kit(),
     distant = kit(),
     fine = kit(assets),
     hi = quality > 0
@@ -170,7 +171,7 @@ function decorate(quality: number, assets?: Architecture) {
       const yaw = rand() * Math.PI
       const k = i >= 2 && (!forest || i > 3) ? fine : main
       if (mountain) {
-        const h = 0.43 + 0.91 * rand(),
+        const h = 0.29 + 0.48 * rand(),
           w = h * (1.19 + 0.51 * rand())
         k.shade(x, z, w * 1.1)
         k.part(
@@ -219,6 +220,19 @@ function decorate(quality: number, assets?: Architecture) {
     main.shade(x, z, (r.capital ? 1.01 : 0.65) * s)
     const plan = r.capital ? cityStreets.capital : cityStreets.town
     const yaw = (rand() - 0.5) * 0.29
+    // At tactical scale only a compact town impression is printed. No
+    // individual facilities or tall trees compete with the army counters.
+    towns.shade(x, z, (r.capital ? 0.56 : 0.37) * s)
+    const angle = r.id * 1.937
+    for (let i = 0; i < (r.capital ? 16 : 9); i++) {
+      const radius = Math.sqrt(i) * 0.099 * s
+      const turn = angle + i * 2.4
+      const block = (0.128 - i * 0.004) * s
+      towns.part(
+        'cube', x + Math.cos(turn) * radius, block * 0.28, z + Math.sin(turn) * radius * 0.84,
+        block, block * 0.56, block * 0.8, ['#766757', '#948470', '#685d52'][i % 3], yaw + angle,
+      )
+    }
     for (const [i, [dx, dz]] of plan.entries()) {
       const px = x + dx * s,
         pz = z + dz * s
@@ -292,7 +306,7 @@ function decorate(quality: number, assets?: Architecture) {
       main.part(assets ? 'Viaduct' : 'crossing', p.x, 0, p.y, 1, 1, 1, '#ffffff', a)
     }
   }
-  return { main: main.done(), distant: distant.done(), fine: fine.done() }
+  return { main: main.done(), towns: towns.done(), distant: distant.done(), fine: fine.done() }
 }
 
 const eligible = regions.filter((r) => r.city || r.capital || r.port)
@@ -407,6 +421,7 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
   useEffect(
     () => () => {
       free(scenery.main)
+      free(scenery.towns)
       free(scenery.distant)
       free(scenery.fine)
     },
@@ -439,16 +454,19 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
       view.last.copy(view.matrix)
       view.zoom = zoom
       const frustum = view.clip.setFromProjectionMatrix(view.matrix)
-      scenery.main.group.visible = zoom > 6
-      buildings.batch.group.visible = zoom > 11
+      const table = world ? 56 : 45
+      scenery.main.group.visible = zoom > table
+      scenery.towns.group.visible = zoom > 10 && zoom <= table
+      if (scenery.towns.group.visible) scenery.towns.clip(frustum)
+      buildings.batch.group.visible = scenery.main.group.visible
       if (scenery.main.group.visible) scenery.main.clip(frustum)
       if (buildings.batch.group.visible) buildings.batch.clip(frustum)
-      scenery.fine.group.visible = quality > 0 && zoom > 19
+      scenery.fine.group.visible = quality > 0 && zoom > table * 1.35
       if (scenery.fine.group.visible) scenery.fine.clip(frustum)
       scenery.distant.group.visible = scenery.main.group.visible && !scenery.fine.group.visible
       if (scenery.distant.group.visible) scenery.distant.clip(frustum)
     }
-    smoke.visible = quality > 0 && zoom > 20
+    smoke.visible = quality > 0 && buildings.batch.group.visible
     if (!smoke.visible) return
     let n = 0
     basis.quaternion.copy(camera.quaternion)
@@ -471,6 +489,7 @@ export function Landmarks({ quality, game }: { quality: number; game?: Game }) {
   })
   return (
     <>
+      <primitive object={scenery.towns.group} />
       <primitive object={scenery.main.group} />
       <primitive object={scenery.distant.group} />
       <primitive object={scenery.fine.group} />

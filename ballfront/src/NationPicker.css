@@ -1,0 +1,550 @@
+/* The map remains interactive in the dedicated pick-on-map view. */
+.picker.nationPicker {
+  --edge: #292226;
+  --display-face: Georgia, 'Times New Roman', serif;
+  --gap: clamp(5px, 0.65vw, 12px);
+  --pad: clamp(6px, 1vw, 16px);
+  --portrait: clamp(27px, 3.05vw, 46px);
+  --field: clamp(34px, 5.7vh, 52px);
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 48fr) minmax(0, 30fr) minmax(0, 20fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(84vw, 1340px);
+  height: min(83dvh, 890px);
+  margin: auto;
+  padding: 0;
+  gap: var(--gap);
+  color: #271f1c;
+  font: clamp(13px, 1.15vw, 18px) / 1.16 var(--display-face);
+  color-scheme: light;
+}
+.nationPicker::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(ellipse at 45% 44%, #0d19253b, #08101da8);
+  z-index: -1;
+}
+.nationPicker :is(button, select, input),
+.nationReturn {
+  border: 1.5px solid var(--edge, #221d22);
+  color: #fff8ea;
+  min-height: var(--field, 40px);
+  padding: 4px 7px;
+  background: linear-gradient(#48494e, #35343a);
+  border-radius: 7px;
+  font-size: inherit;
+  box-shadow:
+    inset 0 1px 1px #ffffff38,
+    0 1px 1px #472a1526;
+  gap: 5px;
+}
+.nationPicker button:enabled:hover {
+  border-color: var(--edge);
+  filter: brightness(1.11);
+}
+.nationPicker :is(button, select, input):focus-visible {
+  outline: 2px solid #046593;
+  outline-offset: -2px;
+}
+.nationPicker :is(h2, h3) {
+  font-family: var(--display-face);
+  letter-spacing: -0.02em;
+}
+.nationPicker small {
+  font-size: 0.75em;
+  color: #684f2d;
+  line-height: 1.2;
+}
+.nationPicker small[data-ink='democracy'] {
+  color: #346083;
+}
+.nationPicker small:is([data-ink='fascist'], [data-ink='reich'], [data-ink='socialist']) {
+  color: #973a31;
+}
+.nationPicker small[data-ink='mandate'] {
+  color: #476039;
+}
+.nationPicker header {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  color: #fffbf0;
+  gap: var(--gap);
+  text-shadow:
+    0 2px 3px #161820,
+    0 -1px 2px #151719;
+}
+.nationPicker header h2 {
+  font-size: clamp(24px, 2.6vw, 44px);
+}
+.nationPicker header small {
+  font-weight: bold;
+  color: #ffdb93;
+  font-size: 0.85em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.nationPicker .nationMedal {
+  width: clamp(40px, 4.6vw, 76px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(#363746, #1e1c21);
+  border: 2px solid #ffe3aa;
+  border-radius: 50%;
+  box-shadow: 0 2px 4px #1015208a;
+}
+.nationPicker .nationMedal svg {
+  width: 56%;
+  height: 56%;
+  fill: #edb74d;
+  color: #ffe19c;
+  stroke-width: 1.25;
+}
+.nationPicker header button {
+  min-width: 12%;
+  padding-inline: 1em;
+}
+.nationPicker header .nationBrowse {
+  margin-left: auto;
+}
+.nationPicker section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--pad);
+  background: linear-gradient(139deg, #e6d6b3, #d6c198 75%, #dac69d);
+  border: 2px solid var(--edge);
+  box-shadow:
+    inset 0 1px 1px #fff9,
+    inset 0 -2px 3px #71512c26,
+    0 4px 12px #16100d50;
+  border-radius: 10px;
+}
+.nationPicker :is(.nations, .nationBrief, .nationRooms) {
+  scrollbar-color: #8b7146 #80612a1f;
+  overscroll-behavior: contain;
+  overflow: auto;
+}
+.nationFilters {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: var(--gap);
+  padding-bottom: 0.5em;
+  border-bottom: 1px solid #8e6f4266;
+}
+.nationFilters label {
+  position: relative;
+  min-width: 0;
+}
+.nationFilters label svg {
+  left: 8px;
+  position: absolute;
+  color: #404047;
+  width: 1.25em;
+  pointer-events: none;
+}
+.nationPicker .nationFilters input {
+  color: var(--edge);
+  background: #fff8e8;
+  padding-left: calc(1.25em + 14px);
+  font-weight: 500;
+}
+.nationFilters input::placeholder {
+  color: #685a49;
+}
+.nationPicker .nationFilters select {
+  color-scheme: dark;
+  text-align: center;
+  color: #ffe0a2;
+  font-size: 0.9em;
+}
+.nationPicker .nations {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
+  gap: clamp(3px, 0.38vw, 7px);
+  padding: 1px;
+  margin: 0 -3px -3px;
+}
+.nationPicker .nations button {
+  position: relative;
+  justify-content: flex-start;
+  gap: 3px;
+  padding: 4px 3px 4px 7px;
+  min-height: calc(var(--portrait) + 10px);
+  color: var(--edge);
+  background: linear-gradient(155deg, #fffdf7, #f6edd8);
+  border: 1.5px solid #403730;
+}
+.nationPicker .nations button::before,
+.nationRooms button::before {
+  content: '';
+  flex: none;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--accent, #ad723f);
+  position: absolute;
+  left: 3px;
+  top: 9%;
+  bottom: 9%;
+}
+.nationPicker .nations button:enabled:hover {
+  background: #fffdf3;
+  border-color: #8c5305;
+  filter: none;
+}
+.nationPicker .nations button.active {
+  background: linear-gradient(#ffeab1, #ffcf75);
+  border-color: #724019;
+  box-shadow: inset 0 0 0 1px #b1792b;
+}
+.nationPicker .nations .countryOrb {
+  width: var(--portrait) !important;
+  height: var(--portrait) !important;
+}
+.nationPicker :is(.nations, .nationRooms) button > span:last-of-type {
+  min-width: 0;
+}
+.nationPicker .nations :is(small, b) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nationPicker .nations b {
+  font-size: 0.94em;
+  line-height: 1.03;
+  overflow-wrap: anywhere;
+}
+.nationPicker .nations small {
+  font-size: 0.7em;
+  text-transform: uppercase;
+  font-weight: 600;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+.nationPicker .nationBrief {
+  background: radial-gradient(ellipse at 50% 20%, #f7edda, #e5d5b5 67%, #dac49d);
+  padding: calc(var(--pad) * 1.25);
+}
+.nationIdentity,
+.nationPending {
+  margin: auto 0;
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  text-align: center;
+  flex-direction: column;
+}
+.nationPortrait {
+  padding: 8px;
+  display: grid;
+  place-items: center;
+  width: min(75%, 20vh, 210px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid #916e3766;
+  outline: 1px solid #916e3733;
+  outline-offset: 4px;
+  background: repeating-conic-gradient(#9e662008 0 10deg, #fff1 10deg 20deg);
+  margin: var(--gap);
+}
+.nationPicker .nationPortrait .countryOrb {
+  width: 95% !important;
+  height: 95% !important;
+  filter: drop-shadow(0 4px 3px #57300640);
+}
+.nationIdentity h3 {
+  font-size: 1.85em;
+  margin-bottom: 4px;
+}
+.nationIdentity small {
+  font-weight: bold;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.nationPending svg {
+  width: 4em;
+  height: 4em;
+  color: #80602a;
+  fill: #efc478;
+}
+.nationFacts {
+  border-block: 1px solid #8b633963;
+  padding: 0.45em 0;
+  color: #684f2d;
+}
+.nationFacts span {
+  display: flex;
+  gap: 0.5em;
+  justify-content: space-between;
+  padding-block: 0.2em;
+}
+.nationFacts b {
+  text-align: right;
+  color: var(--edge);
+  overflow-wrap: anywhere;
+}
+.nationPicker section p {
+  font:
+    500 0.9em/1.22 Barlow,
+    sans-serif;
+  color: #614923;
+}
+.nationActions {
+  display: grid;
+  gap: 0.45em;
+}
+.nationActions button.gold {
+  background: linear-gradient(#ffdc83, #e8ac4c);
+  color: #35220c;
+  font-size: 1.18em;
+  border-color: #604221;
+  box-shadow:
+    inset 0 2px 1px #fff7,
+    0 2px #956831;
+}
+.nationActions > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 40%);
+  gap: 5px;
+  font-size: 0.93em;
+}
+.nationActions select {
+  background: #fffae9;
+  color: var(--edge);
+  padding-inline: 3px;
+}
+.nationPicker .nationServers {
+  padding-inline: calc(var(--pad) * 0.7);
+  background: linear-gradient(#d8c499, #e3d2af);
+}
+.nationServers h3 {
+  padding-bottom: 0.45em;
+  border-bottom: 1px solid #775b3e88;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 1.1em;
+}
+.nationServers h3 > svg {
+  color: #2f4866;
+  fill: #85aaca;
+}
+.nationPicker .nationServers h3 button {
+  margin-left: auto;
+  padding: 4px;
+  min-height: 28px;
+  background: transparent;
+  color: var(--edge);
+  border: 0;
+  box-shadow: none;
+}
+.nationServers h3 button svg {
+  width: 16px;
+  height: 16px;
+}
+.nationRooms {
+  flex: 1;
+}
+.nationVacant {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1em;
+  text-align: center;
+  min-height: 100%;
+  padding-inline: 0.45em;
+}
+.nationVacant svg.lucide {
+  width: 3.2em;
+  height: 3.2em;
+  color: #987846;
+  stroke-width: 1.3;
+  filter: drop-shadow(0 1px #fff7);
+}
+.nationPicker .nationInvite {
+  font-size: 0.95em;
+}
+@media (max-height: 400px) {
+  .nationVacant svg.lucide {
+    display: none;
+  }
+}
+.nationPicker .nationRooms button {
+  position: relative;
+  padding-left: 10px;
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  margin-bottom: 3px;
+  background: #fff8e8;
+  color: var(--edge);
+  font-size: 0.93em;
+}
+.nationRooms b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nationPicker .nationRooms button[aria-pressed='true'] {
+  --accent: #2a7044;
+  background: #ecf7d7;
+}
+.nationPicker .nationCreate {
+  background: linear-gradient(#3b8054, #255339);
+}
+.nationServers .theatre {
+  padding: 0;
+  background: none;
+  border: none;
+  gap: 3px;
+}
+.nationPicker .theatre button {
+  gap: 2px;
+  padding-inline: 2px;
+  color: #fff;
+  background: linear-gradient(#4775a2, #2b4e7c);
+  font-size: 0.89em;
+}
+.nationPicker .theatre button[aria-pressed='true'] {
+  color: #ffe69d;
+  background: #35353d;
+  cursor: default;
+}
+.nationServers .theatre button span,
+.nationServers .theatre button svg {
+  display: none;
+}
+.nationReturn {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+}
+.nationZoom.pickZoom {
+  bottom: 12px;
+  right: 12px;
+}
+@media (max-width: 1150px) {
+  .picker.nationPicker {
+    width: 94vw;
+    height: 87dvh;
+  }
+  .nationPicker .nations b {
+    font-size: 0.9em;
+  }
+}
+@media (max-width: 900px), (max-height: 530px) {
+  .picker.nationPicker {
+    width: 97vw;
+    height: 95dvh;
+    --field: 32px;
+    --pad: 7px;
+    font-size: 12px;
+  }
+  .nationPicker header h2 {
+    font-size: 21px;
+  }
+  .nationPicker header .nationMedal {
+    width: 36px;
+  }
+  .nationPicker .nations button {
+    padding-block: 2px;
+    min-height: calc(var(--portrait) + 10px);
+  }
+  .nationPicker .nationBrief {
+    padding: var(--pad);
+  }
+  .nationPicker .nationIdentity h3 {
+    font-size: 1.45em;
+  }
+  .nationPicker .nationServers h3 {
+    font-size: 1em;
+    gap: 2px;
+  }
+  .nationPicker .nationServers > button svg {
+    display: none;
+  }
+  .nationActions > div {
+    grid-template-columns: auto minmax(0, 43%);
+  }
+  .nationActions > div button {
+    padding-inline: 1px;
+  }
+}
+@media (max-height: 385px) {
+  .nationPicker .nationIdentity {
+    flex-direction: row;
+    justify-content: center;
+  }
+  .nationPicker .nationPortrait {
+    width: clamp(40px, 15vh, 62px);
+    padding: 2px;
+  }
+  .nationPicker .nationIdentity h3 {
+    font-size: 1.2em;
+  }
+  .nationFacts {
+    padding: 2px 0;
+  }
+}
+@media (max-width: 770px) {
+  .nationPicker .nations {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .nationPicker .nationFilters select {
+    font-size: 0.9em;
+    padding-inline: 1px;
+  }
+}
+@media (max-width: 620px) and (orientation: landscape) {
+  .picker.nationPicker {
+    grid-template-columns: minmax(0, 42fr) minmax(0, 34fr) minmax(0, 24fr);
+  }
+  .nationPicker .nations small {
+    display: none;
+  }
+  .nationPicker .nationFilters svg {
+    display: none;
+  }
+  .nationPicker .nationFilters input {
+    padding: 0 4px;
+  }
+}
+@media (max-width: 720px) and (orientation: portrait) {
+  .picker.nationPicker {
+    grid-template-columns: minmax(0, 57fr) minmax(0, 43fr);
+    grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .nationPicker header .nationBrowse span {
+    display: none;
+  }
+  .nationPicker .nationList {
+    grid-column: 1/-1;
+  }
+  .nationPicker .nationServers {
+    grid-column: 2;
+  }
+  .nationPicker .nationIdentity {
+    flex-direction: row;
+    justify-content: center;
+  }
+  .nationPicker .nationPortrait {
+    width: clamp(38px, 11vh, 80px);
+    padding: 2px;
+  }
+  .nationPicker .nationIdentity h3 {
+    font-size: 1.25em;
+  }
+  .nationFacts {
+    padding: 3px 0;
+  }
+}

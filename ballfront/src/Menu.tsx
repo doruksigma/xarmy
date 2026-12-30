@@ -1,4 +1,5 @@
 import { owners1941 } from './occupation1941'
+import { config } from './balance'
 import { operations, type OperationCode } from './operation-list'
 import { useEffect, useState } from 'react'
 import {
@@ -27,10 +28,11 @@ import { Brand, Dialog, Flag, Icon, Leaderboard, Profile, SettingsView, Utilitie
 import { expandForPlay } from './Display'
 import { join as joinMatch, resumeLocal, site, socket, toast, useStore } from './store'
 import './theatres.css'
-import { world, nation, nations, regions, allNations, registry, capitalName } from './atlas'
+import { world, nation, nations, regions } from './atlas'
 import { label, tr } from './labels'
 import { fronts1941, type Scenario } from './calendar'
-import { date } from './protocol'
+import { date, type RoomInfo } from './protocol'
+import { NationPicker } from './NationPicker'
 import type { Difficulty, SceneProps } from './contract'
 
 type Screen =
@@ -92,7 +94,7 @@ export default function Menu() {
     ),
     [featured, feature] = useState(0)
   const [country, choose] = useState('turkey'),
-    [query, search] = useState(''),
+    [mapPick, setMapPick] = useState(false),
     [code, invite] = useState(''),
     [password, protect] = useState('')
   const [roomName, rename] = useState(''),
@@ -141,6 +143,7 @@ export default function Menu() {
     function key(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         if (replace) confirm(undefined)
+        else if (mapPick) setMapPick(false)
         else close()
       }
     }
@@ -153,26 +156,33 @@ export default function Menu() {
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('keydown', key)
     }
-  }, [replace])
+  }, [replace, mapPick])
   function pick(id: string, center = false) {
     if (!id || (create && scenario && !Object.hasOwn(fronts1941, id))) return
     if (room && !room.free.includes(id)) return toast(t('Ülke dolu', 'Country taken'))
     choose(id)
+    setMapPick(false)
     if (center)
       move({ ...regions[nation[id].capital], zoom: Math.max(10, innerWidth / 55), key: performance.now() })
   }
   function start(dest: Screen) {
     choose(hero.id)
     changeScenario(undefined)
-    search('')
+    setMapPick(false)
     invite('')
     protect('')
     hide(false)
     newRoom(false)
     move(undefined)
     scale(undefined)
-    if (dest === 'rooms') socket.emit('rooms')
+    if (dest === 'rooms' || dest === 'select') socket.emit('rooms')
     show(dest)
+  }
+  function selectRoom(target: RoomInfo) {
+    start(target.locked ? 'private' : 'select')
+    invite(target.code)
+    const preferred = screen === 'select' ? country : hero.id
+    choose(target.free.includes(preferred) ? preferred : target.free[0])
   }
   function resume(code: Slot) {
     if (disabled) return
@@ -375,102 +385,30 @@ export default function Menu() {
         </>
       )}
       {select ? (
-        <>
-          <aside className="glass picker stack">
-            <div className="line">
-              <Icon label={t('Geri', 'Back')} click={close}>
-                <ArrowLeft />
-              </Icon>
-              <h2>{names.select}</h2>
-            </div>
-            <div className="note">
-              {room?.name || code || (create ? roomName || names.create : t('Açık sunucu', 'Public match'))} ·{' '}
-              {date(room?.elapsed || 0, lang, room?.scenario ?? scenario)}
-            </div>
-            {code && (
-              <small className="note">
-                {t(
-                  'Birlikte yönetmek için boş bir ülkeyle katıl ve arkadaşının davetini kabul et.',
-                  'To co-command, join as a free country and accept your friend’s invitation.',
-                )}
-              </small>
-            )}
-            {!code && !create && theatre}
-            <div className="countrySearch">
-              <input
-                type="search"
-                aria-label={t('Ülke ara', 'Find a country')}
-                placeholder={t('Ülke ara…', 'Find a country…')}
-                value={query}
-                onChange={(e) => search(e.target.value)}
-              />
-              {canPlaySolo && (
-                <select
-                  aria-label={t('Tek oyunculu zorluk', 'Solo difficulty')}
-                  value={soloDifficulty}
-                  onChange={(e) => setSoloDifficulty(e.target.value as Difficulty)}
-                >
-                  {['easy', 'normal', 'hard'].map((d) => (
-                    <option key={d} value={d}>
-                      {t('Bot', 'AI')} · {label(d, lang)}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-            <div className="nations">
-              {(room?.scenario === 'barbarossa'
-                ? allNations
-                : room
-                  ? registry.filter((n) => nations.includes(n) || room.free.includes(n.id))
-                  : nations
-              )
-                .filter((n) => !create || !scenario || Object.hasOwn(fronts1941, n.id))
-                .filter((n) => n[lang].toLocaleLowerCase(lang).includes(query.toLocaleLowerCase(lang)))
-                .map((n) => (
-                  <button
-                    className={country === n.id ? 'active' : ''}
-                    onClick={() => pick(n.id, true)}
-                    key={n.id}
-                    disabled={!!room && !room.free.includes(n.id)}
-                  >
-                    <Flag id={n.id} />
-                    {n[lang]}
-                    <small className="push">{capitalName(n.id)}</small>
-                  </button>
-                ))}
-            </div>
-            <div className="line">
-              <Flag id={country} />
-              <strong>{nation[country][lang]}</strong>
-              <span className="push note">
-                {scenario
-                  ? fronts1941[country as keyof typeof fronts1941] + ' ' + t('kara birliği', 'ground units')
-                  : room?.scenario
-                    ? 'Barbarossa'
-                    : regions.filter((r) => r.home === country).length + ' ' + t('bölge', 'regions')}
-              </span>
-            </div>
-            <div className="row">
-              <button className="gold" onClick={enter} disabled={disabled}>
-                {joining ? t('Katılıyor…', 'Joining…') : t('Sefere Başla', 'Start campaign')}
-                {!canPlaySolo && <ChevronsRight />}
-              </button>
-              {canPlaySolo && (
-                <button disabled={disabled} onClick={() => join({ country, solo: true, soloDifficulty })}>
-                  {t('Tek oyunculu', 'Play solo')}
-                </button>
-              )}
-            </div>
-          </aside>
-          <div className="pickZoom stack">
-            {[1.4, 0.714].map((by) => (
-              <button key={by} onClick={() => scale({ key: performance.now(), by })}>
-                {by > 1 ? '+' : '−'}
-              </button>
-            ))}
-          </div>
-        </>
+        <NationPicker
+          country={country}
+          title={names.select}
+          scenario={room?.scenario ?? scenario}
+          room={room}
+          server={room?.name || code || (create ? roomName || names.create : '')}
+          mapPick={mapPick}
+          setMapPick={setMapPick}
+          zoom={(by) => scale({ key: performance.now(), by })}
+          pick={(id) => pick(id, true)}
+          close={close}
+          create={() => start('create')}
+          privateRoom={() => start('private')}
+          selectRoom={selectRoom}
+          clearRoom={() => start('select')}
+          theatre={!code && !create && theatre}
+          disabled={disabled}
+          enter={enter}
+          solo={canPlaySolo ? () => join({ country, solo: true, soloDifficulty }) : undefined}
+          difficulty={soloDifficulty}
+          setDifficulty={setSoloDifficulty}
+          hosting={create}
+          invited={!!code}
+        />
       ) : (
         screen !== 'home' &&
         !replace && (
@@ -634,12 +572,8 @@ export default function Menu() {
                       <small>{date(r.elapsed, lang, r.scenario)}</small>
                       <button
                         className="gold push"
-                        disabled={!r.free.length}
-                        onClick={() => {
-                          invite(r.code)
-                          choose(r.free.includes(hero.id) ? hero.id : r.free[0])
-                          show('select')
-                        }}
+                        disabled={!r.free.length || r.count >= config.players}
+                        onClick={() => selectRoom(r)}
                       >
                         {t('Katıl', 'Join')}
                       </button>

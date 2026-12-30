@@ -801,9 +801,10 @@ export function CommandDeck({
           </button>
           <button
             className="extraOrders"
+            aria-keyshortcuts="X"
             aria-expanded={open === 'orders'}
             aria-label={t('Diğer emirler', 'More orders')}
-            title={t('Diğer emirler', 'More orders')}
+            title={t('Diğer emirler', 'More orders') + ' [X]'}
             onClick={() => show('orders')}
           >
             {canSplit ? (
@@ -815,15 +816,30 @@ export function CommandDeck({
               <Ellipsis />
             )}
           </button>
-          <Icon
-            label={t('Seçimi kaldır', 'Deselect')}
-            click={() => {
+          <button
+            className="haltOrder"
+            aria-keyshortcuts="H"
+            title={t('Seçileni durdur', 'Halt selection') + ' [H]'}
+            onClick={() => {
+              done()
+              order('stop')
+            }}
+          >
+            <OctagonPause />
+            {t('Dur', 'Halt')} [H]
+          </button>
+          <button
+            className="ico"
+            aria-label={t('Seçimi kaldır', 'Deselect')}
+            aria-keyshortcuts="C"
+            title={t('Seçimi kaldır', 'Deselect') + ' [C]'}
+            onClick={() => {
               done()
               close()
             }}
           >
             <X />
-          </Icon>
+          </button>
         </>
       )}
       {open === 'roster' && (

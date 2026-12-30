@@ -16,13 +16,11 @@ const water =
     d = mix(d, 1., smoothstep(.0, .24, -edge));
     float shelf = 1. - smoothstep(.01,.53,d * (.73 + .62*swell.r));
     float sand = 1. - smoothstep(.003,.138,d);
-    vec3 sea = mix(vec3(.004,.022,.063),vec3(.009,.131,.251),swell.r);
-    vec3 col = mix(sea,vec3(.012,.259,.361),shelf*shelf);
-    col = mix(col,vec3(.084,.545,.514),sand*sand);
-    // Contour engraving on the shallow continental shelf.
-    float fathoms = 14. * d;
-    float contour = 1. - smoothstep(.0, .035 + fwidth(fathoms), abs(fract(fathoms) - .5));
-    col += vec3(.028,.047,.039) * contour * shelf * (1.-smoothstep(.015,.08,fwidth(fathoms)));
+    // Ultramarine in deep water and a lighter cobalt wash on the shelf.
+    // Let the printed shoreline stand out without bright contour rings.
+    vec3 sea = mix(vec3(.003,.022,.113),vec3(.021,.106,.286),swell.r);
+    vec3 col = mix(sea,vec3(.012,.097,.284),shelf*shelf);
+    col = mix(col,vec3(.038,.162,.359),sand*sand);
 
     // Blend long swells with shorter wind ripples. BA encodes the two
     // gradients, so two samples give the surface normal without derivatives.
@@ -32,9 +30,9 @@ const water =
       vec4 wave = texture2D(paper, uv + flow);
       vec4 back = texture2D(paper, uv*vec2(1.91,1.38) - flow*.79);
       vec2 tilt = ((wave.ab - .5) + (back.ab - .5)*.72) * vec2(.78,1.13);
-      col *= 1. + detailLevel * (.51*tilt.y - .27*tilt.x + .28*(wave.r-back.r));
+      col *= 1. + detailLevel * (.22*tilt.y - .13*tilt.x + .15*(wave.r-back.r));
       float sun = smoothstep(.27,.57,tilt.y - tilt.x*.62);
-      col += sun * detailLevel * vec3(.68,.79,.83) * (.28 + .51*swell.r);
+      col += sun * detailLevel * vec3(.19,.31,.46) * (.17 + .32*swell.r);
       // Filter thin surf bands and let the crests break into small patches.
       float rim = d * 29. + drift*.23 + .49*wave.r + .34*back.r;
       float filterWidth = max(.036, fwidth(rim));
@@ -44,11 +42,7 @@ const water =
       col *= .64 + .36 * smoothstep(.003,.044,d);
     }
 
-    col = mix(col,vec3(.692,.937,.98),.81*foam);
-    vec2 g = abs(fract(vSea/7.5)-.5);
-    vec2 scale = max(fwidth(vSea/7.5),vec2(.00001));
-    vec2 line = smoothstep(vec2(0.),scale*.73,g);
-    col += .041 * (1. - .7*page) * (1.-min(line.x,line.y));
+    col = mix(col,vec3(.429,.695,.91),.31*foam);
     // Let the edge of the theatre blend into open ocean in the wide view.
     col *= .45 + .55*smoothstep(-3.,0.,edge);
     gl_FragColor = vec4(daylight(col, p, vScreen),1.);

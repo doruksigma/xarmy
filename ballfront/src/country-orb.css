@@ -1,0 +1,31 @@
+.countryOrb {
+  position: relative;
+  display: inline-block;
+  vertical-align: middle;
+  flex: none;
+  isolation: isolate;
+  filter: drop-shadow(0 1px 0 #210e0160);
+}
+.countryOrb > span:first-child {
+  display: block;
+  position: absolute;
+  inset: 12% 7% 2%;
+  border-radius: 50%;
+  background-size: 100% 100%;
+  background-color: #ddd1ba;
+}
+.countryOrb > span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 39% 31%, #fff7, transparent 25%),
+    radial-gradient(circle at 48% 40%, transparent 40%, #23131547 63%, #20191c 65%);
+}
+.countryOrb > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}

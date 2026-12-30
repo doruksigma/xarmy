@@ -9,7 +9,8 @@ import {
   ShapeUtils,
   Vector2,
 } from 'three'
-import { regions, nation, borders, rivers } from '../atlas'
+import { regions, borders, rivers } from '../atlas'
+import { countryColor, hostileEdge, warNeighbors } from './map-ink'
 import type { Border, Point, SceneProps } from '../contract'
 import { boardVisibility } from './culling'
 import { terrainVertex, terrainFragment, surfaceCommon, type Surface } from './surface'
@@ -17,7 +18,7 @@ import { GROUND, locate, type View } from './camera'
 
 const habitat = { plain: 1, forest: 2, mountain: 3, desert: 4 }
 const relief = { forest: '#519969', mountain: '#cbb299', sea: '#146492', desert: '#f1cc78', plain: '#b7d483' }
-export const countryColor = (id: string) => nation[id]?.color ?? '#919fad'
+export { countryColor }
 // Update just the edited vertex ranges for captures, fog and selection.
 // Coalesce large changes (e.g. switching map modes) into one GPU transfer.
 function mark(attribute: BufferAttribute, first: number, end: number) {
@@ -66,7 +67,7 @@ function makeAtlas() {
         [q.x, 0, q.y],
       ]) {
         walls.push(x, y, z)
-        const c = new Color(y ? '#dbbc8b' : '#4f6278').multiplyScalar(light)
+        const c = new Color(y ? '#665446' : '#182945').multiplyScalar(light)
         wallTones.push(c.r, c.g, c.b)
       }
     }
@@ -92,6 +93,7 @@ function makeAtlas() {
     owners: [] as string[],
     front: [] as Frontier[],
     targets: new Set<string | undefined>(),
+    enemies: new Set<string>(),
     country: '',
     selected: undefined as number | undefined,
     mode: '',
@@ -134,6 +136,7 @@ function ribbon(paths: readonly Point[][]) {
     corners: number[] = []
   for (const line of paths) {
     offsets.push(points.length / 3)
+    let distance = 0
     for (let i = 1; i < line.length; i++) {
       const a = line[i - 1],
         b = line[i],
@@ -146,8 +149,11 @@ function ribbon(paths: readonly Point[][]) {
         for (const side of [-1, 1]) {
           const end = p === a ? -0.44 : 0.44
           points.push(p.x, 0, p.y)
-          normals.push((x * end - y * side) / l, (y * end + x * side) / l)
+          // Offset, distance along the line and side. Dashes follow all bends
+          // of a border and remain attached to it when the camera turns.
+          normals.push((x * end - y * side) / l, (y * end + x * side) / l, distance + (p === b ? l : 0), side)
         }
+      distance += l
       corners.push(k, k + 2, k + 1, k + 1, k + 2, k + 3)
     }
   }
@@ -155,7 +161,7 @@ function ribbon(paths: readonly Point[][]) {
   return {
     positions: new BufferAttribute(new Float32Array(points), 3),
     offsets,
-    normals: new BufferAttribute(new Float32Array(normals), 2),
+    normals: new BufferAttribute(new Float32Array(normals), 4),
     index: new BufferAttribute(new Uint32Array(corners), 1),
   }
 }
@@ -174,11 +180,15 @@ function strokeBuffers(shape: ReturnType<typeof ribbon>, altitude: number) {
   return {
     geometry,
     altitude,
-    set(index: number, width: number, hex: number) {
+    set(index: number, width: number, hex: number, striped = false) {
+      // A negative red channel tags the red/white layer, avoiding another
+      // full dynamic buffer, draw call and border clipping pass.
+      if (striped) hex = -hex
       if (colors[index] === hex && sizes[index] === width) return
       sizes[index] = width
       colors[index] = hex
-      const c = paint.setHex(hex)
+      const c = paint.setHex(Math.abs(hex))
+      if (striped) c.r = -c.r
       for (let j = offsets[index]; j < offsets[index + 1]; j++) ink.setXYZW(j, c.r, c.g, c.b, width)
       mark(ink, offsets[index] * 4, offsets[index + 1] * 4)
       dirty = true
@@ -192,46 +202,57 @@ function strokeBuffers(shape: ReturnType<typeof ribbon>, altitude: number) {
 
 type Stroke = ReturnType<typeof strokeBuffers>
 const strokeVertex = `
-attribute vec2 offset;
+attribute vec4 offset;
 attribute vec4 ink;
 uniform float pixel, altitude, strokeFloor;
 uniform float time;
 varying vec3 vColor;
-varying float coverage;
+varying float coverage, along, across;
 void main(){
   vColor=ink.rgb;
   float weight=abs(ink.a);
-  if(weight<1.) weight*=.63+.37*smoothstep(.027,.055,pixel);
-  if(ink.a<0.)weight*=1.+.16*sin(5.*time);
+  float closeup=1.-smoothstep(.013,.09,pixel);
+  if (ink.a<0.) weight*=1.+.16*sin(5.*time);
   vec3 p=position;
   p.y=altitude;
-  float width = weight * max(.013,pixel-.009);
-  coverage = 1.;
-  if(strokeFloor>0. && weight>0.) {
-    float expanded = max(width, strokeFloor);
-    coverage = width / expanded;
-    width = expanded;
-  }
-  p.xz+=offset*width*.5;
+  float width=weight*pixel*(.79+.47*closeup);
+  float expanded=max(width+.52*pixel,strokeFloor);
+  coverage=width/max(.00001,expanded);
+  // Print internal boundaries in a lighter wash than the national outline.
+  if (weight<1.) coverage*=.46;
+  p.xz+=offset.xy*expanded*.5;
+  along=offset.z/(pixel*14.);
+  across=offset.w;
   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }
 `
 const strokeFragment = `
 varying vec3 vColor;
-varying float coverage;
+varying float coverage, along, across;
 uniform float opacity;
+uniform bool river;
 void main(){
-  gl_FragColor=vec4(vColor,opacity * coverage);
+  vec3 col=abs(vColor);
+  if(vColor.r<0.) {
+    float stripe=smoothstep(.215,.285,abs(fract(along)-.5));
+    col=mix(vec3(1.,.96,.84),col,stripe);
+  }
+  if(river) col=mix(col,vec3(.003,.052,.235),smoothstep(.36,.93,abs(across)));
+  float aa=min(.83,.55*fwidth(across));
+  float edge=1.-smoothstep(1.-aa,1.,abs(across));
+  gl_FragColor=vec4(col,opacity*coverage*edge);
   #include <colorspace_fragment>
 }
 `
 function Ink({
   stroke,
+  river = false,
   opacity,
   order,
   surface,
 }: {
   stroke: Stroke
+  river?: boolean
   opacity: number
   order: number
   surface: Surface
@@ -239,6 +260,7 @@ function Ink({
   const shader = useMemo(
     () => ({
       uniforms: {
+        river: { value: river },
         time: surface.drift,
         pixel: surface.pixel,
         strokeFloor: surface.strokeFloor,
@@ -246,7 +268,7 @@ function Ink({
         opacity: { value: opacity },
       },
     }),
-    [surface, opacity, stroke],
+    [surface, opacity, stroke, river],
   )
   return (
     <mesh geometry={stroke.geometry} renderOrder={order}>
@@ -275,11 +297,11 @@ function buffers() {
     edges = strokeBuffers(political, GROUND + 0.017),
     rim = strokeBuffers(shorelines, GROUND + 0.006)
   shore.forEach((_, i) => {
-    aqua.set(i, 8, 0x55cde0)
-    foam.set(i, 2.3, 0xc2f4e6)
-    rim.set(i, 1.5, 0xffefb3)
+    aqua.set(i, 7, 0x539ace)
+    foam.set(i, 1.6, 0xa9cdf1)
+    rim.set(i, 1.42, 0x131929)
   })
-  rivers.forEach((_, i) => riversInk.set(i, 1.45, 0x4097bd))
+  rivers.forEach((_, i) => riversInk.set(i, 2.64, 0x419de3))
   for (const stroke of [aqua, foam, rim, riversInk]) stroke.flush()
   const clip = boardVisibility(
     [land.base, land.edges, riversInk.geometry],
@@ -355,12 +377,12 @@ export function Board({
     const owners = land.owners
     let ownersChanged = false,
       colorChanged = false
-    const allies = new Set<string>(),
-      enemies = new Set<string>()
+    const allies = new Set<string>()
+    // Legal titles may differ from actual military control.
+    const enemies = warNeighbors(layer === 'sovereignty' ? [] : (g?.wars ?? []), country)
     if (layer === 'diplomacy' && g) {
       for (const pair of g.alliances)
         if (pair.includes(country)) for (const member of pair) allies.add(member)
-      for (const pair of g.wars) if (pair.includes(country)) for (const member of pair) enemies.add(member)
     }
     const strength = new Set<number>()
     if (layer === 'military' && g) for (const u of g.units) strength.add(u.region)
@@ -414,12 +436,15 @@ export function Board({
         // Keep country colors at every zoom unless the player explicitly selects terrain.
         (layer === 'terrain' || mode === 'menu' ? 0 : 16)
       if (land.tints[r.id] === tint && land.flags[r.id] === flags) continue
+      // Capture, fog and war/peace transitions can change the ink even
+      // when the pointer and the selected army have not moved.
+      if (enemies.has(id) && ((land.flags[r.id] ^ flags) & 2)) ownersChanged = true
       land.tints[r.id] = tint
       land.flags[r.id] = flags
       // Preserve the old large-scale colour variation between provinces.
       c.set(tint).multiplyScalar(0.955 + 0.07 * Math.cos((r.parent ?? r.id) * 77))
       if (flags & 1) c.lerp(white, 0.32)
-      if (flags & 2) c.lerp(fog, 0.4)
+      if (flags & 2) c.lerp(fog, 0.26)
       if (flags & 4) c.lerp(white, 0.19)
       if (flags & 8) c.lerp(white, 0.4)
       const first = land.starts[r.id],
@@ -453,6 +478,8 @@ export function Board({
     if (
       !ownersChanged &&
       land.mode === mode &&
+      land.enemies.size === enemies.size &&
+      [...enemies].every((id) => land.enemies.has(id)) &&
       land.country === country &&
       land.selected === selected &&
       land.front.length === front.length &&
@@ -462,6 +489,7 @@ export function Board({
     )
       return
     land.mode = mode
+    land.enemies = enemies
     land.country = country
     land.selected = selected
     land.front = front
@@ -478,19 +506,25 @@ export function Board({
         b.ridges.set(i, gold ? 8 : 4.5, 0x283048)
         b.edges.set(i, gold ? -5.5 : available ? 3 : 2.9, gold ? 0xffdc05 : available ? 0x7affef : 0xffce59)
       } else if (a !== z) {
-        b.ridges.set(i, 2.5, 0x292b44)
-        b.edges.set(i, 1.17, 0xffebc5)
+        const obscured = Boolean((land.flags[e.a] | land.flags[e.b]) & 2)
+        if (hostileEdge(a, z, country, enemies, obscured)) {
+          b.ridges.set(i, 4.45, 0x781712)
+          b.edges.set(i, 3.7, 0xe7221b, true)
+        } else {
+          b.ridges.set(i, 1.95, 0x25212a)
+          b.edges.set(i, 1.23, 0x100f16)
+        }
       } else {
         b.ridges.set(i, 0, 0x000000)
         const seam =
           regions[e.a].home === regions[e.b].home && regions[e.a].province === regions[e.b].province
-        b.edges.set(i, seam ? (mode === 'menu' ? 0 : 0.56) : mode === 'menu' ? 0.42 : 0.83, 0x42465b)
+        b.edges.set(i, seam ? (mode === 'menu' ? 0 : 0.56) : mode === 'menu' ? 0.42 : 0.83, 0x51453d)
       }
     })
     shore.forEach((e, i) => {
       const choose = mode === 'select' && (owners[e.a] === country || owners[e.b] === country)
       const accent = mode === 'play' && (e.a === selected || e.b === selected)
-      b.rim.set(i, choose || accent ? 3.4 : 1.55, choose || accent ? 0xffde68 : 0xffefb3)
+      b.rim.set(i, choose || accent ? 3.4 : 1.42, choose || accent ? 0xffde68 : 0x131929)
     })
     b.ridges.flush()
     b.edges.flush()
@@ -517,11 +551,11 @@ export function Board({
         />
       </mesh>
       <Ink surface={surface} stroke={b.aqua} opacity={0.18} order={1} />
-      <Ink surface={surface} stroke={b.foam} opacity={0.77} order={2} />
+      <Ink surface={surface} stroke={b.foam} opacity={0.39} order={2} />
       <Ink surface={surface} stroke={b.rim} opacity={0.9} order={3} />
-      <Ink surface={surface} stroke={b.riversInk} opacity={0.88} order={4} />
+      <Ink surface={surface} stroke={b.riversInk} river opacity={0.95} order={4} />
       <Ink surface={surface} stroke={b.ridges} opacity={0.82} order={5} />
-      <Ink surface={surface} stroke={b.edges} opacity={0.77} order={6} />
+      <Ink surface={surface} stroke={b.edges} opacity={0.96} order={6} />
     </>
   )
 }

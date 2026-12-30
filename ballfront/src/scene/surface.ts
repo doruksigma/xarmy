@@ -137,7 +137,7 @@ export function useSurface(quality: number, menu: boolean) {
       quality < 2
         ? 1.65 / Math.max(1, size.height * gl.getPixelRatio() * camera.projectionMatrix.elements[5] * 0.5)
         : 0
-    uniforms.pixel.value = 0.77 / zoom + 0.023
+    uniforms.pixel.value = 1 / zoom
     uniforms.drift.value = still.matches ? 0 : clock.elapsedTime
     uniforms.detailLevel.value = quality === 0 ? 0 : Math.min(1, Math.max(0, (zoom - 9) / 16))
     uniforms.page.value = +menu
@@ -174,8 +174,8 @@ export const surfaceCommon = `
     vec2 wind = vec2(drift * .0016, drift * .0007);
     float clouds = texture2D(paper, p / 47. - wind).r;
     float sun = 1. - smoothstep(.32,.72, clouds - .09 * clip.y);
-    vec3 shade = vec3(.76,.845,.975);
-    vec3 light = vec3(1.155,1.097,1.036);
+    vec3 shade = vec3(.91,.932,.97);
+    vec3 light = vec3(1.077,1.048,1.02);
     col *= mix(shade, light, sun);
     // Small shafts of warm, raking light and a cool horizon on the title.
     float haze = page * smoothstep(.12,1.,clip.y);
@@ -201,15 +201,17 @@ export const terrainFragment =
     // A political map should keep its pigments at close zoom. Etched
     // shadows and a fine linen grain replace magnified blurry ridges.
     float ink = 1. - step(.5, vBiome);
-    hills *= 1. - ink * (.28 + detailLevel * .34);
-    vec3 col = vTint * (1. + hills + flecks * .74);
+    hills *= 1. - ink * (.14 + detailLevel * .13);
+    // Keep the slope continuous across political districts. The low
+    // frequency grain reads as a wash, with fine paper fibres at close zoom.
+    vec3 col = vTint * (1. + hills + flecks * .46);
     if (ink > .5 && detailLevel > .0) {
       float fibre = texture2D(paper, uv / 2.76).g - .5;
       float line = uv.x * 23. + uv.y * 6. + 1.2 * grain.r;
       float hatch = max(0., 1. - fwidth(line) * 2.) * smoothstep(.73,1.,fract(line));
       float shade = max(0.,-hills);
-      col *= 1. + detailLevel * (fibre * .119 - hatch * shade * 1.37);
-      col = mix(col, vec3(.66,.52,.31), .036);
+      col *= 1. + detailLevel * (fibre * .061 - hatch * shade * .63);
+      col = mix(col, vec3(.66,.52,.31), .008);
     }
     if (vBiome > .5 && detailLevel > 0.) {
       float forest = 1. - step(.5, abs(vBiome - 2.));
@@ -229,7 +231,7 @@ export const terrainFragment =
       float bumps = (farmland.b - .5) * (.61 + .54*rock) + stone * .58;
       col *= 1. + detailLevel * (.17 * bumps + .34 * furrows);
     }
-    col = mix(col, vec3(.71,.554,.278), .24 * shore);
+    col *= 1. - .085 * shore;
     col += max(0.,hills) * vec3(.125,.109,.072);
     gl_FragColor = vec4(daylight(col, vPoint, vClip), 1.);
     #include <colorspace_fragment>

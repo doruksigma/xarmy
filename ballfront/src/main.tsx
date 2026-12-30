@@ -11,6 +11,7 @@ import './styles.css'
 import './battle.css'
 import './command.css'
 import './graphics.css'
+import './field.css'
 
 document.addEventListener('pointerdown', unlock)
 document.addEventListener('keydown', unlock)

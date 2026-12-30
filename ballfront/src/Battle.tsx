@@ -8,11 +8,11 @@ import {
   CalendarDays,
   Check,
   Coins,
+  Crown,
   Copy,
   Factory,
   Flag as Banner,
   Fuel,
-  Globe2,
   GraduationCap,
   Handshake,
   Layers,
@@ -33,6 +33,8 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
+import { FieldOrders, MapKeys } from './FieldControls'
+import { CountryOrb } from './CountryOrb'
 import { Partners, TeamDialog, Calendar } from './Council'
 import { Gazette, DispatchAlerts } from './Gazette'
 import Scene from './Scene'
@@ -376,7 +378,14 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
         }
         dialog(!(menu || paused))
       }
-      if (e.code === 'KeyF' && !blocked) homeView()
+      if (blocked) return
+      if (e.code === 'KeyF') homeView()
+      // Let the same controls handle shortcuts, including the current
+      // selection and any open split choices. Do not intercept typing.
+      if (['KeyX', 'KeyC', 'KeyH'].includes(e.code)) {
+        const key = e.code.slice(3)
+        document.querySelector<HTMLButtonElement>('.commandDock > [aria-keyshortcuts="' + key + '"]')?.click()
+      }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
@@ -423,7 +432,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     if (!showDeck) return
     const all = hasTroops ? troopIds : groups.map((row) => row[0].id)
     if (!hasTroops) {
-      if (a !== 'guard' && a !== 'attack') return
+      if (a !== 'guard' && a !== 'attack' && a !== 'advance') return
       choose(all)
     }
     setMultiple(false)
@@ -451,6 +460,23 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       region,
       border,
     })
+  }
+  function chooseAll() {
+    choose(groups.map((row) => row[0].id))
+    if (lesson === 1) send({ type: 'tutorial', action: 'all', ids: groups.flat().map((u) => u.id) })
+  }
+  function fieldOrder(mode: 'attack' | 'guard' | 'advance') {
+    if (mode !== 'guard' && !war.length) {
+      toast(t('Önce savaş ilan et', 'Declare war first'))
+      return
+    }
+    if (mode === 'advance') {
+      order(mode)
+      return
+    }
+    if (!hasTroops) chooseAll()
+    setMultiple(false)
+    setAim(aim === mode ? undefined : mode)
   }
   function point(id: number, border?: string) {
     const next = g.provinces[id]
@@ -523,6 +549,8 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     )
     if (!navigator.clipboard) toast(code)
   }
+  const control = ((count[country] || 0) / landRegions.length) * 100
+  const soldiers = groups.reduce((sum, group) => sum + group.length, 0)
   const incoming = offers.length + deals.length
   const right = panel && panel in tools
 
@@ -653,6 +681,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       />
       <header className="glass hud">
         <button
+          className="hudNation"
           onClick={homeView}
           title={
             operation
@@ -660,26 +689,33 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
               : t('Başkente dön (F)', 'Return to capital (F)')
           }
         >
-          <Flag id={country} />
+          <CountryOrb id={country} size={26} />
           <span>{home[lang]}</span>
         </button>
-        <div title={t('Para ve 10 saniyelik gelir', 'Treasury and income per 10 seconds')}>
+        <div
+          className="treasury"
+          title={t('Para ve 10 saniyelik gelir', 'Treasury and income per 10 seconds')}
+        >
           <Coins />
           {me.money}
           <small>+{me.income}</small>
         </div>
-        <div title={t('İnsan gücü', 'Manpower')}>
+        <div className="manpower" title={t('İnsan gücü', 'Manpower')}>
           <Users />
           {me.people}
         </div>
-        <div title={t('Petrol', 'Oil')}>
+        <div className="petroleum" title={t('Petrol', 'Oil')}>
           <Fuel />
           {me.oil}
         </div>
-        <div title={world ? t('Dünya kontrolü', 'World control') : t('Avrupa kontrolü', 'Europe control')}>
-          <Globe2 />
-          {(((count[country] || 0) / landRegions.length) * 100).toFixed(1)}%
-        </div>
+        <button
+          className="troopTotal"
+          title={t('Sahadaki kara birlikleri', 'Deployed land units')}
+          onClick={() => tab('army')}
+        >
+          <Shield />
+          {soldiers}
+        </button>
         {mission || tutorial ? (
           <div className="day">
             <CalendarDays />
@@ -718,11 +754,26 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       {coop && !room.training && (!panel || !(panel in tools)) && !finished && (
         <Partners coop={coop} country={country} open={() => showCouncil('team')} />
       )}
+      {!panel && !menu && !mission && !tutorial && !instruction && !danger && !flash && (
+        <button
+          className="controlMeter"
+          onClick={() => tab('rank')}
+          title={world ? t('Dünya kontrolü', 'World control') : t('Avrupa kontrolü', 'Europe control')}
+        >
+          <CountryOrb id={country} size={19} />
+          <span>
+            <i style={{ width: Math.min(100, control) + '%' }} />
+          </span>
+          <Crown />
+          {control.toFixed(1)}%
+        </button>
+      )}
       <nav className="rail glass">
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map((k) => {
           const Glyph = tabs[k]
           return (
             <button
+              data-panel={k}
               aria-label={names[k]}
               title={names[k]}
               key={k}
@@ -742,6 +793,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           const Glyph = tools[k]
           return (
             <button
+              data-panel={k}
               aria-label={names[k]}
               title={names[k]}
               className={panel === k ? 'active' : ''}
@@ -776,6 +828,14 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
             <Plus />
           </Icon>
         </div>
+        <MapKeys
+          layer={layer}
+          lang={lang}
+          change={(value) => {
+            setLayer(value)
+            pop(false)
+          }}
+        />
         <div className="mini glass">
           <Minimap game={g} country={country} center={center} onFocus={focusPoint} />
         </div>
@@ -870,16 +930,31 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
         </div>
       )}
       {panel && (
-        <aside className={'panel glass ' + (right ? 'right' : '')}>
+        <aside
+          className={
+            'panel glass ' +
+            (right
+              ? 'right'
+              : panel === 'diplomacy' && !mission
+                ? 'foreignOffice'
+                : panel === 'produce'
+                  ? 'recruitment'
+                  : '')
+          }
+        >
           <header>
+            {panel === 'diplomacy' && !mission && <Handshake />}
+            {panel === 'produce' && <Shield />}
             <h2>{names[panel]}</h2>
+            {panel === 'diplomacy' && !mission && <small>{t('DIŞİŞLERİ', 'FOREIGN OFFICE')}</small>}
+            {panel === 'produce' && <small>{t('ASKER EĞİT', 'TRAIN YOUR SOLDIERS')}</small>}
             <Icon label={t('Kapat', 'Close')} click={panel === 'wars' ? () => open(undefined) : clear}>
               <X />
             </Icon>
           </header>
           {mission && !finished && <MissionHUD game={g} lang={lang} compact />}
           {hint}
-          <div className="content stack" key={panel === 'diplomacy' ? p.owner : panel}>
+          <div className="content stack" key={panel}>
             {panel === 'army' ? (
               <Army {...common} groups={groups} choose={choose} />
             ) : panel === 'diplomacy' ? (
@@ -970,6 +1045,16 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           </div>
         </aside>
       )}
+      {showDeck && groups.length > 0 && !blocked && (
+        <FieldOrders
+          lang={lang}
+          aim={aim}
+          action={fieldOrder}
+          all={chooseAll}
+          selected={allIds.length}
+          total={soldiers}
+        />
+      )}
       {showDeck && (
         <CommandDeck
           {...common}
@@ -1013,10 +1098,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
             setAim(undefined)
             setMultiple(!multiple)
           }}
-          all={() => {
-            choose(groups.map((row) => row[0].id))
-            if (lesson === 1) send({ type: 'tutorial', action: 'all', ids: groups.flat().map((u) => u.id) })
-          }}
+          all={chooseAll}
         />
       )}
       {!finished && !menu && !paused && council === 'team' && coop && (

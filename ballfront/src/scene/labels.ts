@@ -204,10 +204,37 @@ export function paintHUD(
   c.lineCap = 'round'
   const g = props.game,
     z = v.zoom
+  const ids = new Set(props.unitIds ?? [])
+  if (g) {
+    // Roads are on the HUD canvas above WebGL. Punch out the silhouettes
+    // in one pass so overlapping routes never paint over a 3D unit's face.
+    const movement = movementRoutes(g, props.country, poses, ids, v)
+    if (movement.layers.some((layer) => layer.lines.length)) {
+      paintRoutes(c, movement, clock)
+      for (const eta of movement.times) {
+        const seconds = Math.ceil(eta.seconds)
+        marker(c, eta, Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'))
+      }
+      c.save()
+      c.globalCompositeOperation = 'destination-out'
+      c.fillStyle = '#000'
+      c.beginPath()
+      for (const id of models) {
+        const pose = poses.get(id)
+        if (!pose) continue
+        const { x, y } = pose.screen
+        c.moveTo(x + pose.radius + 1, y)
+        c.arc(x, y, pose.radius + 1, 0, Math.PI * 2)
+      }
+      c.fill()
+      c.restore()
+    }
+  }
   const drawProvinces = z >= 32 && props.mode === 'play'
   const blocked: number[] = []
   const shown = new Set<string>()
   const occupiedCities = new Map<number, number>()
+  const cityCaptions: number[] = []
   // Keep nearby city text away from troops and their strength badges.
   const troopBounds: number[] = []
   for (const p of poses.values()) {
@@ -227,7 +254,7 @@ export function paintHUD(
     )
       troopBounds.push(p.screen.x, p.screen.y, p.radius + 6)
     if (regions[id].city && isLand(p.entity))
-      occupiedCities.set(id, Math.max(occupiedCities.get(id) ?? 0, p.screen.y + p.radius + 6))
+      occupiedCities.set(id, Math.max(occupiedCities.get(id) ?? 0, p.screen.y + p.radius + 18))
   }
   if (drawProvinces) {
     for (const id of models) {
@@ -285,6 +312,7 @@ export function paintHUD(
         const below = Math.max(p.y + 6, occupied) + 12
         const cityName = (r.capital ? '★ ' : '') + (r.city || '')
         plaque(c, p.x, below, country, cityName, true)
+        cityCaptions.push(p.x, below, c.measureText(cityName).width / 2 + 18)
         if (drawProvinces)
           blocked.push(p.x, below, Math.max(48, c.measureText(r.city || '').width / 2 + 24), 12)
         continue
@@ -315,7 +343,23 @@ export function paintHUD(
       if (!r.capital && z < 38 && taken.has(Math.floor(y / 24) * 1000 + Math.floor(p.x / 64))) continue
       taken.add(Math.floor(y / 24) * 1000 + Math.floor(p.x / 64))
       const city = (r.capital ? '★ ' : '') + (r.city || nation[r.home]?.[props.lang] || '')
-      if (z >= 54 && props.mode === 'play') {
+      // A coastal city pair can straddle two grid cells while sharing the
+      // same text span. Compare visible captions, capitals first.
+      const plaqueMode = z >= 54 && props.mode === 'play'
+      const half = city.length * 3.5 + (plaqueMode ? 19 : 3)
+      let overlaps = false
+      for (let i = 0; !r.capital && i < cityCaptions.length; i += 3) {
+        if (
+          Math.abs(cityCaptions[i] - p.x) < cityCaptions[i + 2] + half &&
+          Math.abs(cityCaptions[i + 1] - p.y - 12) < (plaqueMode ? 22 : 16)
+        ) {
+          overlaps = true
+          break
+        }
+      }
+      if (overlaps) continue
+      cityCaptions.push(p.x, p.y + 12, half)
+      if (plaqueMode) {
         plaque(c, p.x, p.y + 12, country, city, Boolean(r.capital))
       } else {
         c.strokeStyle = '#2b3748'
@@ -369,13 +413,6 @@ export function paintHUD(
       title(c, x, y + 10, town.name, '#fff1d4', 11)
     }
   }
-  const ids = new Set(props.unitIds ?? [])
-  const movement = movementRoutes(g, props.country, poses, ids, v)
-  paintRoutes(c, movement, clock)
-  for (const eta of movement.times) {
-    const seconds = Math.ceil(eta.seconds)
-    marker(c, eta, Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'))
-  }
   for (const [key, p] of poses) {
     const u = p.entity,
       ground = isLand(u),
@@ -424,30 +461,37 @@ export function paintHUD(
       c.font = 'bold ' + Math.round(d * 1.6) + 'px sans-serif'
       c.fillText(u.kind === 'artillery' ? '✛' : glyph[u.kind], a, b)
     }
-    if (p.members.length > 1) {
-      // One city marker can contain troops belonging to several armies.
+    const hp =
+      p.members.reduce((sum, m) => sum + m.hp, 0) / p.members.reduce((sum, m) => sum + stats[m.kind].hp, 0)
+    // Keep the face visible. Collapse the tab to a counter at strategic
+    // zoom and omit singletons there, so long lines don't become solid bars.
+    if (p.members.length > 1 || (ground && (chosen || r >= 8))) {
       const selected = chosen ? p.members.reduce((n, m) => n + Number(ids.has(m.id)), 0) : 0
       const partial = selected > 0 && selected < p.members.length
       const n = partial ? selected + '/' + p.members.length : String(p.members.length)
-      const h = r > 17 ? 17 : 14,
-        w = Math.max(h, 6 + n.length * 7)
-      const a = x + r * 0.67,
-        b = y - r * 0.66
+      const compact = r < 8 && !chosen
+      const h = compact ? 12 : r > 17 ? 16 : 14
+      const w = Math.max(compact ? 15 : 27, (compact ? 6 : 14) + n.length * 7)
+      const b = y + r + h / 2 - 2
+      const left = x - w / 2
       c.beginPath()
-      c.roundRect(a - w / 2, b - h / 2, w, h, h * 0.4)
-      c.fillStyle = partial ? '#a4f5d3' : '#ffdb73'
+      c.roundRect(left, b - h / 2, w, h, 3)
+      c.fillStyle = chosen ? '#414438' : '#26262e'
       c.fill()
-      c.strokeStyle = '#182238'
-      c.lineWidth = 1.6
+      c.strokeStyle = partial ? '#86ffce' : chosen ? '#fff493' : own ? '#e1b868' : '#cba795'
+      c.lineWidth = chosen ? 1.8 : 1
       c.stroke()
+      if (!compact) {
+        c.fillStyle = own ? '#efc468' : '#d78165'
+        c.fillRect(left + 2, b - h / 2 + 2, 2.5, h - 4)
+      }
       c.font = 'bold ' + (h - 2) + 'px Barlow, sans-serif'
-      c.fillStyle = '#101c2d'
-      c.fillText(n, a, b)
-      if (own) hits.push({ id: u.id, x: a, y: b, radius: h * 0.5, region: u.region })
-    }
-    const hp =
-      p.members.reduce((sum, m) => sum + m.hp, 0) / p.members.reduce((sum, m) => sum + stats[m.kind].hp, 0)
-    if (hp < 0.995 || chosen)
+      c.fillStyle = '#fff8e6'
+      c.fillText(n, x + (compact ? 0 : 1), b)
+      if (!compact || hp < 0.995)
+        bars(c, x, b + h / 2 + 3, Math.min(1, hp), w - 2, hp < 0.35 ? '#fd5343' : own ? '#8fdd8e' : '#88b3e6')
+      if (own) hits.push({ id: u.id, x, y: b, radius: h * 0.5, region: u.region })
+    } else if (hp < 0.995 || chosen)
       bars(
         c,
         x,

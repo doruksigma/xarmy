@@ -1,3 +1,4 @@
+import { countryColor } from './scene/map-ink'
 import { useEffect, useMemo, useRef } from 'react'
 import type { PointerEvent } from 'react'
 import { regions, width, height, nation } from './atlas'
@@ -44,7 +45,7 @@ export default function Minimap({ game, country, onFocus, center }: Props) {
     // District IDs are not contiguous: sea lanes may precede new land.
     for (let i = 0; i < districts.length; i++) {
       const p = game.provinces[districts[i].id]
-      const fill = p.owner === country ? '#ffdb70' : (nation[p.owner]?.color ?? '#657275')
+      const fill = p.owner === country ? '#ffdb70' : countryColor(p.owner)
       const fog = +(p.visible === false)
       if (colors[i] === fill && hidden[i] === fog) continue
       colors[i] = fill

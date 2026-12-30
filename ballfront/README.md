@@ -31,13 +31,17 @@ Haritada başlangıçtaki fiilî denetim gösterilir. Paris ve Fransa’nın Atl
 
 ## Birlikleri yönetme
 
+- **Oyuna Katıl** ekranında ülke adına göre ara, kartları sırala veya haritadan seç. Sağ sütundan açık sunuculara, davet koduna ve yeni sunucu oluşturmaya ulaşabilirsin. Ülke kartındaki yönetim biçimi 1936 başlangıç bilgisidir.
+- Sol altta **Hepsini seç** kara birliklerini seçer. **Hat kur** ile bir sınıra dokun. **Taarruz** ile savaşta olduğun bir ülkenin sınırını seç. **İlerle** mevcut cepheler için ilerleme emri verir. Harita katmanlarının tamamını sağ alttaki katman düğmesinden açabilirsin.
+- Seçim varken **X** ek emirleri ve uygun topun bölme seçeneklerini açar, **H** durdurur, **C** seçimi temizler. Dar ekranlarda **Dur** emri ek emirler menüsündedir. Üstteki ülke kontrol oranına dokununca sıralama açılır.
+
 - **Üretim** panelinde piyade, motorize piyade, tank, ağır tank veya topçu seç. **Üretime al** düğmesi seçtiğin 1–10 birliği hemen sahaya çıkarır. Kaynak bedeli ve güvenli tesis şartı geçerlidir. Uçak ve gemi kuyrukları doluyken de kara birlikleri üretebilirsin. Eski kayıtlardaki bedeli ödenmiş kara birlikleri, tesis güvenliyse oyun devam eder etmez çıkar.
 
 - Her komutanın alt çubukta ayrı kartı var. Üst sırada ordu numarası, hedef ülkenin bayrağı ve mevcut asker sayısı görünür. Belirli bir ülke seçilmemişse kendi bayrağın görünür. Sol alttaki kalkanla sınır seç veya atanmış sınırı savun. Sağ alttaki kılıçlarla aynı cephede saldır. Kartın üstüne dokunarak o orduyu seç.
 - Yeni kara birlikleri önce etkin emirli ordulardaki boşlukları doldurur. Takviyeler aynı emri izler. Mevcut orduların ortak emri varsa yeni kurulan orduya da geçer. Farklı cepheler varsa yeni ordunun hedefini karttan seç. **Dur** otomatik hareketi keser. Geçiş yolu kapalıysa yeni askerler yol açılana kadar bekler. Tek bir askere verilen ayrı emir diğer askerlerin görevini değiştirmez.
 
-- 1936 seferinde başkentteki 10 asker haritada üzerinde **10** yazan tek bir topla temsil edilir. Alttaki **Komutan** kutusuna dokununca ordular, askerlerin türleri ve canları görünür. Haritadan veya bu listeden bir top seç. Makas veya üç nokta düğmesi bölme, hareket ve çoklu seçim emirlerini açar.
-- **Şehre gönder** ile kendi şehrini hedefle. Aynı bölgede duran aynı ülkeye ait kara birlikleri tek topta görünür. Üzerindeki sayı toplam asker sayısıdır. Bu kural şehir dışındaki bölgelerde de geçerlidir. Yoldan geçenler ve bölme emriyle ayırdığın gruplar ayrı görünür. Komutan sınır ve saldırı emirlerinde tek top içindeki askerleri kendisi ayırır. Askerler farklı bölgelere girdikçe her bölgede kendi sayıları görünür. Bunun için **Böl** komutuna gerek yoktur. Birleşen birlikler kendi canlarını korur ve en yavaş birliğin hızında hareket eder.
+- 1936 seferinde başkentteki 10 asker haritada altında **10** yazan tek bir topla temsil edilir. Alttaki **Komutan** kutusuna dokununca ordular, askerlerin türleri ve canları görünür. Haritadan veya bu listeden bir top seç. Makas veya üç nokta düğmesi bölme, hareket ve çoklu seçim emirlerini açar.
+- **Şehre gönder** ile kendi şehrini hedefle. Aynı bölgede duran aynı ülkeye ait kara birlikleri tek topta görünür. Altındaki sayı toplam asker sayısıdır. Bu kural şehir dışındaki bölgelerde de geçerlidir. Yoldan geçenler ve bölme emriyle ayırdığın gruplar ayrı görünür. Komutan sınır ve saldırı emirlerinde tek top içindeki askerleri kendisi ayırır. Askerler farklı bölgelere girdikçe her bölgede kendi sayıları görünür. Bunun için **Böl** komutuna gerek yoktur. Birleşen birlikler kendi canlarını korur ve en yavaş birliğin hızında hareket eder.
 - En az iki birlik içeren tek bir top seçip **Böl** düğmesine bas. **%25**, **%50** veya **%75** yeni topa geçecek payı belirler. Kesirler aşağı yuvarlanır ve her iki topta en az bir birlik kalır. 10 kişilik topta **%50** ile 5 asker seçili kalır. Şimdi bir bölgeye dokunursan sadece o beşli hareket eder. Aynı dost bölgesindeki birkaç topu seçip **Birleştir** ile yeniden toplayabilirsin.
 - Başlangıçtaki kara askerleri otomatik olarak **1. Ordu**’ya bağlanır. Yeni askerler önce boş yerleri doldurur. Her komutan en fazla 10 kara askerini yönetir. Yer kalmadığında yeni komutan ücretsiz atanır. Denizde taşınan kara askerleri de yer tutar. Uçaklar ve gemiler ayrı yönetilir. Bölme veya birleşme, komutan atamasını değiştirmez. Eski kayıt ilk kez açıldığında komutansız askerler de atanır.
 - **Komutan** kutusunda ordu adına dokunarak orduyu seç. Kalem simgesiyle komutanı ücretsiz yeniden adlandırabilir veya görevden alabilirsin. Yeni gelenler otomatik atanır, görevden aldığın komutanın askerleri serbest kalır. En fazla 10 askeri seçerek 250 karşılığında özel bir grup da oluşturabilirsin. **Sınır** ile haritadaki bir sınıra dokun ya da **Tüm sınırlara** bas. Birlikler ayrı mevzilere gider. **Saldır** savaş hâlindeki cephelerde ilerler. Saldırı için hedef ülkeyle savaşta olmalısın. Diplomasi panelinden gerekçe oluşturup 60 saniye sonra savaş ilan edebilirsin.
@@ -159,6 +163,7 @@ export CHROME=/usr/bin/chromium
 export BF_SITE=http://127.0.0.1:3000
 BF_URL=http://127.0.0.1:4173 npm run test:browser
 BF_SOLO=1 BF_URL="$BF_SITE/ballfront/index.html" npm run test:browser
+node tools/field-browser.mjs
 node tools/landscape.mjs
 node tools/graphics.mjs
 node tools/campaign-browser.mjs

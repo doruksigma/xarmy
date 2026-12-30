@@ -1,0 +1,656 @@
+/* Brass edging and dark enamel keep the commands legible over every map. */
+.battle {
+  --brass: #d4b272;
+  --enamel: linear-gradient(#393940, #26262d);
+  --rule: 1px solid #ceae70;
+  --edge: inset 0 1px #fff2, 0 0 0 1px #211e1ecc, 0 2px 4px #120e1450;
+  --book: Georgia, 'Times New Roman', serif;
+  --gap: clamp(6px, 0.82vw, 14px);
+  --top: 53px;
+  --rail: clamp(38px, 3.5vw, 50px);
+  --tools: calc(var(--rail) * 2 + 3px);
+  --map: 149px;
+}
+.battle :is(.hud, .rail, .tools).glass {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  backdrop-filter: none;
+  overflow: visible;
+}
+.battle .hud {
+  display: flex;
+  top: 7px;
+  min-height: 0;
+  gap: 3px;
+  justify-content: center;
+  font: 700 clamp(13px, 1.1vw, 16px) / 1 var(--book);
+  pointer-events: none;
+}
+.battle .hud > * {
+  pointer-events: auto;
+}
+.battle .hud > :is(button, div):not(.viewButtons),
+.battle .hud .viewButtons button,
+.battle :is(.rail, .tools, .fieldOrders, .mapTools .line) button,
+.battle .fieldPlayers button,
+.battle .mapKeys,
+.battle .controlMeter {
+  background: var(--enamel);
+  border: var(--rule);
+  box-shadow: var(--edge);
+  color: #fff6df;
+}
+.battle .hud > :is(button, div):not(.viewButtons),
+.battle .hud .viewButtons button {
+  height: 32px;
+  min-height: 0;
+  gap: 6px;
+  padding: 0 10px;
+  margin: 0;
+  border-radius: 40px;
+  font-family: var(--book);
+  font-size: inherit;
+}
+.battle .hud .viewButtons {
+  gap: 3px;
+  order: 5;
+}
+.battle .hud .viewButtons button {
+  width: 32px;
+  padding: 0;
+  color: #fbd485;
+}
+.battle .hud .hudNation {
+  order: 2;
+  max-width: 21vw;
+}
+.battle .hud .hudNation > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.battle .hud .day {
+  order: 3;
+}
+.battle .hud .roomCode {
+  order: 4;
+}
+.battle .hud svg.lucide {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: #f4c360;
+}
+.battle .hud .treasury {
+  position: relative;
+}
+.battle .hud .treasury small {
+  position: absolute;
+  left: 10px;
+  top: calc(100% - 3px);
+  border: 1px solid #382c22;
+  border-radius: 2px;
+  background: #f2ead4;
+  color: #296042;
+  padding: 1px 4px;
+  font:
+    700 11px/1 Barlow,
+    sans-serif;
+}
+.battle .hud .manpower svg,
+.battle [data-panel='army'] svg {
+  color: #add688;
+  fill: #607844;
+}
+.battle .hud .troopTotal svg,
+.battle [data-panel='produce'] svg {
+  color: #efb87e;
+  fill: #955638;
+}
+.battle .hud .petroleum svg {
+  color: #90c9e4;
+  fill: #315171;
+}
+.battle .hud .treasury svg,
+.battle [data-panel='rank'] svg {
+  color: #fdd266;
+  fill: #ad741f;
+}
+.battle .controlMeter {
+  position: absolute;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  padding: 1px 10px 1px 4px;
+  border-radius: 22px;
+  min-height: 0;
+  gap: 6px;
+  font: 700 12px var(--book);
+}
+.battle .controlMeter:active {
+  transform: translateX(-50%) translateY(1px);
+}
+.controlMeter span:not(.countryOrb):not(.countryOrb span) {
+  width: clamp(72px, 10vw, 180px);
+  background: #18171b;
+  height: 7px;
+  border-radius: 7px;
+  box-shadow: 0 1px #fff2;
+  overflow: hidden;
+}
+.controlMeter i {
+  display: block;
+  height: 100%;
+  background: #e7be61;
+}
+.controlMeter svg.lucide {
+  color: #f6ce64;
+  fill: #d19130;
+  width: 15px;
+  height: 15px;
+}
+.battle .rail,
+.battle .tools {
+  gap: 3px;
+  max-height: none;
+  top: auto;
+}
+.battle .rail {
+  bottom: clamp(125px, 22vh, 235px);
+}
+.battle .tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  bottom: calc(99px + var(--gap) + 2 * var(--rail));
+}
+.battle :is(.rail, .tools) button {
+  width: var(--rail);
+  height: var(--rail);
+  border-radius: 7px;
+  padding: 0;
+}
+.battle .rail button span {
+  display: none;
+}
+@media (hover: hover) {
+  .battle .rail button:hover span {
+    display: block;
+    position: absolute;
+    left: calc(100% + 5px);
+    padding: 5px 8px;
+    border-radius: 4px;
+    white-space: nowrap;
+    background: #242229;
+    color: #ffeac0;
+    border: 1px solid #bd9557;
+    pointer-events: none;
+  }
+}
+.battle :is(.rail, .tools, .fieldOrders) button svg {
+  width: 54%;
+  height: 54%;
+  filter: drop-shadow(0 1px 1px #161411);
+}
+.battle [data-panel='tech'] svg {
+  color: #9dd8ff;
+  fill: #3286bb;
+}
+.battle [data-panel='navy'] svg {
+  color: #b9d4e6;
+}
+.battle [data-panel='air'] svg {
+  color: #b5d9df;
+  fill: #739298;
+}
+.battle [data-panel='diplomacy'] svg {
+  color: #f9ce9c;
+  fill: #af624c;
+}
+.battle [data-panel='wars'] svg {
+  color: #ed9385;
+  fill: #a44236;
+}
+.battle [data-panel='news'] svg {
+  color: #efd798;
+  fill: #bb8d49;
+}
+.battle :is(.rail, .tools, .fieldOrders) button:is(.active, [aria-pressed='true']) {
+  border-color: #fff2bf;
+  background: linear-gradient(#826333, #664926);
+}
+.battle .fieldOrders {
+  display: flex;
+  gap: 3px;
+  position: absolute;
+  left: var(--gap);
+  bottom: var(--gap);
+}
+.battle .fieldOrders button {
+  padding: 4px 1px;
+  width: clamp(54px, 5vw, 75px);
+  height: clamp(52px, 5vw, 70px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-radius: 8px;
+  font: 700 clamp(10px, 0.9vw, 13px) / 1 var(--display);
+  text-transform: uppercase;
+}
+.battle .fieldOrders .assault {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 3px);
+}
+.battle .fieldOrders .assault svg {
+  color: #f47c5c;
+  stroke-width: 3;
+}
+.battle .fieldOrders button:nth-child(2) svg {
+  color: #efb961;
+  fill: #e16e54;
+}
+.battle .fieldOrders button:nth-child(3) svg {
+  color: #a6ced8;
+  fill: #457987;
+}
+.battle .fieldOrders button:nth-child(4) svg {
+  color: #e8ca85;
+  fill: #b44e43;
+}
+.battle .mapTools {
+  width: var(--map);
+  display: grid;
+  justify-items: end;
+  gap: 5px;
+}
+.battle.hasPanel .mapTools {
+  display: none;
+}
+.battle .mapTools .line {
+  display: grid;
+  width: var(--tools);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+}
+.battle .mapTools .line button {
+  width: 100%;
+  height: var(--rail);
+  min-height: 0;
+  padding: 0;
+}
+.battle .mapTools .line svg {
+  width: 21px;
+  color: #f0d299;
+}
+.battle .mapKeys {
+  width: 100%;
+  display: grid;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  text-align: center;
+  font: 600 13px/1 var(--book);
+}
+.mapKeys > div {
+  display: flex;
+  justify-content: space-evenly;
+  gap: 4px;
+}
+.mapKeys small {
+  font: 600 11px/1 var(--display);
+  color: #f5d890;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.mapKeys button {
+  flex: 1;
+  padding: 3px;
+  min-height: 0;
+  border-radius: 5px;
+  background: #46464d;
+  border: 1px solid #100f11;
+}
+.mapKeys button[aria-pressed='true'] {
+  background: #f8e6bf;
+}
+.mapKeys svg {
+  width: 28px;
+  height: 26px;
+}
+.battle .mini {
+  width: var(--map);
+  position: absolute;
+  bottom: 0;
+  right: calc(100% + 6px);
+  background: #172841;
+  border: var(--rule);
+  box-shadow: var(--edge);
+}
+.battle .mapTools .modes {
+  width: max(156px, 100%);
+  right: 0;
+  z-index: 4;
+  background: #28272e;
+  max-height: 50vh;
+}
+.battle .fieldPlayers {
+  position: absolute;
+  top: var(--top);
+  right: var(--gap);
+  width: clamp(125px, 12vw, 180px);
+  display: grid;
+  gap: 3px;
+  font: 600 12px var(--book);
+}
+.battle .fieldPlayers .togglePlayers {
+  position: absolute;
+  right: calc(100% + 3px);
+  top: 0;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 2px;
+  color: var(--brass);
+}
+.battle .fieldPlayers .coopButton {
+  position: static;
+  font: inherit;
+  min-height: 30px;
+  display: flex;
+  justify-content: flex-start;
+  padding: 2px 6px;
+  gap: 6px;
+}
+.fieldPlayers .coopButton span:not(.countryOrb):not(.countryOrb span) {
+  flex: 1;
+}
+.battle .fieldPlayers b {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.fieldPlayers .playerLedger {
+  max-height: min(30vh, calc(100vh - 340px));
+  overflow: auto;
+  display: grid;
+  gap: 3px;
+  padding: 1px;
+}
+.fieldPlayers .playerLedger:empty {
+  display: none;
+}
+.fieldPlayers .playerLedger button {
+  min-height: 28px;
+  padding: 1px 5px;
+  justify-content: flex-start;
+  gap: 5px;
+}
+.fieldPlayers .away {
+  opacity: 0.62;
+}
+.battle .fieldPlayers[data-open='false'] {
+  width: 32px;
+}
+.battle .fieldPlayers[data-open='false'] .coopButton {
+  padding: 0;
+  justify-content: center;
+}
+.battle .fieldPlayers[data-open='false'] .coopButton > span:nth-child(2),
+.battle .fieldPlayers[data-open='false'] small {
+  display: none;
+}
+.battle .commandDock :is(.advisor, .squadTile),
+.battle .commandDock.hasSelection,
+.battle .commandPop,
+.battle .panel:not(.foreignOffice, .recruitment) {
+  border: var(--rule);
+  background: var(--enamel);
+  box-shadow: var(--edge);
+}
+.battle .commandDock .squadTile[data-selected] {
+  border-color: #fcda68;
+  background: #5a4735;
+}
+.battle .commandDock .squadTile[data-order='attack'] {
+  border-color: #f08a77;
+}
+.battle .commandDock .squadTile[data-order='guard'] {
+  border-color: #7bc1cc;
+}
+.battle .commandDock .squadSelect {
+  background: #fff1;
+}
+.battle .commandDock .squadSelect[aria-pressed='true'] {
+  background: #ffe0a826;
+}
+.battle .commandDock > :is(.danger, .success, .extraOrders, .ico) {
+  font: 700 13px var(--display);
+  text-transform: uppercase;
+  padding-inline: 8px;
+  border: 1px solid #17181d;
+  background: #4f515e;
+}
+.battle .commandDock > .danger {
+  background: #98463b;
+}
+.battle .commandDock > .success {
+  background: #216961;
+}
+.battle .commandDock > .extraOrders {
+  background: #917132;
+}
+.battle .commandDock > .ico {
+  background: #6b3e3a;
+}
+.battle .commandDock > .ballLocation strong,
+.battle .panel:not(.foreignOffice, .recruitment) h2 {
+  font-family: var(--book);
+}
+.battle .commandDock > .ballLocation strong {
+  font-size: 13px;
+}
+.battle .commandDock .commandPop {
+  background: #292a32;
+}
+.battle .ticker {
+  z-index: 1;
+}
+.battle .panel:not(.foreignOffice, .recruitment) {
+  z-index: 3;
+}
+@media (max-width: 1360px) {
+  .battle .mini {
+    display: none;
+  }
+  .battle .mapTools:has(.modes) .mini {
+    display: block;
+    bottom: 0;
+  }
+}
+@media (max-width: 1080px), (max-height: 610px) {
+  .battle {
+    --map: 134px;
+    --rail: 36px;
+  }
+  .battle .commandDock {
+    max-width: calc(100vw - 370px);
+  }
+  .battle .rail {
+    bottom: 100px;
+  }
+}
+@media (max-height: 520px), (max-width: 800px) {
+  .battle {
+    --rail: 33px;
+    --map: 141px;
+    --top: 46px;
+  }
+  .battle .hud {
+    top: 5px;
+    gap: 3px;
+  }
+  .battle .hud > :is(div, button):not(.viewButtons) {
+    padding-inline: 7px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .battle .hud .day {
+    font-size: 12px;
+  }
+  .battle .hud .treasury small {
+    display: none;
+  }
+  .battle .rail {
+    top: var(--top);
+    bottom: calc(var(--deck-height, 46px) + 14px);
+    overflow-y: auto;
+    padding: 1px;
+    width: calc(var(--rail) + 3px);
+  }
+  .battle .rail button {
+    flex: none;
+  }
+  .battle .tools {
+    top: auto;
+    bottom: calc(var(--deck-height, 46px) + 14px);
+  }
+  .battle .controlMeter {
+    top: 40px;
+  }
+  .battle .mapKeys {
+    display: none;
+  }
+  .battle .mapTools {
+    right: calc(var(--tools) + 2 * var(--gap));
+    bottom: calc(var(--deck-height, 46px) + 14px);
+  }
+  .battle .mapTools .line {
+    width: 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .battle .mapTools:has(.modes) .mini {
+    display: none;
+  }
+  .battle .commandDock {
+    max-width: calc(100vw - 2 * var(--gap));
+  }
+  .battle .fieldOrders button {
+    width: 44px;
+    height: 44px;
+    font-size: 9px;
+  }
+  .battle .fieldOrders .assault {
+    display: none;
+  }
+  .battle:has(.commandDock.hasSelection) .fieldOrders {
+    display: none;
+  }
+  .battle .commandDock:not(.hasSelection) {
+    max-width: min(52vw, calc(100vw - 302px));
+  }
+  .fieldPlayers .playerLedger {
+    max-height: calc(100vh - 244px);
+  }
+  .battle .mapTools .modes {
+    max-height: calc(100dvh - var(--deck-height, 46px) - 100px);
+  }
+}
+@media (max-width: 720px) {
+  .battle .hud .hudNation > span:last-child,
+  .battle .hud .day svg,
+  .battle .hud .roomCode svg {
+    display: none;
+  }
+  .battle .hud > button:first-child > .countryOrb {
+    display: inline-block;
+  }
+  .battle .hud > :is(button, div):not(.viewButtons) {
+    padding-inline: 5px;
+    font-size: 11px;
+  }
+  .battle .hud .viewButtons {
+    position: static;
+  }
+}
+@media (max-width: 600px) {
+  .battle .hud > .troopTotal,
+  .battle .hud > button:first-child,
+  .battle .fieldOrders {
+    display: none;
+  }
+  .battle .commandDock:not(.hasSelection) {
+    max-width: calc(100vw - 2 * var(--gap));
+  }
+  .battle .hud {
+    flex-wrap: nowrap;
+  }
+  .battle .hud > div:not(.viewButtons) {
+    overflow: hidden;
+  }
+  .battle .hud .roomCode {
+    font-size: 10px;
+  }
+  .battle .hud .viewButtons button {
+    width: 30px;
+  }
+}
+@media (max-width: 410px) {
+  .battle .hud > :is(div, button):not(.viewButtons) {
+    font: 700 11px Barlow, sans-serif;
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .battle .hud svg.lucide {
+    width: 13px;
+    height: 13px;
+  }
+}
+@media (max-height: 360px), (max-width: 420px) {
+  .battle .controlMeter {
+    display: none;
+  }
+}
+
+@media (min-width: 801px) and (min-height: 521px) {
+  .battle .mapTools:has(.modes) {
+    z-index: 4;
+  }
+  .battle .mapTools .modes {
+    max-height: calc(100vh - var(--top) - 128px - 2 * var(--rail));
+  }
+  .battle .fieldPlayers .playerLedger {
+    max-height: min(27vh, calc(100vh - 400px));
+  }
+  .battle .commandDock {
+    max-width: min(700px, calc(100vw - 2 * (max(180px, 16vw) + 15px)));
+  }
+}
+@media (min-width: 1361px) {
+  .battle .commandDock {
+    max-width: min(700px, calc(100vw - 664px));
+  }
+}
+@media (max-height: 520px) {
+  .battle .rail button:hover span {
+    display: none;
+  }
+}
+.battle .commandDock > .haltOrder {
+  background: #42536a;
+  font: 700 13px var(--display);
+  text-transform: uppercase;
+  border: 1px solid #201e22;
+}
+@media (max-width: 1120px) {
+  .battle .commandDock > .haltOrder {
+    display: none;
+  }
+}
+@media (max-width: 969px) {
+  .battle .commandDock > :is(.danger, .success, .extraOrders, .ico) {
+    padding-inline: 4px;
+  }
+}

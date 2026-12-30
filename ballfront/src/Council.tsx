@@ -1,4 +1,6 @@
-import { Check, Clock3, UsersRound, X } from 'lucide-react'
+import { useState } from 'react'
+import { CountryOrb } from './CountryOrb'
+import { Check, Clock3, X, ChevronRight, ChevronLeft } from 'lucide-react'
 import { nation } from './atlas'
 import { Flag, Dialog } from './Base'
 import { daysPerSecond, timeline } from './calendar'
@@ -10,20 +12,49 @@ import { send, socket, useStore } from './store'
 import './council.css'
 
 export function Partners({ coop, country, open }: { coop: Coop; country: string; open: () => void }) {
-  const t = tr(useStore((s) => s.lang))
+  const lang = useStore((s) => s.lang)
+  const t = tr(lang)
   const team = coop.players.filter((p) => p.country === country)
+  const [expanded, expand] = useState(true)
   return (
-    <button className="coopButton glass" onClick={open} title={t('Ortak yönetim', 'Co-command')}>
-      <UsersRound size={16} />
-      <span>
-        {team.map((p) => (
-          <b key={p.id} className={p.away ? 'away' : ''}>
-            {p.name}
-          </b>
-        ))}
-      </span>
-      {team.length === 1 && <small>{t('Davet', 'Invite')}</small>}
-    </button>
+    <section className="fieldPlayers" data-open={expanded}>
+      <button
+        className="togglePlayers"
+        aria-label={t('Oyuncular', 'Players')}
+        aria-expanded={expanded}
+        onClick={() => expand(!expanded)}
+      >
+        {expanded ? <ChevronRight /> : <ChevronLeft />}
+      </button>
+      {expanded && (
+        <div className="playerLedger">
+          {coop.players
+            .filter((p) => p.country !== country)
+            .map((p) => (
+              <button
+                key={p.id}
+                onClick={open}
+                className={p.away ? 'away' : ''}
+                title={nation[p.country]?.[lang]}
+              >
+                <CountryOrb id={p.country} size={21} />
+                <b>{p.name}</b>
+              </button>
+            ))}
+        </div>
+      )}
+      <button className="coopButton glass" onClick={open} title={t('Ortak yönetim', 'Co-command')}>
+        <CountryOrb id={country} size={22} />
+        <span>
+          {team.map((p) => (
+            <b key={p.id} className={p.away ? 'away' : ''}>
+              {p.name}
+            </b>
+          ))}
+        </span>
+        {team.length === 1 && <small>{t('Davet', 'Invite')}</small>}
+      </button>
+    </section>
   )
 }
 export function TeamDialog({

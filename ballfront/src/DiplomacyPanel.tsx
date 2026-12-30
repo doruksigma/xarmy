@@ -1,8 +1,15 @@
 import { schedule } from './schedule'
 import { homeland } from './occupation1941'
-import { memo, useState, type ReactNode } from 'react'
+import { memo, useEffect, useState, type ReactNode } from 'react'
 import {
+  Castle,
+  ChevronDown,
   Check,
+  Crown,
+  LandPlot,
+  Search,
+  Bird,
+  Milestone,
   Clock3,
   Coins,
   Flag as Pennant,
@@ -21,6 +28,8 @@ import { allied, atWar, canPass, opponents } from './diplomacy'
 import { label, tr } from './labels'
 import type { Common, Lang } from './panels'
 import { send } from './store'
+import { CountryOrb } from './CountryOrb'
+import './war-office.css'
 
 type Action = Extract<Command, { type: 'diplomacy' }>['action']
 const time = (sec: number, lang: Lang) => Math.max(0, Math.ceil(sec)) + (lang === 'tr' ? ' sn' : 's')
@@ -157,6 +166,7 @@ const ClaimOptions = memo(
 export default function Diplomacy(props: Common & { children?: ReactNode }) {
   const { game: g, country, selected, focus, select, lang } = props,
     t = tr(lang)
+  const [search, setSearch] = useState('')
   const [amount, setAmount] = useState('100')
   const [concede, setConcede] = useState<string>()
   const me = g.countries[country]
@@ -164,9 +174,25 @@ export default function Diplomacy(props: Common & { children?: ReactNode }) {
   const peace = g.settlements.filter((s) => s.winner === country)
   const owner = g.provinces[selected]?.owner
   const target = owner || incoming[0]?.from || opponents(g, country)[0] || country
+  useEffect(() => {
+    setAmount('100')
+    setConcede(undefined)
+  }, [target])
   const own = target === country
   const fallen = g.countries[target].fallen
   const available = countriesFor(g).filter((n) => n.id === target || !g.countries[n.id].fallen)
+  const fold = (value: string) =>
+    value
+      .toLocaleLowerCase(lang)
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .replaceAll('ı', 'i')
+  const query = fold(search.trim())
+  const roster = query
+    ? available.filter((n) => fold(n[lang]).includes(query) || fold(n.id).includes(query))
+    : available
+  const allies = new Set(friends(g, country))
+  const rivals = new Set(opponents(g, country))
   const name = (id: string) => nation[id][lang]
   const flash = (id: string) => {
     const cap = nation[id].capital
@@ -225,6 +251,16 @@ export default function Diplomacy(props: Common & { children?: ReactNode }) {
   )
   const war = atWar(g, country, target),
     ally = allied(g, country, target)
+  const status = own
+    ? t('Ülken', 'Your country')
+    : fallen
+      ? t('Teslim oldu', 'Surrendered')
+      : war
+        ? t('Savaşta', 'At war')
+        : ally
+          ? t('Müttefik', 'Ally')
+          : t('Barışta', 'At peace')
+  const Stamp = own ? Crown : fallen ? Pennant : war ? Swords : ally ? Handshake : Bird
   const pact = g.pacts.some((pair) => pair.includes(country) && pair.includes(target))
   const passage = canPass(g, country, target)
   const blocked = ally || pact || me.master === target || g.countries[target].master === country
@@ -241,201 +277,254 @@ export default function Diplomacy(props: Common & { children?: ReactNode }) {
   const seen = g.units.filter((u) => u.owner === target).length
   const valid = Number.isSafeInteger(+amount) && +amount > 0 && +amount <= Math.min(1000000, me.money)
   const relations = (ids: string[]) => (ids.length ? ids.map(name).join(', ') : '—')
-  const treaty = (action: Treaty) => (
-    <button disabled={pending(action)} onClick={ours(action)}>
-      {pending(action) ? <Clock3 size={15} /> : <Handshake size={15} />}
-      {label(action, lang)}
-    </button>
-  )
+  const treaty = (action: Treaty) => {
+    const Symbol = pending(action)
+      ? Clock3
+      : action === 'nap'
+        ? Shield
+        : action === 'access'
+          ? Milestone
+          : Handshake
+    return (
+      <button className={'treaty-' + action} disabled={pending(action)} onClick={ours(action)}>
+        <Symbol />
+        {label(action, lang)}
+      </button>
+    )
+  }
   return (
-    <div className="stack">
-      <div className="line">
-        <Flag id={target} />
-        <select
-          aria-label={t('Hedef ülke', 'Target country')}
-          value={target}
-          onChange={(e) => flash(e.target.value)}
-          style={{ minWidth: 0, flex: 1 }}
-        >
-          {available.map((n) => (
-            <option value={n.id} key={n.id}>
-              {n[lang]}
-            </option>
-          ))}
-        </select>
-        <button
-          title={t('Başkente git', 'Go to capital')}
-          aria-label={t('Başkente git', 'Go to capital')}
-          onClick={() => focus(capital)}
-        >
-          <MapPin size={16} />
-        </button>
-      </div>
-      {inbox}
-      {g.chronicle && !own && (
-        <small>
-          {t('Diplomatik ilişkiler', 'Diplomatic relations')} ·{' '}
-          {g.chronicle.relations[[country, target].sort().join('/')] ?? 0}
-        </small>
-      )}
-      {g.countries[target].master && (
-        <small>
-          {t('Bağlı olduğu ülke', 'Subject of')} · {name(g.countries[target].master!)}
-        </small>
-      )}
-      {g.chronicle?.administrations?.[target] && (
-        <small>{schedule.find((e) => e.id === g.chronicle?.administrations?.[target])?.[lang]}</small>
-      )}
-      <div className="line">
-        <strong>{g.players[target] || t('Yapay zekâ', 'AI')}</strong>
-        <span className="push gold">
-          {own
-            ? t('Ülken', 'Your country')
-            : fallen
-              ? t('Teslim oldu', 'Surrendered')
-              : war
-                ? t('Savaşta', 'At war')
-                : ally
-                  ? t('Müttefik', 'Ally')
-                  : t('Barışta', 'At peace')}
-        </span>
-      </div>
-      <div className="line note">
-        {capitalName(target)} · {territory.length} {t('bölge', 'regions')}
-      </div>
-      <div className="line note">
-        <Shield size={14} />
-        {own ? t('Kuvvet', 'Strength') : t('Görülen kuvvet', 'Observed strength')}
-        <strong className="push">
-          {own || seen ? (own ? '' : '≈ ') + seen + ' ' + t('birlik', 'units') : t('Bilinmiyor', 'Unknown')}
-        </strong>
-      </div>
-      <small>
-        {t('Müttefikler', 'Allies')} · {relations(friends(g, target))}
-      </small>
-      <small>
-        {t('Düşmanlar', 'Enemies')} · {relations(opponents(g, target))}
-      </small>
-      {g.countries[target].master && (
-        <small>
-          {t('Bağlı olduğu devlet', 'Overlord')} · {name(g.countries[target].master!)}
-        </small>
-      )}
-      {outgoing.map((o) => (
-        <small className="gold" key={o.id}>
-          {agreement(o.treaty, lang)} · {t('Yanıt bekleniyor', 'Awaiting reply')} ·{' '}
-          {time(o.expires - g.elapsed, lang)}
-        </small>
-      ))}
-      {own ? (
-        props.children
-      ) : fallen ? null : war ? (
-        <>
-          {treaty('peace')}
-          {concede === target ? (
-            <div className="stack">
-              <p>
-                {t(
-                  'Teslim olursan ordun dağılır ve ülkenin kaderini rakibin belirler.',
-                  'Surrender disbands your army and lets the enemy decide the fate of your country.',
-                )}
-              </p>
-              <div className="row">
-                <button className="danger" onClick={ours('surrender')}>
-                  {t('Teslimiyeti onayla', 'Confirm surrender')}
-                </button>
-                <button onClick={() => setConcede(undefined)}>{t('Vazgeç', 'Cancel')}</button>
-              </div>
+    <div className="diplomaticDesk">
+      <article className="dossier" key={target}>
+        {inbox}
+        <section className="dossierCover">
+          <CountryOrb id={target} size={76} />
+          <div className="dossierIdentity">
+            <div className="dossierName">
+              <h3>{name(target)}</h3>
+              <ChevronDown />
+              <select
+                aria-label={t('Hedef ülke', 'Target country')}
+                value={target}
+                onChange={(e) => flash(e.target.value)}
+              >
+                {available.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n[lang]}
+                  </option>
+                ))}
+              </select>
             </div>
-          ) : (
-            <button className="danger" onClick={() => setConcede(target)}>
-              <Pennant size={15} />
-              {label('surrender', lang)}
-            </button>
-          )}
-        </>
-      ) : (
-        <>
-          {pact && (
-            <small className="gold">
-              {t('Saldırmazlık anlaşması yürürlükte', 'Non-aggression pact active')}
-            </small>
-          )}
-          {passage && (
-            <small className="gold">{t('Askerî geçiş iznin var', 'Military access granted')}</small>
-          )}
-          {!blocked && (
-            <>
-              {plan ? (
-                <button className="danger" disabled={days > 0} onClick={ours('war')}>
-                  <Swords />
-                  {label('war', lang)}
-                  {days > 0 ? ' · ' + time(days, lang) : ''}
-                </button>
-              ) : (
-                <button onClick={ours('justify')}>
-                  <ScrollText size={16} />
-                  {label('justify', lang)} · {time(config.justify, lang)}
-                </button>
-              )}
-              {!!joint.length && (
-                <button className="danger" onClick={ours('join')}>
-                  <Swords />
-                  {label('join', lang)} · {relations(joint)}
-                </button>
-              )}
-            </>
-          )}
-          {ally
-            ? me.master !== target && <button onClick={ours('leave')}>{label('leave', lang)}</button>
-            : treaty('alliance')}
-          {!pact && treaty('nap')}
-          {!passage && treaty('access')}
-          <div className="row">
-            <input
-              type="number"
-              inputMode="numeric"
-              aria-label={t('Gönderilecek tutar', 'Transfer amount')}
-              value={amount}
-              min={1}
-              max={Math.min(1000000, me.money)}
-              onChange={(e) => setAmount(e.target.value)}
-              style={{ width: 86, minWidth: 0 }}
-            />
+            <strong>
+              <Crown /> {g.players[target] || t('Yapay zekâ', 'AI')}
+            </strong>
             <button
-              disabled={!valid}
-              onClick={() => send({ type: 'diplomacy', action: 'money', target, amount: +amount })}
+              className="capitalLink"
+              onClick={() => focus(capital)}
+              title={t('Başkente git', 'Go to capital')}
+              aria-label={t('Başkente git', 'Go to capital')}
             >
-              <Coins size={15} />
-              {label('money', lang)}
+              <MapPin />
+              {capitalName(target) || title(capital, lang)}
             </button>
           </div>
-          {territory.length > 1 && !!claimable.length && (
-            <div className="row">
-              <select
-                aria-label={t('Talep edilen bölge', 'Claim region')}
-                value={claimable.some((r) => r.id === selected) ? selected : ''}
-                style={{ minWidth: 0, flex: 1 }}
-                onChange={(e) => {
-                  select(+e.target.value)
-                  focus(+e.target.value)
-                }}
-              >
-                <option disabled value="">
-                  {t('Bölge seç', 'Select region')}
-                </option>
-                <ClaimOptions rows={claimable} lang={lang} />
-              </select>
+          <strong className={'waxStamp' + (war ? ' hostile' : ally ? ' friendly' : '')}>
+            <Stamp />
+            {status}
+          </strong>
+        </section>
+        {g.countries[target].master && (
+          <small>
+            {t('Bağlı olduğu ülke', 'Subject of')} · {name(g.countries[target].master!)}
+          </small>
+        )}
+        {g.chronicle?.administrations?.[target] && (
+          <small>{schedule.find((e) => e.id === g.chronicle?.administrations?.[target])?.[lang]}</small>
+        )}
+        <section className="foreignTies">
+          <div className="officeLabel">
+            {t('Diplomatik ilişkiler', 'Diplomatic relations')}
+            {g.chronicle && !own && (
+              <b> · {g.chronicle.relations[[country, target].sort().join('/')] ?? 0}</b>
+            )}
+          </div>
+          <p>
+            <b>{t('Müttefikler', 'Allies')}</b> {relations(friends(g, target))}
+          </p>
+          <p>
+            <b>{t('Düşmanlar', 'Enemies')}</b> {relations(opponents(g, target))}
+          </p>
+        </section>
+        <div className="officeStats">
+          <span>
+            <LandPlot />
+            <b>{territory.length}</b>
+            <small>{t('Bölge', 'Regions')}</small>
+          </span>
+          <span>
+            <Castle />
+            <b>{territory.filter((r) => r.city).length}</b>
+            <small>{t('Şehir', 'Cities')}</small>
+          </span>
+          <span>
+            <Shield />
+            <b>{own || seen ? (own ? '' : '≈ ') + seen : t('Bilinmiyor', 'Unknown')}</b>
+            <small>{own ? t('Kuvvet', 'Strength') : t('Görülen kuvvet', 'Observed strength')}</small>
+          </span>
+        </div>
+        {outgoing.map((o) => (
+          <small className="gold" key={o.id}>
+            {agreement(o.treaty, lang)} · {t('Yanıt bekleniyor', 'Awaiting reply')} ·{' '}
+            {time(o.expires - g.elapsed, lang)}
+          </small>
+        ))}
+        {own ? (
+          <section className="domesticActions">{props.children}</section>
+        ) : fallen ? null : war ? (
+          <>
+            <div className="treatyActions">{treaty('peace')}</div>
+            {concede === target ? (
+              <div className="stack">
+                <p>
+                  {t(
+                    'Teslim olursan ordun dağılır ve ülkenin kaderini rakibin belirler.',
+                    'Surrender disbands your army and lets the enemy decide the fate of your country.',
+                  )}
+                </p>
+                <div className="row">
+                  <button className="danger" onClick={ours('surrender')}>
+                    {t('Teslimiyeti onayla', 'Confirm surrender')}
+                  </button>
+                  <button onClick={() => setConcede(undefined)}>{t('Vazgeç', 'Cancel')}</button>
+                </div>
+              </div>
+            ) : (
+              <button className="danger" onClick={() => setConcede(target)}>
+                <Pennant size={15} />
+                {label('surrender', lang)}
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            {pact && (
+              <small className="gold">
+                {t('Saldırmazlık anlaşması yürürlükte', 'Non-aggression pact active')}
+              </small>
+            )}
+            {passage && (
+              <small className="gold">{t('Askerî geçiş iznin var', 'Military access granted')}</small>
+            )}
+            <section className="treatyActions">
+              {!blocked && (
+                <>
+                  {plan ? (
+                    <button className="danger" disabled={days > 0} onClick={ours('war')}>
+                      <Swords />
+                      {label('war', lang)}
+                      {days > 0 ? ' · ' + time(days, lang) : ''}
+                    </button>
+                  ) : (
+                    <button className="prepareWar" onClick={ours('justify')}>
+                      <ScrollText size={16} />
+                      {label('justify', lang)} · {time(config.justify, lang)}
+                    </button>
+                  )}
+                  {!!joint.length && (
+                    <button className="danger" onClick={ours('join')}>
+                      <Swords />
+                      {label('join', lang)} · {relations(joint)}
+                    </button>
+                  )}
+                </>
+              )}
+              {ally
+                ? me.master !== target && <button onClick={ours('leave')}>{label('leave', lang)}</button>
+                : treaty('alliance')}
+              {!pact && treaty('nap')}
+              {!passage && treaty('access')}
+            </section>
+            <div className="row treatyExchange">
+              <input
+                type="number"
+                inputMode="numeric"
+                aria-label={t('Gönderilecek tutar', 'Transfer amount')}
+                value={amount}
+                min={1}
+                max={Math.min(1000000, me.money)}
+                onChange={(e) => setAmount(e.target.value)}
+                style={{ width: 86, minWidth: 0 }}
+              />
               <button
-                disabled={pending('demand') || !claimable.some((r) => r.id === selected)}
-                onClick={() => send({ type: 'diplomacy', action: 'demand', target, region: selected })}
+                disabled={!valid}
+                onClick={() => send({ type: 'diplomacy', action: 'money', target, amount: +amount })}
               >
-                {label('demand', lang)}
+                <Coins size={15} />
+                {label('money', lang)}
               </button>
             </div>
-          )}
-        </>
-      )}
+            {territory.length > 1 && !!claimable.length && (
+              <div className="row treatyExchange">
+                <select
+                  aria-label={t('Talep edilen bölge', 'Claim region')}
+                  value={claimable.some((r) => r.id === selected) ? selected : ''}
+                  style={{ minWidth: 0, flex: 1 }}
+                  onChange={(e) => {
+                    select(+e.target.value)
+                    focus(+e.target.value)
+                  }}
+                >
+                  <option disabled value="">
+                    {t('Bölge seç', 'Select region')}
+                  </option>
+                  <ClaimOptions rows={claimable} lang={lang} />
+                </select>
+                <button
+                  disabled={pending('demand') || !claimable.some((r) => r.id === selected)}
+                  onClick={() => send({ type: 'diplomacy', action: 'demand', target, region: selected })}
+                >
+                  <Pennant />
+                  {label('demand', lang)}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </article>
+      <section className="foreignRoster">
+        <label>
+          <Search />
+          <input
+            type="search"
+            aria-label={t('Ülke ara', 'Find a nation')}
+            placeholder={t('Ülke ara…', 'Find a nation…')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+        <div className="dispatchList">
+          {!roster.length && <p>{t('Ülke bulunamadı.', 'No nations found.')}</p>}
+          {roster.map((n) => {
+            const fighting = rivals.has(n.id)
+            const partner = allies.has(n.id)
+            const Icon = n.id === country ? Crown : fighting ? Swords : partner ? Handshake : Bird
+            const relation =
+              n.id === country
+                ? t('Ülken', 'Your country')
+                : fighting
+                  ? t('Savaşta', 'At war')
+                  : partner
+                    ? t('Müttefik', 'Ally')
+                    : t('Barışta', 'At peace')
+            return (
+              <button key={n.id} aria-pressed={target === n.id} onClick={() => flash(n.id)}>
+                <CountryOrb id={n.id} size={25} />
+                {n[lang]}
+                <Icon aria-label={relation} className={fighting ? 'hostile' : partner ? 'friendly' : ''} />
+              </button>
+            )
+          })}
+        </div>
+      </section>
     </div>
   )
 }
