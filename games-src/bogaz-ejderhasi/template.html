@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Boğaz Ejderhası · İstanbul</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;overflow:hidden;background:#0a0e18;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#f7f1e3;user-select:none;-webkit-user-select:none}
+  canvas{display:block;width:100%;height:100%;cursor:crosshair}
+
+  /* Subtle cinematic lens vignette */
+  #vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 56%,rgba(5,8,16,.46) 100%);z-index:2}
+
+  /* Live cinematic intro overlay: title cleanly at top, button at bottom, dragon 100% unobstructed in center! */
+  #intro{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:5.5vh 24px 5.5vh;background:linear-gradient(180deg,rgba(8,10,18,.58) 0%,rgba(8,10,18,.0) 28%,rgba(8,10,18,.0) 68%,rgba(8,10,18,.74) 100%);transition:opacity .7s ease,visibility .7s ease}
+  #intro.hidden{opacity:0;visibility:hidden;pointer-events:none}
+  .introTop,.introBottom{display:flex;flex-direction:column;align-items:center}
+  .eyebrow{letter-spacing:.42em;font-size:11px;text-transform:uppercase;color:#f2c97d;opacity:.95;margin-bottom:6px;text-shadow:0 2px 12px rgba(0,0,0,.85)}
+  .title{font-family:'Palatino Linotype','Book Antiqua',Georgia,serif;font-size:clamp(32px,5.2vw,60px);font-weight:700;letter-spacing:.1em;text-align:center;background:linear-gradient(180deg,#fff7e2 0%,#f4c773 56%,#d8853a 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 6px 24px rgba(0,0,0,.85));margin-bottom:6px}
+  .subtitle{max-width:560px;text-align:center;font-size:14px;line-height:1.5;color:rgba(247,241,227,.9);text-shadow:0 2px 10px rgba(0,0,0,.9);margin-bottom:18px}
+  #startBtn{appearance:none;border:1px solid rgba(246,204,122,.65);background:linear-gradient(180deg,rgba(230,152,58,.92) 0%,rgba(176,86,28,.95) 100%);color:#fff9ec;font-size:15px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;padding:15px 40px;border-radius:999px;cursor:pointer;box-shadow:0 10px 34px rgba(0,0,0,.55),0 0 32px rgba(240,148,54,.35);transition:transform .18s ease,box-shadow .18s ease,filter .18s ease}
+  #startBtn:hover{transform:translateY(-2px) scale(1.03);filter:brightness(1.08);box-shadow:0 14px 42px rgba(0,0,0,.6),0 0 42px rgba(255,174,72,.55)}
+  .introKeys{display:flex;flex-wrap:wrap;justify-content:center;gap:14px 20px;margin-top:22px;font-size:12px;color:rgba(247,241,227,.75);text-shadow:0 1px 6px rgba(0,0,0,.9)}
+  .introKeys kbd{display:inline-block;padding:2px 7px;border-radius:5px;border:1px solid rgba(255,224,166,.35);background:rgba(16,20,32,.62);color:#ffd78a;font-family:inherit;font-size:11px;font-weight:600;margin-right:5px}
+
+  /* Minimalist luxury in-flight HUD */
+  #hud{position:fixed;inset:0;z-index:10;pointer-events:none;opacity:0;transition:opacity .65s ease}
+  #hud.visible{opacity:1}
+
+  .topBar{position:absolute;top:18px;left:22px;right:22px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .locCard{background:rgba(10,14,24,.46);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.24);border-radius:14px;padding:10px 16px;min-width:210px}
+  .locLabel{font-size:10px;letter-spacing:.26em;text-transform:uppercase;color:#ebb967;margin-bottom:2px}
+  #district{font-family:'Palatino Linotype',Georgia,serif;font-size:18px;font-weight:700;letter-spacing:.03em;color:#fff7e6}
+
+  .compassBox{display:flex;align-items:center;gap:11px;background:rgba(10,14,24,.46);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.24);border-radius:999px;padding:8px 18px}
+  .arrowWrap{width:26px;height:26px;border-radius:50%;border:1px solid rgba(255,212,126,.45);display:flex;align-items:center;justify-content:center;background:rgba(255,196,92,.10)}
+  #compassArrow{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:11px solid #ffd272;transform-origin:center 7px;transition:transform .08s linear}
+  .compassText{display:flex;flex-direction:column}
+  .compassMeta{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:#ebb967}
+  #compassTarget{font-size:13px;font-weight:600;color:#fff6e2}
+  .beaconPill{font-size:12px;font-weight:700;color:#ffda85;padding-left:10px;border-left:1px solid rgba(255,220,150,.22)}
+
+  .actionBtns{display:flex;gap:8px;pointer-events:auto}
+  .pillBtn{appearance:none;background:rgba(10,14,24,.50);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.28);color:#f7ecd5;font-size:12px;font-weight:600;padding:8px 13px;border-radius:999px;cursor:pointer;transition:background .16s,border-color .16s}
+  .pillBtn:hover{background:rgba(235,164,68,.26);border-color:rgba(255,216,136,.65)}
+
+  /* Bottom flight telemetry */
+  .bottomBar{position:absolute;bottom:18px;left:22px;right:22px;display:flex;align-items:flex-end;justify-content:space-between;gap:14px}
+  .gauges{display:flex;gap:10px}
+  .gauge{background:rgba(10,14,24,.48);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.22);border-radius:12px;padding:9px 14px;min-width:96px}
+  .gLbl{font-size:9px;letter-spacing:.24em;text-transform:uppercase;color:rgba(242,201,125,.8);margin-bottom:3px}
+  .gVal{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;color:#fff8ea}
+  .stamWrap{width:136px}
+  .stamTrack{height:7px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden;margin-top:8px}
+  #stamBar{width:100%;height:100%;transform-origin:left center;background:linear-gradient(90deg,#e0702a 0%,#ffd36b 100%);border-radius:999px}
+
+  .hintStrip{background:rgba(10,14,24,.44);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,224,166,.16);border-radius:999px;padding:7px 15px;font-size:11px;color:rgba(247,241,227,.8);display:flex;flex-wrap:wrap;gap:12px}
+  .hintStrip b{color:#ffd580;font-weight:600}
+
+  /* Poetic landmark / stunt toast */
+  #toast{position:fixed;top:20%;left:50%;transform:translate(-50%,-10px);z-index:15;pointer-events:none;text-align:center;opacity:0;transition:opacity .45s ease,transform .45s ease}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+  #toastTitle{font-family:'Palatino Linotype',Georgia,serif;font-size:clamp(20px,3vw,32px);font-weight:700;letter-spacing:.14em;color:#fff5dc;text-shadow:0 4px 24px rgba(0,0,0,.85),0 0 24px rgba(255,168,54,.55)}
+  #toastSub{margin-top:5px;font-size:13px;letter-spacing:.16em;text-transform:uppercase;color:#f4ca78;text-shadow:0 2px 12px rgba(0,0,0,.9)}
+
+  @media (max-width:780px){
+    .hintStrip,.compassBox .beaconPill{display:none}
+    .topBar{flex-wrap:wrap}
+  }
+</style>
+</head>
+<body>
+<div id="vignette"></div>
+
+<div id="intro">
+  <div class="introTop">
+    <div class="eyebrow">İSTANBUL · BOĞAZİÇİ</div>
+    <h1 class="title">BOĞAZ EJDERHASI</h1>
+  </div>
+  <div class="introBottom">
+    <p class="subtitle">Altın saatte Boğaz dalgalarını yalayıp geç, 15 Temmuz Köprüsü’nün altından süzül, hacimsel bulutları delip İstanbul’un 7 antik meşalesini ejderha ateşinle yak.</p>
+    <button id="startBtn">Uçuşa Başla</button>
+    <div class="introKeys">
+      <span><kbd>Fare / WASD / Oklar</kbd>Yön &amp; Eğim</span>
+      <span><kbd>Space</kbd>Kanat Çırp</span>
+      <span><kbd>Shift</kbd>Dalış</span>
+      <span><kbd>Sol Tık / F</kbd>Ejderha Ateşi</span>
+      <span><kbd>E</kbd>Kükre</span>
+      <span><kbd>Sağ Sürükle</kbd>Kamerayı Döndür</span>
+      <span><kbd>T</kbd>Saat Değiştir</span>
+    </div>
+  </div>
+</div>
+
+<div id="hud">
+  <div class="topBar">
+    <div class="locCard">
+      <div class="locLabel">BÖLGE</div>
+      <div id="district">İstanbul Boğazı</div>
+    </div>
+
+    <div class="compassBox">
+      <div class="arrowWrap"><div id="compassArrow"></div></div>
+      <div class="compassText">
+        <span class="compassMeta">SIRADAKİ MEŞALE</span>
+        <span id="compassTarget">Kız Kulesi</span>
+      </div>
+      <div class="beaconPill">🔥 <span id="beaconCount">0 / 7</span></div>
+    </div>
+
+    <div class="actionBtns">
+      <button id="timeBtn" class="pillBtn">Gün Batımı</button>
+      <button id="camBtn" class="pillBtn">Kamera: Sinematik</button>
+      <button id="muteBtn" class="pillBtn">Ses: Açık</button>
+    </div>
+  </div>
+
+  <div class="bottomBar">
+    <div class="gauges">
+      <div class="gauge">
+        <div class="gLbl">İRTİFA</div>
+        <div id="altVal" class="gVal">145 m</div>
+      </div>
+      <div class="gauge">
+        <div class="gLbl">HIZ</div>
+        <div id="spdVal" class="gVal">230 km/s</div>
+      </div>
+      <div class="gauge stamWrap">
+        <div class="gLbl">KANAT GÜCÜ</div>
+        <div class="stamTrack"><div id="stamBar"></div></div>
+      </div>
+    </div>
+    <div class="hintStrip">
+      <span><b>Space</b> Kanat Çırp</span>
+      <span><b>Shift</b> Dalış</span>
+      <span><b>Sol Tık / F</b> Ateş</span>
+      <span><b>E</b> Kükre</span>
+      <span><b>B</b> Fren</span>
+      <span><b>T</b> Saat</span>
+      <span><b>V</b> Kamera</span>
+      <span><b>H</b> Gizle</span>
+    </div>
+  </div>
+</div>
+
+<div id="toast">
+  <div id="toastTitle"></div>
+  <div id="toastSub"></div>
+</div>
+
+<script>/*__BUNDLE__*/</script>
+</body>
+</html>
