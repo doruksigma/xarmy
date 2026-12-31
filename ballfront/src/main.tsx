@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { createRoot } from 'react-dom/client'
 import { useEffect, useRef } from 'react'
 import { probeGraphics, useGraphicsStatus } from './graphics'
@@ -19,7 +20,9 @@ document.addEventListener('click', (e) => {
   if ((e.target as Element)?.closest('button')) click()
 })
 function App() {
-  const { lang, session, toast, paused, volume: level } = useStore()
+  const { lang, session, toast, paused, volume: level } = useStore(
+    useShallow(({ lang, session, toast, paused, volume }) => ({ lang, session, toast, paused, volume })),
+  )
   const status = useGraphicsStatus()
   const t = tr(lang)
   const room = session?.room.code

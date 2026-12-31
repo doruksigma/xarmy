@@ -16,9 +16,7 @@ import { mountGraphics, useGraphicsStatus } from './graphics'
 import { regions } from './atlas'
 import type { Point, SceneProps } from './contract'
 import type { Pocket } from './encirclement'
-import { reachable } from './ground-routes'
-import { isLand } from './scene/spacing'
-import { Board, closestEdge, frontiers, nearestBorder } from './scene/board'
+import { Board, closestEdge, selectedFrontiers, nearestBorder, type Frontier } from './scene/board'
 import { bindControls, cameraTick, GROUND, locate, unproject, viewState } from './scene/camera'
 import { Parade } from './scene/hero'
 import { Landmarks } from './scene/landmarks'
@@ -133,7 +131,7 @@ function Atlas({
   hover,
 }: {
   props: MapProps
-  frontier: ReturnType<typeof frontiers>
+  frontier: Frontier[]
   hover?: number
 }) {
   const surface = useSurface(props.quality, false)
@@ -185,23 +183,11 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
     moveWalkerTo(walker, props.focus.x, props.focus.y)
   }, [walking, walker, props.focus])
 
-  const frontier = useMemo(() => {
-    if (!g || !props.unitIds?.length || props.pickingRegion) return []
-    const selected = new Set(props.unitIds)
-    const origins = new Set(
-      g.units
-        .filter((u) => u.owner === props.country && selected.has(u.id) && isLand(u))
-        .map((u) => u.region),
-    )
-    if (!origins.size) return []
-    const eligible = new Set<number>()
-    for (const origin of origins) {
-      const area = reachable(g, props.country, origin)
-      for (const id of area) origins.delete(id)
-      for (const id of area) if (g.provinces[id].owner === props.country) eligible.add(id)
-    }
-    return frontiers(props, eligible)
-  }, [g, props.country, props.unitIds, props.pickingRegion])
+  const resolveFront = useMemo(selectedFrontiers, [])
+  const frontier = useMemo(
+    () => resolveFront(props),
+    [resolveFront, g, props.country, props.unitIds, props.pickingRegion],
+  )
 
   const [hover, setHover] = useState<number>()
   const hits = useRef<Hit[]>([])
@@ -380,9 +366,15 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
       view.x = view.tx = walker.pose.x
       view.y = view.ty = walker.pose.y
       view.zoom = effectiveZoom(follow, size.height)
-      if (props.onCamera && clock.elapsedTime - view.reported > 0.12) {
+      if (
+        props.onCamera &&
+        clock.elapsedTime - view.reported > 0.12 &&
+        Math.abs(view.x - view.lastX) + Math.abs(view.y - view.lastY) > 0.01
+      ) {
         props.onCamera({ x: walker.pose.x, y: walker.pose.y })
         view.reported = clock.elapsedTime
+        view.lastX = view.x
+        view.lastY = view.y
       }
     } else {
       cameraTick(view, props, camera as OrthographicCamera, size.width, size.height, clock.elapsedTime, stepDt)

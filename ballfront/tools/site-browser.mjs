@@ -10,6 +10,7 @@ const browser = await chromium.launch({
   args: ['--enable-unsafe-swiftshader', '--disable-dev-shm-usage'],
 })
 const errors = []
+const dispatch = process.env.BF_DISPATCH === '1'
 const world = process.env.BF_WORLD === '1'
 const api = new URL(world ? '/api/ballfront?theatre=world' : '/api/ballfront', site).href
 const password = 'private-playtest'
@@ -21,7 +22,7 @@ async function session(touch) {
     hasTouch: touch,
     reducedMotion: 'reduce',
   })
-  page.setDefaultTimeout(60000)
+  page.setDefaultTimeout(90000)
   page.on('pageerror', (error) => errors.push(error.message))
   // Observe every poll, including those between UI actions. Reconstruct
   // province ownership from the same baseline that the iframe received.
@@ -39,7 +40,11 @@ async function session(touch) {
     updates = updates
       .then(async () => {
         const { reply, err } = await body
-        if (err) throw err
+        if (err) {
+          // A queued order may intentionally cancel a slow passive poll.
+          if (r.request().postDataJSON().op === 'sync' && r.request().failure()?.errorText === 'net::ERR_ABORTED') return
+          throw err
+        }
         if (!reply.revision) return
         const prev = seats.get(r.request().postDataJSON().revision)
         if (reply.patch) {
@@ -78,7 +83,7 @@ async function session(touch) {
       act?.(),
     ])
     const reply = await response.json()
-    if (op === 'sync') {
+    if (op === 'sync' || op === 'cmd') {
       await updates
       assert.ok(seats.has(reply.revision), 'missed reply ' + errors.join('; '))
       reply.owners = seats.get(reply.revision)
@@ -101,12 +106,12 @@ async function session(touch) {
     }
     await frame.locator('[type=password]').fill(password)
     await button('Ülkeni seç')
-    if (code) await click(frame.locator('.nations button').filter({ hasText: 'Bulgaristan' }))
+    if (code) await click(frame.locator('.nations button').filter({ hasText: dispatch ? 'Almanya' : 'Bulgaristan' }))
     const { room, country } = await request('join', () => button('Sefere Başla'))
     assert(room.private && room.locked)
     assert.match(room.code, /^[A-F0-9]{6}$/)
     if (code) assert.equal(room.code, code)
-    assert.equal(country, code ? 'bulgaria' : 'turkey')
+    assert.equal(country, code ? (dispatch ? 'germany' : 'bulgaria') : 'turkey')
     assert.equal(room.count, code ? 2 : 1)
     await frame.locator('.hud').waitFor()
     assert.equal(await frame.locator('.roomCode').textContent(), room.code)
@@ -131,12 +136,51 @@ function owner(game, region) {
   return row?.owner ?? game.groups.find(([, ids]) => ids.includes(region))?.[0].owner
 }
 try {
-  const host = await session(false)
-  const guest = await session(true)
+  const [host, guest] = await Promise.all([session(false), session(true)])
+  console.log('Desktop and touch browsers ready')
   const code = await host.join()
+  console.log('First seat connected')
   await guest.join(code)
   console.log('Two browser contexts joined one locked Next room via the site iframe')
 
+  if (dispatch) {
+    const decision = guest.frame.locator('.dispatchAlert button').filter({ hasText: 'Karar bekleniyor' })
+    await decision.waitFor()
+    console.log('Rhineland decision received')
+    for (const { frame } of [guest, host]) {
+      await frame.locator('.battle.following canvas[tabindex="0"]').first().waitFor()
+      assert.equal(await frame.locator('.walkBar, .walkBearing, .walkPlace, .walkHint').count(), 0)
+    }
+    assert.match(await decision.innerText(), /Ren Bölgesi/)
+    assert(await decision.evaluate((button) => {
+      const box = button.getBoundingClientRect()
+      const hud = document.querySelector('.hud').getBoundingClientRect()
+      return box.top >= hud.bottom && [0.1, 0.5, 0.9].every((offset) =>
+        button.contains(document.elementFromPoint(box.left + offset * box.width, box.top + box.height / 2)))
+    }), 'decision must be unobstructed')
+    if (process.env.BF_HISTORY_SHOT) await guest.page.screenshot({ path: process.env.BF_HISTORY_SHOT })
+    await decision.tap()
+    const answer = guest.frame.locator('.gazette .historyYes')
+    const other = host.frame.locator('.dispatchAlert').filter({ hasText: 'Ren Bölgesi' })
+    const [response, visible] = await Promise.all([
+      guest.request('cmd', () => answer.tap()),
+      other.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+      }),
+    ])
+    assert(visible)
+    assert.equal(response.ok, 'history')
+    assert.equal((response.game ?? response.patch.state).chronicle.outcomes.rhineland.result, 'accepted')
+    assert(host.patches() && guest.patches())
+    assert.deepEqual(errors, [])
+    console.log('Touch decision, desktop dispatch and both online projections passed')
+  } else await transfer(host, guest, code)
+} finally {
+  await browser.close()
+}
+
+async function transfer(host, guest, code) {
   await host.button('Diplomasi')
   await host.target.selectOption('bulgaria')
   const city = host.claims.locator('option').filter({ hasText: /^Burgaz$/ })
@@ -145,11 +189,11 @@ try {
   await host.claims.selectOption(String(id))
   const offer = await host.request('cmd', () => host.button('Toprak talep et'))
   assert.equal(offer.ok, 'diplomacy')
-  assert(offer.game.offers.some((o) => o.from === 'turkey' && o.to === 'bulgaria' && o.region === id))
+  assert((offer.game ?? offer.patch.state).offers.some((o) => o.from === 'turkey' && o.to === 'bulgaria' && o.region === id))
   await guest.button('Diplomasi')
   await guest.target.selectOption('turkey')
   const changed = await guest.request('cmd', () => guest.button('Kabul et'))
-  assert.equal(owner(changed.game, id), 'turkey')
+  assert.equal(changed.owners.get(id), 'turkey')
   await guest.claims.locator('option[value="' + id + '"]').waitFor({ state: 'attached' })
   const sync = await host.request('sync')
   assert.equal(sync.owners.get(id), 'turkey')
@@ -221,6 +265,4 @@ try {
   await guest.leave()
   assert.deepEqual(errors, [])
   console.log('Reload restored the same seat and territory, both sessions left cleanly')
-} finally {
-  await browser.close()
 }

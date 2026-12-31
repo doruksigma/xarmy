@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PerspectiveCamera, Vector2 } from 'three'
+import { PerspectiveCamera, Vector2, Vector3 } from 'three'
 import { nation, regions, width, world } from '../atlas'
 import { GROUND, viewState } from './camera'
 import {
@@ -12,6 +12,7 @@ import {
   moveWalkerTo,
   newWalk,
   panWalker,
+  projectPerspective,
   projectWorld,
   stepWalker,
   walkPoint,
@@ -378,4 +379,26 @@ test('the ground stays pickable through maximum zoom out, including when the cam
   camera.rotation.set(0.2, 0, 0)
   camera.updateMatrixWorld()
   assert.equal(walkPoint(camera, new Vector2(0, 0)), undefined)
+})
+
+test('batched screen positions reuse one camera transform and match Three projection', () => {
+  const v = { ...viewState(), sw: 1000, sh: 550 }
+  const cam = new PerspectiveCamera(50, v.sw / v.sh, 0.1, 80)
+  cam.position.set(20, 32, 24)
+  cam.zoom = 1.3
+  cam.lookAt(12, 0, 10)
+  cam.updateProjectionMatrix()
+  cam.updateMatrixWorld()
+  const target = { x: 0, y: 0 }
+  cam.updateWorldMatrix = () => assert.fail('camera matrix changed during projection')
+  for (const p of [new Vector3(10, 0, 7), new Vector3(13, 1.2, 8)]) {
+    const expected = p.clone().project(cam)
+    const depth = -p.clone().applyMatrix4(cam.matrixWorldInverse).z
+    const scale = projectPerspective(p.x, p.z, p.y, v, cam, target)
+    assert.ok(Math.abs(target.x - (expected.x + 1) * v.sw * 0.5) < 1e-6)
+    assert.ok(Math.abs(target.y - (1 - expected.y) * v.sh * 0.5) < 1e-6)
+    assert.ok(Math.abs(scale - (v.sh * cam.zoom) / (2 * depth * Math.tan((cam.fov * Math.PI) / 360))) < 1e-6)
+  }
+  assert.equal(projectPerspective(20, 24, 50, v, cam, target), 0)
+  assert.deepEqual(target, { x: -9999, y: -9999 })
 })

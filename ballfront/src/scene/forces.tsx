@@ -143,6 +143,15 @@ function Miniature({
   // Pitch the face toward the lens about the centre of the ball, not
   // the ground. The projected pick radius stays aligned as zoom changes.
   const pitch = face && !walking ? Math.min(0.9, Math.max(0, view.pitch - 0.12)) : 0
+  // Model is memoized. Keep these props stable across network snapshots
+  // instead of reconciling every child mesh each time elapsed changes.
+  const transform = useMemo(
+    () => ({
+      rotation: [-pitch, 0, 0] as [number, number, number],
+      position: [0, 0.43 * (1 - Math.cos(pitch)), 0.43 * Math.sin(pitch)] as [number, number, number],
+    }),
+    [pitch],
+  )
   const firing = g.elapsed - pose.attack < 0.36,
     damaged = g.elapsed - pose.hit < 0.26
   useFrame(({ camera }, dt) => {
@@ -162,8 +171,7 @@ function Miniature({
   return (
     <group ref={ref}>
       <Model
-        rotation={[-pitch, 0, 0]}
-        position={[0, 0.43 * (1 - Math.cos(pitch)), 0.43 * Math.sin(pitch)]}
+        {...transform}
         country={e.owner}
         kind={kind}
         detail={high ? 'high' : 'low'}

@@ -9,19 +9,15 @@ import {
   Footprints,
   Gamepad2,
   Map as MapIcon,
-  Navigation2,
   Rabbit,
   RotateCcw,
   RotateCw,
   User,
 } from 'lucide-react'
-import { nation, regions } from './atlas'
 import type { Lang } from './panels'
 import { tr } from './labels'
 import { resetOnInterrupt } from './scene/camera'
 import { jump, type Walk } from './scene/walk'
-import { groundRegion } from './scene/walkground'
-import type { Game } from './contract'
 import './walk.css'
 
 export function WalkButton({ lang, walking, toggle }: { lang: Lang; walking: boolean; toggle: () => void }) {
@@ -49,29 +45,6 @@ export function WalkButton({ lang, walking, toggle }: { lang: Lang; walking: boo
       <span>{label}</span>
       <kbd>M</kbd>
     </button>
-  )
-}
-
-function Bearing({ walk }: { walk: Walk }) {
-  const text = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    let previous = -1
-    const update = () => {
-      const angle = ((Math.round((-walk.azimuth * 180) / Math.PI) % 360) + 360) % 360
-      if (!text.current || previous === angle) return
-      previous = angle
-      text.current.textContent = String(angle).padStart(3, '0') + '°'
-      text.current.parentElement?.style.setProperty('--north', -angle + 'deg')
-    }
-    update()
-    const timer = window.setInterval(update, 85)
-    return () => window.clearInterval(timer)
-  }, [walk])
-  return (
-    <span className="heading">
-      <Navigation2 />
-      <span className="walkBearing" ref={text} />
-    </span>
   )
 }
 
@@ -265,17 +238,12 @@ type Controls = {
   map: boolean
   walk: Walk
   lang: Lang
-  game: Game
   showAvatar: boolean
   onToggleAvatar: () => void
 }
-export function WalkControls({ map, walk, lang, game, showAvatar, onToggleAvatar }: Controls) {
+export function WalkControls({ map, walk, lang, showAvatar, onToggleAvatar }: Controls) {
   const t = tr(lang)
   const [padOpen, setPadOpen] = useState(false)
-  const id = map ? undefined : groundRegion(walk.pose)
-  const water = id !== undefined && regions[id].terrain === 'sea'
-  const owner = id !== undefined && nation[game.provinces[id].owner]
-  const place = id !== undefined && (regions[id].city || regions[id].province)
   return (
     <section
       className={map ? 'walkControls mapWalk' : 'walkControls'}
@@ -283,18 +251,11 @@ export function WalkControls({ map, walk, lang, game, showAvatar, onToggleAvatar
     >
       {!map && (
         <>
-          <div className="walkBar">
-            <Bearing walk={walk} />
-            {water && <span className="walkPlace">{t('Deniz', 'Sea')}</span>}
-            {!water && owner && (
-              <span className="walkPlace">
-                {place && place !== owner[lang] ? place + ' · ' : ''}
-                {owner[lang]}
-              </span>
-            )}
+          <div className="walkSwitches">
             <button
               type="button"
               className={'walkToggle' + (showAvatar ? ' active' : '')}
+              aria-label={t('Karakteri göster', 'Show avatar')}
               aria-pressed={showAvatar}
               title={
                 showAvatar
@@ -307,11 +268,11 @@ export function WalkControls({ map, walk, lang, game, showAvatar, onToggleAvatar
               }}
             >
               {showAvatar ? <User /> : <Eye />}
-              <span>{showAvatar ? t('Karakter', 'Avatar') : t('Serbest 3D', 'Free 3D')}</span>
             </button>
             <button
               type="button"
               className={'walkToggle walkPadToggle' + (padOpen ? ' active' : '')}
+              aria-label={t('Yön tuşlarını göster', 'Show navigation pad')}
               aria-pressed={padOpen}
               title={t('Ekrandaki 3D yön tuşlarını aç/kapat', 'Toggle on-screen 3D navigation pad')}
               onClick={(e) => {
@@ -320,15 +281,7 @@ export function WalkControls({ map, walk, lang, game, showAvatar, onToggleAvatar
               }}
             >
               <Gamepad2 />
-              <span>{t('Yön', 'Pad')}</span>
             </button>
-          </div>
-          <div className="walkHint" aria-hidden="true">
-            <span>{t('Sağ tıkla yürü', 'Right-click to walk')}</span>
-            <i>·</i>
-            <span>{t('Sağ tuşla döndür', 'Right-drag to orbit')}</span>
-            <i>·</i>
-            <span>{t('WASD · Shift ile koş', 'WASD · Shift to run')}</span>
           </div>
           {padOpen && (
             <div

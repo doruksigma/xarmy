@@ -110,3 +110,25 @@ test('landmark batches restore the correct colours and transforms after turning 
   assert.equal(mesh.instanceMatrix.array[14], -10)
   assert.equal(mesh.instanceColor!.getX(0), 0)
 })
+
+test('offscreen capture and visible recolouring leave GPU indices untouched', () => {
+  const lines = ribbons()
+  const clip = boardVisibility([], [ribbons()], [lines, ribbons()])
+  const camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 35)
+  clip(camera, 24)
+  const version = lines.index!.version
+  const ink = lines.getAttribute('ink')
+  for (let i = 12; i < 16; i++) ink.setW(i, 0.62)
+  ink.needsUpdate = true
+  clip(camera, 24)
+  assert.equal(lines.index!.version, version)
+  for (let i = 8; i < 12; i++) ink.setXYZW(i, 1, 0, 0, 4.1)
+  ink.needsUpdate = true
+  clip(camera, 24)
+  assert.equal(lines.index!.version, version)
+  for (let i = 4; i < 8; i++) ink.setW(i, 2.5)
+  ink.needsUpdate = true
+  clip(camera, 24)
+  assert.equal(lines.index!.version, version + 1)
+  assert.equal(lines.index!.array[0], 4)
+})

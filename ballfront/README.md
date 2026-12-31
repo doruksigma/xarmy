@@ -56,6 +56,7 @@ Karttaki madalya, orduya bağlı askerlerin seviyesini, moralini, ikmalini ve al
 
 1936 seferi seçtiğin ülkenin başkentinde açılır. Özel operasyonlar kendi hedef bölgelerinde başlar.
 
+- Tarihsel karar ve haberler tarihin altında görünür. Karar kartına basarak oylamayı, tarihe basarak olay günlüğünü açabilirsin. Karakteri ve ek yön tuşlarını sol üstteki simgelerden açıp kapatabilirsin.
 - **Sağ tık** beyaz karakteri işaretlediğin yere yürütür. İki görünümde de yeni sağ tık hedefi değiştirir. WASD, oklar veya hareket kolu yürüyüşü devralır. Karakter sınırları ve denizleri geçebilir. Hareketi görüş alanını veya birlik emirlerini değiştirmez.
 - **M** ile 3D ve taktik görünüm arasında geç. 3D görünümde sağ tuşla sürükleyerek kamerayı döndür, sol tuşla sürükleyerek haritada gezin. **Shift** ile koş, **boşluk** ile zıpla.
 - Taktik haritayı sağ fare tuşuyla veya tek parmakla sürükle. Tekerlekle veya iki parmakla yakınlaştır. Kamerayı **Q/E** ile ya da iki parmağını döndürerek çevir.
@@ -121,7 +122,7 @@ Avrupa istemcisi `/ballfront/index.html` ve `/api/ballfront`, Dünya istemcisi `
 
 Harita geometrisi modül düzeyinde önbelleklendiği için `tools/world-runtime.mjs` sunucu derlemesinden önce aynı kuralları Dünya atlasıyla ayrı modül ağacında hazırlar. `.world-runtime/` otomatik üretilir. Kaynakları `src/` ve `server/` içinde düzenle. `build:site` her iki harita için ayrı istemci ve Worker çıkarır.
 
-Next sunucusu aynı odada 8 milisaniye içinde gelen durum sorgularını tek işlemde hesaplar. Emirleri ayrı işler. Rota denetiminin son durumunu odanın özel kaydıyla saklar. Arazi ve liman değişikliklerini kontrol eder, her sorguda sakin cephelerin rotalarını yeniden çizmez. Değişmeyen kara geçişlerinin geometrisini iki sınırlı önbellekte tutar.
+Next sunucusu her oda için eşzamanlı emir ve durum sorgularını geliş sırasıyla, en çok 30 istek içeren gruplar halinde işler. Boş bir odada ilk grubun toplanması için 20 ms bekler. Koltuk ve ülke değişikliklerini ayrı işlemlerde tutar. İstemci geçerli oda sürümü varsa emirlerden sonra da yalnızca değişiklikleri alır. Bekleyen bir emir, takılan bir durum sorgusunu 180 ms sonra kesebilir. Rota denetiminin son durumunu odanın özel kaydıyla saklar. Arazi ve liman değişikliklerini kontrol eder, her sorguda sakin cephelerin rotalarını yeniden çizmez. Değişmeyen kara geçişlerinin geometrisini iki sınırlı önbellekte tutar.
 
 Her istemci yalnızca kendi görüşünden üretilen durumu alır. Aynı sunucu örneğindeki sonraki sorgularda geçerli sürüm anahtarıyla değişen bölgeler, ülkeler ve birlik alanları gönderilir. Sunucu değişirse, yanıt kaybolursa veya oyuncu yeniden bağlanırsa tam görünüm döner. Geçici önbellek sunucu örneği başına en fazla 64 görünüm saklar ve 30 saniye kullanılmayanları sonraki sorguda kaldırır. Eski istemciler tam görünüm alabilir.
 
@@ -176,6 +177,7 @@ node tools/thrace-browser.mjs
 node tools/site-browser.mjs
 BF_WORLD=1 node tools/site-browser.mjs
 node tools/world-browser.mjs
+BF_DISPATCH=1 node tools/site-browser.mjs
 node tools/site-load.mjs
 BF_WORLD=1 node tools/site-load.mjs
 node tools/history-browser.mjs

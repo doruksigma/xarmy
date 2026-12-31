@@ -176,15 +176,7 @@ type Change = {
   result?: { id: string; won: boolean; captured: number }
   report?: Entry
 }
-function handle(
-  r: Room,
-  input: Input,
-  user: string,
-  nick: string,
-  now: number,
-  joining?: string,
-  frame?: ReturnType<typeof politicalView>,
-): Change {
+function handle(r: Room, input: Input, user: string, nick: string, now: number, joining?: string): Change {
   const op = input.op
   const denied = (notice: string) => ({ reply: fail(notice) })
   let seat = Object.values(r.seats).find((s) => s.user === user)
@@ -289,7 +281,6 @@ function handle(
   res.reply.room = info(r)
   res.reply.country = id
   res.reply.coop = roster(members, seat)
-  res.view = { room: r.id, game: visionFor(g, id, frame) }
   res.reply.chat = r.chat
     .filter((m) => m.id > Math.max(chatFrom, input.after ?? 0) && m.audience.includes(user))
     .map(({ id, from, channel, name, text }) => ({ id, from, channel, name, text }))
@@ -353,8 +344,7 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
   }
   if (!code) return invalid()
   const query = { user, nick, input }
-  const result =
-    input.op === 'sync' ? await poll(code, query) : (await runRoom(code, [query], joining, initial, lock))[0]
+  const result = await roomRequest(code, query, joining, initial, lock)
   // Only a committed, fog-filtered projection may advance a client's baseline.
   if (result.view) {
     const key = [result.view.room, user, result.reply.country].join(':')
@@ -371,37 +361,55 @@ export async function siteRequest(raw: unknown): Promise<Reply> {
 }
 
 type Query = { user: string; nick: string; input: Input }
-type Poll = Query & { resolve: (reply: Change) => void; reject: (err: unknown) => void }
-const polls = new Map<string, Poll[]>()
+type Batch = { queries: Query[]; done: Promise<Change[]> }
+type Lane = { tail: Promise<void>; open?: Batch }
+const lanes = new Map<string, Lane>()
 
-// Only passive polls may share a read and a simulation step. Commands always
-// run separately, and each participant still needs a valid seat and lease.
-function poll(code: string, query: Query): Promise<Change> {
-  return new Promise((resolve, reject) => {
-    let batch = polls.get(code)
-    if (!batch) {
-      const group: Poll[] = []
-      batch = group
-      polls.set(code, group)
-      setTimeout(() => {
-        if (polls.get(code) === group) polls.delete(code)
-        runRoom(code, group).then(
-          (results) => group.forEach((q, i) => q.resolve(results[i])),
-          (error) => group.forEach((q) => q.reject(error)),
-        )
-      }, 8)
-    }
-    batch.push({ ...query, resolve, reject })
-    if (batch.length >= config.players) polls.delete(code)
+// One writer at a time on this instance. Without this, each staggered poll
+// can read the same Redis revision, simulate the entire world, then throw
+// that work away and retry. CAS is still required across server instances.
+async function roomRequest(code: string, query: Query, joining?: string, initial?: Room, lock?: Buffer) {
+  const lane: Lane = lanes.get(code) ?? { tail: Promise.resolve() }
+
+  const batchable = query.input.op === 'sync' || query.input.op === 'cmd'
+  if (batchable && lane.open && lane.open.queries.length < config.players) {
+    const group = lane.open
+    const index = group.queries.push(query) - 1
+    return (await group.done)[index]
+  }
+  const queries = [query]
+  // A lease change or membership operation must run in its own transaction.
+  // Normal orders and passive requests are batched in arrival order.
+  const ready =
+    batchable && !lanes.has(code) ? new Promise<void>((resolve) => setTimeout(resolve, 20)) : lane.tail
+  const done = ready.then(() => {
+    // Freeze the batch before reading so a later caller cannot observe an
+    // older lease or fog snapshot, even when another instance is active.
+    if (lane.open?.queries === queries) lane.open = undefined
+    return runRoom(code, queries, joining, initial, lock)
   })
+  lane.open = batchable ? { queries, done } : undefined
+  const clear = () => {
+    if (lane.tail === tail) lanes.delete(code)
+  }
+  const tail = done.then(clear, clear)
+  lane.tail = tail
+  lanes.set(code, lane)
+  return (await done)[0]
 }
 
-function runRoom(code: string, queries: Query[], joining?: string, initial?: Room, lock?: Buffer) {
+async function runRoom(
+  code: string,
+  queries: Query[],
+  joining?: string,
+  initial?: Room,
+  lock?: Buffer,
+): Promise<Change[]> {
   const reject = (notice?: string) => ({
     result: queries.map((): Change => ({ reply: notice ? fail(notice) : { expired: true } })),
   })
   const requestedAt = Date.now()
-  return transact<Stored<Room>, Change[]>('room:' + code, lifetime, (prev) => {
+  const batch = await transact<Stored<Room>, Change[] | null>('room:' + code, lifetime, (prev) => {
     if (initial && prev) return reject('Biraz bekle')
     // CAS retries must start with an untouched candidate.
     const r = prev ? restore<Room>(prev) : initial && structuredClone(initial)
@@ -424,13 +432,27 @@ function runRoom(code: string, queries: Query[], joining?: string, initial?: Roo
       before = r.clock
     assignSquads(r.game)
     // A competing writer may have already advanced through this poll.
-    const simulate = requestedAt - before >= 300 || queries[0].input.op !== 'sync'
+    const simulate = requestedAt - before >= 300 || queries.some((q) => q.input.op !== 'sync')
     if (simulate) {
       restorePlanning(r.game, r.planning)
       advance(r, now)
     }
+    const result: Change[] = []
+    for (const { input, user, nick } of queries) {
+      const change = handle(r, input, user, nick, now, joining)
+      // An invalid order previously ran in its own discarded transaction.
+      // Preserve that guarantee even if a rule mutates before rejecting it.
+      if (queries.length > 1 && input.op === 'cmd' && !change.write && !change.reply.expired)
+        return { result: null }
+      result.push(change)
+    }
+    // Project only after the entire tick, never from a partially mutated
+    // board. Each seat still gets a separate sanitized view and response.
     const frame = queries.length > 1 ? politicalView(r.game) : undefined
-    const result = queries.map(({ input, user, nick }) => handle(r, input, user, nick, now, joining, frame))
+    for (const change of result) {
+      const country = change.reply.country
+      if (country) change.view = { room: r.id, game: visionFor(r.game, country, frame) }
+    }
     const write = result.some((change) => change.write || (change.view && (migrated || before !== r.clock)))
     if (write && simulate) r.planning = checkpoint(r.game)
     return {
@@ -438,4 +460,11 @@ function runRoom(code: string, queries: Query[], joining?: string, initial?: Roo
       result,
     }
   })
+  if (batch) return batch
+  // Isolate rejected commands while preserving order and CAS. The group
+  // is frozen and capped at room capacity before entering this fallback.
+  const half = Math.ceil(queries.length / 2)
+  const left = await runRoom(code, queries.slice(0, half))
+  const right = await runRoom(code, queries.slice(half))
+  return left.concat(right)
 }

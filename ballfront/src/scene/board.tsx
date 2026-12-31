@@ -10,8 +10,10 @@ import {
   Vector2,
 } from 'three'
 import { regions, borders, rivers } from '../atlas'
-import { countryColor, hostileEdge, warNeighbors } from './map-ink'
-import type { Border, Point, SceneProps } from '../contract'
+import { atlasUpdates, countryColor, hostileEdge, warNeighbors } from './map-ink'
+import { reachable } from '../ground-routes'
+import { landBall } from '../balls-view'
+import type { Border, Game, Point, SceneProps } from '../contract'
 import { boardVisibility } from './culling'
 import { terrainVertex, terrainFragment, surfaceCommon, type Surface } from './surface'
 import { GROUND, locate, type View } from './camera'
@@ -89,10 +91,11 @@ function makeAtlas() {
     edges,
     color,
     starts,
+    changes: atlasUpdates(),
     tints: [] as string[],
     flags: new Uint8Array(regions.length),
     owners: [] as string[],
-    front: [] as Frontier[],
+    active: new Set<Border>(),
     targets: new Set<string | undefined>(),
     enemies: new Set<string>(),
     country: '',
@@ -322,11 +325,11 @@ function buffers() {
   )
   return { land, foam, aqua, riversInk, ridges, edges, rim, clip }
 }
-const inlandAt = regions.map((): Border[] => [])
-for (const e of inland) {
-  inlandAt[e.a].push(e)
-  inlandAt[e.b].push(e)
-}
+const inlandAt = regions.map((): number[] => [])
+inland.forEach((e, i) => {
+  inlandAt[e.a].push(i)
+  inlandAt[e.b].push(i)
+})
 export type Frontier = { e: Border; region: number; country: string }
 export function frontiers(props: SceneProps, reachable: Set<number>) {
   const out: Frontier[] = []
@@ -334,13 +337,63 @@ export function frontiers(props: SceneProps, reachable: Set<number>) {
   if (!g) return out
   for (const region of reachable) {
     if (g.provinces[region].owner !== props.country) continue
-    for (const e of inlandAt[region]) {
+    for (const index of inlandAt[region]) {
+      const e = inland[index]
       const country = g.provinces[e.a === region ? e.b : e.a].owner
       if (country !== props.country) out.push({ e, region, country })
     }
   }
   return out
 }
+// Do not flood-fill the player's country again for every motion delta.
+// Routes depend on the selected origins, territorial control and transit,
+// but not elapsed time, manpower, HP or progress within a district.
+export function selectedFrontiers() {
+  let previous:
+    | (Pick<Game, 'provinces' | 'access' | 'alliances'> & {
+        country: string
+        origins: Set<number>
+        lines: Frontier[]
+      })
+    | undefined
+  return (props: SceneProps): Frontier[] => {
+    const { game, country, unitIds, pickingRegion } = props
+    if (!game || !unitIds?.length || pickingRegion) {
+      previous = undefined
+      return []
+    }
+    const selected = new Set(unitIds)
+    const origins = new Set<number>()
+    for (const u of game.units)
+      if (u.owner === country && selected.has(u.id) && landBall(u)) origins.add(u.region)
+    if (!origins.size) return []
+    const { provinces, access, alliances } = game
+    const old = previous
+    if (
+      old &&
+      old.country === country &&
+      old.access === access &&
+      old.alliances === alliances &&
+      old.origins.size === origins.size &&
+      [...origins].every((id) => old.origins.has(id)) &&
+      (old.provinces === provinces || provinces.every((p, id) => p.owner === old.provinces[id].owner))
+    ) {
+      old.provinces = provinces
+      return old.lines
+    }
+    const remaining = new Set(origins)
+    const eligible = new Set<number>()
+    for (const origin of remaining)
+      for (const id of reachable(game, country, origin)) {
+        remaining.delete(id)
+        if (provinces[id].owner === country) eligible.add(id)
+      }
+    const lines = frontiers(props, eligible)
+    previous = { country, origins, provinces, access, alliances, lines }
+    return lines
+  }
+}
+
 export function nearestBorder(v: View, p: Point, visible: Frontier[], radius: number) {
   let nearest: Frontier | undefined,
     best = radius ** 2
@@ -371,7 +424,10 @@ export function closestEdge(ground: Point, visible: Frontier[], radius: number) 
         b = line[i]
       const dx = b.x - a.x,
         dy = b.y - a.y
-      const t = Math.max(0, Math.min(1, ((ground.x - a.x) * dx + (ground.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
+      const t = Math.max(
+        0,
+        Math.min(1, ((ground.x - a.x) * dx + (ground.y - a.y) * dy) / (dx * dx + dy * dy || 1)),
+      )
       const d = (ground.x - a.x - t * dx) ** 2 + (ground.y - a.y - t * dy) ** 2
       if (d < best) {
         best = d
@@ -407,8 +463,8 @@ export function Board({
   useLayoutEffect(() => {
     const land = b.land
     const owners = land.owners
-    let ownersChanged = false,
-      colorChanged = false,
+    const changed = new Set<number>()
+    let colorChanged = false,
       biomeChanged = false
     const allies = new Set<string>()
     // Legal titles may differ from actual military control.
@@ -422,7 +478,7 @@ export function Board({
     const white = new Color('#fff4bb'),
       fog = new Color('#293955'),
       c = new Color()
-    for (const r of regions) {
+    for (const r of land.changes(props, hovered)) {
       if (r.terrain === 'sea') continue
       const p = g?.provinces[r.id],
         id =
@@ -432,7 +488,7 @@ export function Board({
           r.home
       if (owners[r.id] !== id) {
         owners[r.id] = id
-        ownersChanged = true
+        changed.add(r.id)
       }
       let tint = countryColor(id)
       if (mode === 'play') {
@@ -471,7 +527,7 @@ export function Board({
       if (land.tints[r.id] === tint && land.flags[r.id] === flags) continue
       // Capture, fog and war/peace transitions can change the ink even
       // when the pointer and the selected army have not moved.
-      if (enemies.has(id) && ((land.flags[r.id] ^ flags) & 2)) ownersChanged = true
+      if (enemies.has(id) && (land.flags[r.id] ^ flags) & 2) changed.add(r.id)
       land.tints[r.id] = tint
       land.flags[r.id] = flags
       // Preserve the old large-scale colour variation between provinces.
@@ -510,32 +566,32 @@ export function Board({
         if (assigned.has(c.id) && c.owner === country && ['guard', 'advance', 'attack'].includes(c.order))
           targets.add(c.border)
     }
-    if (
-      !ownersChanged &&
+    // A capture or a fog change only affects the adjacent segments.
+    // Keep the full rebuild for a change of seat, layer style or orders.
+    const local =
+      (mode === 'play' || !changed.size) &&
       land.mode === mode &&
       land.enemies.size === enemies.size &&
       [...enemies].every((id) => land.enemies.has(id)) &&
       land.country === country &&
       land.selected === selected &&
-      land.front.length === front.length &&
-      front.every((v, i) => v.e === land.front[i].e) &&
+      land.active.size === front.length &&
+      front.every((v) => land.active.has(v.e)) &&
       land.targets.size === targets.size &&
       [...targets].every((id) => land.targets.has(id))
-    )
-      return
+    if (local && changed.size === 0) return
     land.mode = mode
     land.enemies = enemies
     land.country = country
     land.selected = selected
-    land.front = front
     land.targets = targets
-    const active = new Set(front.map((f) => f.e))
-    inland.forEach((e, i) => {
+    if (!local) land.active = new Set(front.map((f) => f.e))
+    const edge = (e: Border, i: number) => {
       const a = owners[e.a],
         z = owners[e.b]
       const accent = mode === 'play' && selected !== undefined && (e.a === selected || e.b === selected)
       const choose = mode === 'select' && a !== z && (a === country || z === country)
-      const available = active.has(e)
+      const available = land.active.has(e)
       const gold = available && (targets.has(a) || targets.has(z))
       if (choose || accent || available) {
         b.ridges.set(i, gold ? 8 : 4.5, 0x283048)
@@ -555,12 +611,18 @@ export function Board({
           regions[e.a].home === regions[e.b].home && regions[e.a].province === regions[e.b].province
         b.edges.set(i, seam ? (mode === 'menu' ? 0 : 0.62) : mode === 'menu' ? 0.42 : 0.9, 0x5d5347)
       }
-    })
-    shore.forEach((e, i) => {
-      const choose = mode === 'select' && (owners[e.a] === country || owners[e.b] === country)
-      const accent = mode === 'play' && (e.a === selected || e.b === selected)
-      b.rim.set(i, choose || accent ? 3.4 : 1.42, choose || accent ? 0xffde68 : 0x131929)
-    })
+    }
+    if (local) {
+      for (const id of changed) for (const i of inlandAt[id]) edge(inland[i], i)
+    } else {
+      inland.forEach(edge)
+      // Coastline width depends only on country selection and district selection.
+      shore.forEach((e, i) => {
+        const choose = mode === 'select' && (owners[e.a] === country || owners[e.b] === country)
+        const accent = mode === 'play' && (e.a === selected || e.b === selected)
+        b.rim.set(i, choose || accent ? 3.4 : 1.42, choose || accent ? 0xffde68 : 0x131929)
+      })
+    }
     b.ridges.flush()
     b.edges.flush()
     b.rim.flush()

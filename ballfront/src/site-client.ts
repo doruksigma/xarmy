@@ -34,6 +34,7 @@ export class SiteClient {
   private baseline?: { revision: string; game: Campaign['game'] }
   private lastChat = 0
   private timer = 0
+  private poll?: { controller: AbortController; interruption?: number }
   private pending: Promise<void> = Promise.resolve()
   private closed = true
   private failures = 0
@@ -90,6 +91,7 @@ export class SiteClient {
     } catch {}
     this.lastChat = 0
     clearTimeout(this.timer)
+    this.poll?.controller.abort()
     this.worker?.terminate()
     this.worker = undefined
   }
@@ -189,6 +191,13 @@ export class SiteClient {
       } catch {}
     }
     if (event === 'rooms' && this.room) return
+    // Don't strand a player's orders behind a 12 s hung read. Give a normal
+    // poll time to finish first so we keep its delta. A cancelled read cannot
+    // cut in front of a write or cause the command to be retried.
+    const poll = this.poll
+    if (poll && poll.interruption === undefined && event !== 'sync') {
+      poll.interruption = window.setTimeout(() => poll.controller.abort(), 180)
+    }
     const id = nonce()
     this.pending = this.pending
       .then(() => this.request(event, data, id, resync))
@@ -216,14 +225,16 @@ export class SiteClient {
     if (this.room) clearTimeout(this.timer)
     const start = performance.now()
     const lease = op === 'join' ? rid : this.lease
-    const baseline = op === 'sync' && !resync ? this.baseline : undefined
+    // sendView validates revisions against the seat and nation. Use it for
+    // orders too: otherwise each click downloads and rebuilds the whole map.
+    const changesSeat =
+      op === 'join' ||
+      op === 'switch' ||
+      (op === 'coop' && (data as { action: string })?.action === 'accept')
+    const projection = ['sync', 'cmd', 'join', 'resume', 'switch', 'coop', 'say', 'report'].includes(op)
+    const baseline = projection && !resync && !changesSeat && op !== 'resume' ? this.baseline : undefined
     const body = JSON.stringify({
-      revision:
-        op === 'sync'
-          ? (baseline?.revision ?? 'new')
-          : ['cmd', 'join', 'resume', 'switch', 'coop', 'say', 'report'].includes(op)
-            ? 'new'
-            : undefined,
+      revision: projection ? (baseline?.revision ?? 'new') : undefined,
       ...this.auth,
       atlas: regions.length,
       code: this.room,
@@ -233,19 +244,33 @@ export class SiteClient {
       lease,
       after: this.lastChat,
     })
+    const poll =
+      op === 'sync' && !resync && typeof AbortSignal.any === 'function' ? new AbortController() : undefined
+    if (poll) this.poll = { controller: poll }
     const query = () =>
       fetch(world ? '/api/ballfront?theatre=world' : '/api/ballfront', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         cache: 'no-store',
         body,
-        signal: AbortSignal.timeout(12000),
+        signal: poll ? AbortSignal.any([poll.signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
       })
-    const response = await query().catch((e) =>
-      op === 'cmd' || op === 'switch' || op === 'coop' ? query() : Promise.reject(e),
-    )
-    const reply: Reply = await response.json()
-    if (this.closed || this.worker) return
+    let response: Response, reply: Reply
+    try {
+      response = await query().catch((e) =>
+        op === 'cmd' || op === 'switch' || op === 'coop' ? query() : Promise.reject(e),
+      )
+      reply = await response.json()
+    } catch (error) {
+      if (poll?.signal.aborted) return
+      throw error
+    } finally {
+      if (poll) {
+        clearTimeout(this.poll?.interruption)
+        this.poll = undefined
+      }
+    }
+    if (this.closed || this.worker || poll?.signal.aborted) return
     this.duration = Math.round(performance.now() - start)
     this.publish('ping', this.duration)
     if (!response.ok && op === 'sync') throw new Error()
@@ -256,23 +281,19 @@ export class SiteClient {
       if (reply.notice) this.publish('notice', reply.notice)
       return
     }
-    if (reply.patch && !baseline) {
-      this.baseline = undefined
-      throw new Error('Oda yeniden eşitlenmeli.')
-    }
+    // If an edit cannot be applied, force a fresh full frame next time.
+    // Never advance the baseline until the complete projection is accepted.
+    if (reply.patch) this.baseline = undefined
+    if (reply.patch && !baseline) throw new Error('Oda yeniden eşitlenmeli.')
     const game = reply.game
-      ? unpack(reply.game)
+      ? unpack(reply.game, baseline?.game.provinces)
       : reply.patch && baseline
         ? mergeSite(baseline.game, reply.patch)
         : undefined
     if (game && reply.country && reply.room) {
       this.baseline = reply.revision ? { revision: reply.revision, game } : undefined
       this.room = reply.room.code
-      const changed =
-        op === 'join' ||
-        op === 'switch' ||
-        (op === 'coop' && (data as { action: string }).action === 'accept')
-      if (changed) {
+      if (changesSeat) {
         this.lastChat = 0
         this.lease = lease ? rid : undefined
         if (this.lease)
@@ -287,7 +308,7 @@ export class SiteClient {
         seq: 1,
         coop: reply.coop,
       }
-      this.publish(changed || op === 'resume' ? 'world' : 'frame', s)
+      this.publish(changesSeat || op === 'resume' ? 'world' : 'frame', s)
       for (const msg of reply.chat ?? []) {
         this.lastChat = Math.max(this.lastChat, msg.id)
         this.publish('chat', msg)

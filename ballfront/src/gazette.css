@@ -319,10 +319,8 @@
 .gazette footer button.historyNo { color:#863324;border-color:#934333; }
 .gazetteMobile { display:none; }
 .battle .dispatchAlert {
- position:absolute;
- left:50%;
- top:var(--top);
- transform:translateX(-50%);
+ pointer-events:auto;
+ max-width:100%;
  display:flex;
  width:min(385px,50vw);
  background:#102431f7;
@@ -333,6 +331,7 @@
  box-shadow:0 5px 14px #0004;
 }
 .dispatchAlert button {
+ min-width:0;
  flex:1;
  padding:8px 11px;
  color:inherit;

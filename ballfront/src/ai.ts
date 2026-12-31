@@ -38,6 +38,10 @@ function nearbyCoast(port: number) {
   return shore
 }
 
+// Only geography is immutable. Re-read every owner for each country, even
+// if a previous country transferred land earlier in this simulation step.
+const landIds = regions.filter((r) => r.terrain !== 'sea').map((r) => r.id)
+
 function inspect(g: Game, id: string) {
   const { canSee, allies } = sight(g, id)
   const peerSets = new Map<string, Set<number>>(),
@@ -61,11 +65,20 @@ function inspect(g: Game, id: string) {
     }
   }
   const territory = new Map<string, number>()
-  for (const r of regions) {
-    const owner = g.provinces[r.id].owner
-    if (!owner || r.terrain === 'sea') continue
-    territory.set(owner, (territory.get(owner) ?? 0) + 1)
+  // Atlas districts are clustered. Accumulate contiguous runs without
+  // two Map lookups per district per bot.
+  let previous = '', run = 0
+  for (const region of landIds) {
+    const owner = g.provinces[region].owner
+    if (!owner) continue
+    if (previous !== owner) {
+      if (run) territory.set(previous, (territory.get(previous) ?? 0) + run)
+      previous = owner
+      run = 0
+    }
+    run++
     if (owner === id) {
+      const r = regions[region]
       home.push(r)
       for (const next of r.neighbors) {
         const foreign = g.provinces[next].owner
@@ -79,6 +92,7 @@ function inspect(g: Game, id: string) {
       }
     }
   }
+  if (run) territory.set(previous, (territory.get(previous) ?? 0) + run)
   const peers = new Map<string, number[]>()
   for (const [foreign, line] of peerSets) peers.set(foreign, [...line])
   const coast = new Map<string, Set<number>>()

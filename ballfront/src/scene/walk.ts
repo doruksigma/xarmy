@@ -35,7 +35,31 @@ export function effectiveZoom(camera: Camera, viewportHeight: number): number {
 
 const projectedVec = new Vector3()
 const camForward = new Vector3()
-const toPoint = new Vector3()
+// Scene/Forces prepare matrixWorldInverse once before projecting the frame.
+// Calling getWorldDirection per unit would recompute and invert that matrix
+// thousands of times while rendering the very same camera.
+export function projectPerspective(
+  x: number,
+  y: number,
+  h: number,
+  view: View,
+  camera: PerspectiveCamera,
+  target: Point,
+) {
+  projectedVec.set(x, h, y).applyMatrix4(camera.matrixWorldInverse)
+  const depth = -projectedVec.z
+  if (depth > camera.near + 0.08 && depth < camera.far) {
+    projectedVec.applyMatrix4(camera.projectionMatrix)
+    if (projectedVec.z >= -1 && projectedVec.z <= 1) {
+      target.x = (projectedVec.x * 0.5 + 0.5) * view.sw
+      target.y = (-projectedVec.y * 0.5 + 0.5) * view.sh
+      // PerspectiveCamera encodes zoom and vertical FOV in the Y scale.
+      return (Math.max(1, view.sh) * camera.projectionMatrix.elements[5]) / (2 * depth)
+    }
+  }
+  target.x = target.y = -9999
+  return 0
+}
 
 // Project a 3D world point (x, h, y) into 2D HUD canvas coordinates for either 3D Perspective or 2D Orthographic mode.
 export function projectWorld(
@@ -49,25 +73,10 @@ export function projectWorld(
     const pt = locate(x, y, view, h)
     return { x: pt.x, y: pt.y, scale: view.zoom, visible: true }
   }
-  projectedVec.set(x, h, y)
-  camera.getWorldDirection(camForward)
-  toPoint.subVectors(projectedVec, camera.position)
-  const depth = toPoint.dot(camForward)
-  if (depth <= camera.near + 0.08 || depth >= camera.far) {
-    return { x: -9999, y: -9999, scale: 0, visible: false }
-  }
-  projectedVec.project(camera)
-  if (projectedVec.z < -1 || projectedVec.z > 1) {
-    return { x: -9999, y: -9999, scale: 0, visible: false }
-  }
-  const fovRad = (camera.fov * Math.PI) / 180
-  const scale = (Math.max(1, view.sh) / (2 * depth * Math.tan(fovRad * 0.5))) * camera.zoom
-  return {
-    x: (projectedVec.x * 0.5 + 0.5) * view.sw,
-    y: (-projectedVec.y * 0.5 + 0.5) * view.sh,
-    scale,
-    visible: true,
-  }
+  const point = { x: 0, y: 0, scale: 0, visible: false }
+  point.scale = projectPerspective(x, y, h, view, camera, point)
+  point.visible = point.scale > 0
+  return point
 }
 
 const MAX_LOOK_UP = 0.25

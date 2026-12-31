@@ -1,11 +1,11 @@
 import { countryColor } from './scene/map-ink'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import type { PointerEvent } from 'react'
 import { regions, width, height, nation } from './atlas'
 import { visualStacks } from './balls-view'
 import type { Game, Point } from './contract'
 
-type Props = { game: Game; country: string; onFocus: (p: Point) => void; center?: Point }
+type Props = { game: Game; country: string; onFocus: (p: Point) => void; ref: Ref<(point: Point) => void> }
 const districts = regions.filter((r) => r.home)
 type AtlasCache = {
   surface: HTMLCanvasElement
@@ -35,9 +35,15 @@ function createCache(): AtlasCache {
   return { surface, paths, colors: [], hidden: new Uint8Array(districts.length) }
 }
 
-export default function Minimap({ game, country, onFocus, center }: Props) {
+export default function Minimap({ game, country, onFocus, ref }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const cache = useRef<AtlasCache | null>(null)
+  // Camera reports arrive between online snapshots. Moving the white ring must
+  // not re-render Battle, the orders panel or the Three.js scene.
+  const [center, setCenter] = useState<Point>()
+  useImperativeHandle(ref, () => (point: Point) => {
+    setCenter((old) => old && Math.abs(old.x - point.x) < 0.02 && Math.abs(old.y - point.y) < 0.02 ? old : point)
+  }, [])
   const origin = center ?? regions[nation[country].capital]
   useEffect(() => {
     const { surface, paths, colors, hidden } = (cache.current ??= createCache())

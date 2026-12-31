@@ -221,8 +221,8 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           ? { x: 83, y: 45, key: 0, zoom: Math.min(innerHeight / 19, innerWidth / 27) }
           : undefined,
     ),
-    [zoom, scale] = useState<SceneProps['zoom']>(),
-    [center, locate] = useState<Point>()
+    [zoom, scale] = useState<SceneProps['zoom']>()
+  const minimap = useRef<((p: Point) => void) | null>(null)
   const [read, seen] = useState(0),
     [guide, teach] = useState(tutorial),
     [settings, setup] = useState(false)
@@ -843,7 +843,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
         onCancel={clear}
         zoom={zoom}
         focus={focus}
-        onCamera={(v) => locate((old) => (old && Math.hypot(old.x - v.x, old.y - v.y) < 0.02 ? old : v))}
+        onCamera={(v) => minimap.current?.(v)}
       />
       <header className="glass hud grandHud">
         <div
@@ -972,12 +972,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           </Icon>
         </div>
       </header>
-      {newsBanner && !menu && !council && (
-        <div className="newsRibbon" role="status" aria-live="polite">
-          <span className="ribbonAccent" aria-hidden="true" />
-          <p>{newsBanner.text}</p>
-        </div>
-      )}
       {encircledAlert && !menu && !council && (
         <div className="encircledBanner" role="status" aria-live="assertive" aria-atomic="true">
           <div className="encircledCount">{formatHeadcount(encircledAlert.manpower, lang)}</div>
@@ -990,7 +984,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           walk={walker}
           map={!walking}
           lang={lang}
-          game={g}
           showAvatar={showAvatar}
           onToggleAvatar={toggleAvatar}
         />
@@ -1081,7 +1074,7 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           }}
         />
         <div className="mini glass">
-          <Minimap game={g} country={country} center={center} onFocus={focusPoint} />
+          <Minimap game={g} country={country} ref={minimap} onFocus={focusPoint} />
         </div>
         {layers && (
           <div className="modes glass stack">
@@ -1102,77 +1095,94 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
           </div>
         )}
       </div>
-      {!panel && !menu && (
-        <div className="ticker">
-          {mission && !finished && <MissionHUD game={g} lang={lang} compact={!!operation && !!instruction} />}
-          {hint}
-          {instruction && (
-            <div className="aimOrders">
-              <button
-                className="gold"
-                onClick={aim === 'guard' || aim === 'attack' ? () => setAim(undefined) : clear}
-              >
-                {instruction}
-                <X />
-              </button>
-              {(aim === 'guard' || aim === 'attack') && (
-                <button className={aim === 'attack' ? 'danger' : 'success'} onClick={() => deploy()}>
-                  {operation
-                    ? operation.target
-                    : aim === 'attack'
-                      ? t('Tüm cephelere', 'All fronts')
-                      : t('Tüm sınırlara', 'All borders')}
+      <div className="bulletins">
+        {g.chronicle && (
+          <DispatchAlerts
+            h={g.chronicle}
+            country={country}
+            lang={lang}
+            visible={!blocked && !panel && !target && !aim}
+            show={readArticle}
+          />
+        )}
+        {!panel && !menu && (
+          <div className="ticker">
+            {mission && !finished && <MissionHUD game={g} lang={lang} compact={!!operation && !!instruction} />}
+            {hint}
+            {instruction && (
+              <div className="aimOrders">
+                <button
+                  className="gold"
+                  onClick={aim === 'guard' || aim === 'attack' ? () => setAim(undefined) : clear}
+                >
+                  {instruction}
+                  <X />
                 </button>
-              )}
-            </div>
-          )}
-          {g.settlements.some((s) => s.loser === country) && (
-            <b>{t('Barış konferansında karar bekleniyor.', 'Waiting for the peace conference.')}</b>
-          )}
-          {me.surrender !== undefined && (
-            <b className="danger">
-              {t('Teslimiyet', 'Capitulation')} · {Math.ceil(me.surrender)}s
-            </b>
-          )}
-          {g.victory && (
-            <b>
-              {g.victory.countries.map((id) => nation[id][lang]).join(' + ')} ·{' '}
-              {Math.ceil(config.victory - g.victory.held)}s
-            </b>
-          )}
-          {flash && (
-            <b className="frontFocus" data-region={flash.id}>
-              {provinceLabel(flash.id) || '#' + (flash.id + 1)}
-            </b>
-          )}
-          {!instruction && !flash && (danger || isolated.size > 0) && (
-            <button className="frontAlert" onClick={() => tab('wars')}>
-              <Swords size={15} />
-              {danger
-                ? (provinceLabel(danger.ids[0]) || '#' + (danger.ids[0] + 1)) +
-                  ' · ' +
-                  (danger.defense ? t('Savunma', 'Defense') : t('İşgal', 'Occupation')) +
-                  ' ' +
-                  Math.floor(g.provinces[danger.ids[0]].capture!) +
-                  '%'
-                : null}
-              {isolated.size > 0 && (
-                <span>
-                  {t('İkmalsiz', 'Cut off')} · {isolated.size}
-                </span>
-              )}
-            </button>
-          )}
-          {incoming > 0 && (
-            <button onClick={() => tab('diplomacy')}>
-              <Handshake />
-              {deals.length
-                ? t('Barış konferansı', 'Peace conference')
-                : incoming + ' ' + t('teklif', 'offers')}
-            </button>
-          )}
-        </div>
-      )}
+                {(aim === 'guard' || aim === 'attack') && (
+                  <button className={aim === 'attack' ? 'danger' : 'success'} onClick={() => deploy()}>
+                    {operation
+                      ? operation.target
+                      : aim === 'attack'
+                        ? t('Tüm cephelere', 'All fronts')
+                        : t('Tüm sınırlara', 'All borders')}
+                  </button>
+                )}
+              </div>
+            )}
+            {g.settlements.some((s) => s.loser === country) && (
+              <b>{t('Barış konferansında karar bekleniyor.', 'Waiting for the peace conference.')}</b>
+            )}
+            {me.surrender !== undefined && (
+              <b className="danger">
+                {t('Teslimiyet', 'Capitulation')} · {Math.ceil(me.surrender)}s
+              </b>
+            )}
+            {g.victory && (
+              <b>
+                {g.victory.countries.map((id) => nation[id][lang]).join(' + ')} ·{' '}
+                {Math.ceil(config.victory - g.victory.held)}s
+              </b>
+            )}
+            {flash && (
+              <b className="frontFocus" data-region={flash.id}>
+                {provinceLabel(flash.id) || '#' + (flash.id + 1)}
+              </b>
+            )}
+            {!instruction && !flash && (danger || isolated.size > 0) && (
+              <button className="frontAlert" onClick={() => tab('wars')}>
+                <Swords size={15} />
+                {danger
+                  ? (provinceLabel(danger.ids[0]) || '#' + (danger.ids[0] + 1)) +
+                    ' · ' +
+                    (danger.defense ? t('Savunma', 'Defense') : t('İşgal', 'Occupation')) +
+                    ' ' +
+                    Math.floor(g.provinces[danger.ids[0]].capture!) +
+                    '%'
+                  : null}
+                {isolated.size > 0 && (
+                  <span>
+                    {t('İkmalsiz', 'Cut off')} · {isolated.size}
+                  </span>
+                )}
+              </button>
+            )}
+            {incoming > 0 && (
+              <button onClick={() => tab('diplomacy')}>
+                <Handshake />
+                {deals.length
+                  ? t('Barış konferansı', 'Peace conference')
+                  : incoming + ' ' + t('teklif', 'offers')}
+              </button>
+            )}
+          </div>
+        )}
+        {newsBanner && !menu && !council && (
+          <div className="newsRibbon" role="status" aria-live="polite">
+            <span className="ribbonAccent" aria-hidden="true" />
+            <p>{newsBanner.text}</p>
+          </div>
+        )}
+      </div>
       {panel && (
         <aside
           className={
@@ -1349,15 +1359,6 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       )}
       {!finished && !menu && !paused && council === 'team' && coop && (
         <TeamDialog coop={coop} country={country} game={g} close={closeCouncil} />
-      )}
-      {g.chronicle && (
-        <DispatchAlerts
-          h={g.chronicle}
-          country={country}
-          lang={lang}
-          visible={!blocked && !panel && !target && !aim}
-          show={readArticle}
-        />
       )}
       {!finished &&
         !menu &&

@@ -247,6 +247,9 @@ export function fight(g: Game, dt: number, commanders: Map<number, Commander>) {
   }
   for (const u of g.units)
     if (ground(u)) {
+      // A fully rested unit cannot recover above 100. Check actual fire
+      // and hits first so the first shot still costs morale on this tick.
+      if (u.morale === 100 && u.supplied !== false && !incoming.has(u) && !fired.has(u)) continue
       const leader = commanders.get(u.commander ?? -1),
         damage = incoming.get(u) ?? 0
       const morale = leadership(g, u, leader)?.skills.morale ?? 0

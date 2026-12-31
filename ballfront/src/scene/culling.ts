@@ -67,6 +67,10 @@ function tiles(geometry: BufferGeometry, copies: BufferGeometry[] = [], layered 
     }
     if (!changed) return
     let next = 0
+    // Off-screen captures and colour-only updates often change the ink
+    // version but leave every visible political ribbon in its old slot.
+    let replace = !ink
+    const rendered = geometry.drawRange.count
     if (ink) {
       revision = ink.version
       threshold = minimum
@@ -76,7 +80,13 @@ function tiles(geometry: BufferGeometry, copies: BufferGeometry[] = [], layered 
           for (let i = 0; i < b.ids.length; i += 6) {
             const weight = Math.abs(ink.getW(b.ids[i]))
             if (pass ? weight >= 1 || weight <= minimum : weight < 1) continue
-            for (let k = 0; k < 6; k++) indices.array[next++] = b.ids[i + k]
+            // Each line segment owns four unique vertices. Its first
+            // vertex identifies the entire immutable six-index quad.
+            if (!replace && next < rendered && indices.array[next] === b.ids[i]) next += 6
+            else {
+              replace = true
+              for (let k = 0; k < 6; k++) indices.array[next++] = b.ids[i + k]
+            }
           }
         }
         if (!pass) copies[0].setDrawRange(0, next)
@@ -90,6 +100,7 @@ function tiles(geometry: BufferGeometry, copies: BufferGeometry[] = [], layered 
       for (const copy of copies) copy.setDrawRange(0, next)
     }
     geometry.setDrawRange(0, next)
+    if (!replace) return
     indices.clearUpdateRanges()
     if (next) {
       indices.addUpdateRange(0, next)

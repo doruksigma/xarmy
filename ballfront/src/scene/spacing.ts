@@ -3,7 +3,7 @@ import type { Unit, Point } from '../contract'
 import { regions } from '../atlas'
 import { seaDelta, oceanX } from '../dateline'
 import { GROUND, locate, type View } from './camera'
-import { projectWorld } from './walk'
+import { projectPerspective } from './walk'
 
 export { landBall as isLand } from '../balls-view'
 import { landBall as isLand } from '../balls-view'
@@ -97,6 +97,8 @@ function approach(from: number, to: number, k: number) {
 
 export function advancePose(p: Pose, dt: number, k: number) {
   const u = p.entity
+  if (!p.remaining && !p.gait && !p.travel && p.x === u.x && p.y === u.y && p.height === displayHeight(u))
+    return
   const progress = p.remaining > 0 ? Math.min(1, dt / p.remaining) : k
   p.remaining = Math.max(0, p.remaining - dt)
   const dx = seaDelta(p.x, u.x)
@@ -163,22 +165,20 @@ export function separate(
   if (camera) {
     // In 3D Roblox Perspective mode, keep every unit anchored physically on the 3D terrain
     // and project its screen center + hitbox through the active PerspectiveCamera.
-    for (const [, p] of poses) {
+    for (const p of poses.values()) {
       const u = p.entity,
         ground = isLand(u)
       p.render.x = p.x
       p.render.y = p.y
       p.size = ground ? 1.05 : u.base !== undefined && !u.mission ? 0.45 : 0.85
       const centerHeight = p.height + p.size * (ground ? 0.45 : 0.32)
-      const pt = projectWorld(p.x, p.y, centerHeight, v, camera)
-      if (!pt.visible) {
-        p.screen = { x: -9999, y: -9999 }
+      const scale = projectPerspective(p.x, p.y, centerHeight, v, camera, p.screen)
+      if (!scale) {
         p.radius = 0
         p.laidOut = false
         continue
       }
-      p.screen = { x: pt.x, y: pt.y }
-      p.radius = Math.max(ground ? 7 : 5, Math.min(28, p.size * pt.scale * (ground ? 0.5 : 0.42)))
+      p.radius = Math.max(ground ? 7 : 5, Math.min(28, p.size * scale * (ground ? 0.5 : 0.42)))
       p.laidOut = true
     }
     return

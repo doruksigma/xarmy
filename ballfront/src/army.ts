@@ -324,7 +324,6 @@ export function restorePlanning(g: Game, previous?: PlanningCheckpoint) {
  * per second. Quiet armies stay put, even when another war changes the map. */
 function review(g: Game, groups: Map<number, Unit[]>) {
   let plan = plans.get(g)
-  if (plan && plan.next > g.elapsed && plan.next - g.elapsed <= 1.001) return
   const changed = new Set<string>()
   let supplyChanged = !plan
   if (!plan) {
@@ -408,15 +407,26 @@ function review(g: Game, groups: Map<number, Unit[]>) {
 
 export function stepArmy(g: Game, dt: number): void {
   if (g.winners || !Number.isFinite(dt) || dt <= 0) return
-  const leaders = new Map(g.commanders.map((c) => [c.id, c])),
-    groups = new Map<number, Unit[]>()
-  for (const u of g.units)
-    if (u.commander && u.hp > 0 && !u.embarked && isLand(u)) {
-      const list = groups.get(u.commander)
-      if (list) list.push(u)
-      else groups.set(u.commander, [u])
-    }
-  review(g, groups)
+  const plan = plans.get(g)
+  const due = !plan || plan.next <= g.elapsed || plan.next - g.elapsed > 1.001
+  const leaders = new Map<number, Commander>()
+  let regroup = false
+  for (const c of g.commanders) {
+    leaders.set(c.id, c)
+    if (c.regroup) regroup = true
+  }
+  // The per-commander rosters are only used by the periodic front review
+  // and explicit rendezvous. Most movement ticks need neither.
+  const groups = new Map<number, Unit[]>()
+  if (due || regroup) {
+    for (const u of g.units)
+      if (u.commander && u.hp > 0 && !u.embarked && isLand(u)) {
+        const list = groups.get(u.commander)
+        if (list) list.push(u)
+        else groups.set(u.commander, [u])
+      }
+    if (due) review(g, groups)
+  }
   for (const c of g.commanders)
     if (!c.voyage?.embarked && (c.path.length || c.tx !== undefined)) {
       if (c.path.some((id) => !canPass(g, c.owner, g.provinces[id].owner))) pauseEntity(c)

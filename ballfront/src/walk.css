@@ -31,98 +31,38 @@
 .walkActions button > * {
   pointer-events: none;
 }
-.walkBar {
-  display: flex;
+/* The center lane under the date belongs to game events in both views. */
+.walkSwitches {
   position: absolute;
+  left: calc(var(--gap) + var(--rail) + 9px);
   top: var(--top);
-  left: 50%;
-  transform: translateX(-50%);
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 1.2;
-  font-weight: 600;
-  padding: 5px 8px 5px 11px;
-  border: 1px solid #ceae70b8;
-  border-radius: 18px;
-  background: linear-gradient(150deg, #1b2d42ef, #121c2ce6);
-  box-shadow: 0 3px 10px #0d162448;
-  max-width: min(92vw, 620px);
-  white-space: nowrap;
-  pointer-events: auto;
-  z-index: 2;
+  display: flex;
+  gap: 4px;
 }
-.heading {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: #ffdb92;
-  font-variant-numeric: tabular-nums;
-}
-.heading svg {
-  width: 15px;
-  height: 15px;
-  fill: currentColor;
-  transform: rotate(var(--north, 0deg));
-}
-.walkPlace {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding-left: 9px;
-  border-left: 1px solid #c8deef50;
-}
-.walkToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
+.walkSwitches .walkToggle {
+  display: grid;
+  place-items: center;
+  width: var(--rail);
+  height: var(--rail);
   min-height: 0;
-  padding: 0 8px;
-  margin: 0;
-  border-radius: 12px;
-  border: 1px solid #ceae706e;
-  background: #222937d9;
-  color: #dfe8f4;
-  font: 700 11.5px / 1 Barlow, sans-serif;
-  cursor: pointer;
+  padding: 0;
+  border-radius: 8px;
+  border: var(--rule);
+  box-shadow: var(--edge);
+  background: var(--enamel);
+  color: #f4c872;
 }
 .walkToggle svg {
-  width: 13px;
-  height: 13px;
-  color: #f4c872;
-  flex: none;
+  width: 18px;
+  height: 18px;
 }
-.walkToggle.active {
+.walkSwitches .walkToggle.active {
   background: linear-gradient(#6a532a, #4a371b);
   border-color: #f4d28b;
   color: #fff6df;
 }
-.walkHint {
-  position: absolute;
-  top: calc(var(--top) + 39px);
-  left: 50%;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 12px;
-  background: #101b29b8;
-  border: 1px solid #ceae7042;
-  color: #e6eef8d9;
-  font: 600 11.5px / 1.2 Barlow, sans-serif;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.walkHint i {
-  font-style: normal;
-  color: #f2c86f;
-}
-.following:has(.ticker:not(:empty)) :is(.walkBar, .walkHint),
-.following:has(.newsRibbon) :is(.walkBar, .walkHint),
-.hasPanel :is(.walkBar, .walkHint, .walkPad) {
-  visibility: hidden;
-  pointer-events: none;
+.hasPanel :is(.walkSwitches, .walkPad) {
+  display: none;
 }
 .walkPad {
   position: absolute;
@@ -185,16 +125,10 @@
     bottom: calc(var(--deck-height, 64px) + 2 * var(--gap) + 8px);
   }
 }
-@media (max-width: 900px), (max-height: 540px) {
-  .walkHint {
-    display: none;
-  }
-}
 @media (any-pointer: coarse), (max-width: 720px) {
   .viewButtons kbd,
-  .walkHint,
   .walkPad,
-  .walkPadToggle,
+  .walkSwitches .walkPadToggle,
   .following .mapTools {
     display: none;
   }
@@ -306,11 +240,6 @@
   }
   .walkActions button:last-child {
     width: 48px;
-  }
-  .walkBar {
-    font-size: 12px;
-    gap: 5px;
-    padding: 4px 8px;
   }
 }
 @media (max-width: 545px) {

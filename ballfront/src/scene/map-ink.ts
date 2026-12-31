@@ -1,5 +1,5 @@
-import { nation } from '../atlas'
-import type { Game } from '../contract'
+import { nation, regions } from '../atlas'
+import type { Game, SceneProps } from '../contract'
 
 // Print colours for the political sheet. Keep the sovereign flag colours
 // and the diplomatic, supply and terrain keys independent of this palette.
@@ -48,4 +48,43 @@ export function warNeighbors(wars: Game['wars'], country: string) {
 
 export function hostileEdge(a: string, b: string, country: string, enemies: Set<string>, obscured: boolean) {
   return !obscured && ((a === country && enemies.has(b)) || (b === country && enemies.has(a)))
+}
+
+// Online deltas and local snapshots preserve the old province objects for
+// untouched districts. Retain just that array and the two interaction IDs,
+// never an old game, hidden units, React props or a different seat's data.
+export function atlasUpdates() {
+  let provinces: Game['provinces'] | undefined
+  let selection: number | undefined, hover: number | undefined
+  let seat = '',
+    layer = ''
+  return ({ game, mode, layer: nextLayer, country, selected }: SceneProps, hovered?: number) => {
+    const previous = provinces,
+      oldSelected = selection,
+      oldHovered = hover
+    // Reports, diplomacy and legal titles can change while the provinces
+    // themselves stay identical. Recheck these less common layers in full.
+    const all =
+      !previous ||
+      !game ||
+      mode !== 'play' ||
+      country !== seat ||
+      nextLayer !== layer ||
+      nextLayer === 'military' ||
+      nextLayer === 'diplomacy' ||
+      nextLayer === 'sovereignty'
+    provinces = mode === 'play' ? game?.provinces : undefined
+    selection = selected
+    hover = hovered
+    seat = country
+    layer = nextLayer
+    if (all || !previous || !provinces) return regions
+    const dirty: (typeof regions)[number][] = []
+    if (previous !== provinces)
+      for (let i = 0; i < regions.length; i++) if (previous[i] !== provinces[i]) dirty.push(regions[i])
+    if (oldSelected !== selected || oldHovered !== hovered)
+      for (const id of new Set([oldSelected, selected, oldHovered, hovered]))
+        if (id !== undefined && regions[id] && previous[id] === provinces[id]) dirty.push(regions[id])
+    return dirty
+  }
 }

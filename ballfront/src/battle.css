@@ -13,7 +13,7 @@
 .panel,
 .deck,
 .mapTools,
-.ticker {
+.bulletins {
   position: absolute;
 }
 .hud {
@@ -226,16 +226,38 @@
   max-height: 60vh;
   overflow: auto;
 }
-.ticker {
-  top: var(--top);
+/* Reserve one stack below the date. Historical decisions come first, then
+   active orders and war reports. Empty space still belongs to the map. */
+.bulletins {
+  top: max(var(--top), 51px);
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 220px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+  z-index: 2;
+}
+.bulletins .ticker:empty,
+.battle:has(.dispatchAlert, .newsRibbon) .controlMeter {
+  display: none;
+}
+.battle:has(.dispatchAlert) .encircledBanner {
+  top: calc(var(--top) + 92px);
+}
+.battle:has(.fieldPlayers[data-open='true']) .bulletins {
+  max-width: calc(100% - 2 * (clamp(125px, 12vw, 180px) + 42px));
+}
+.ticker {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
   width: max-content;
-  max-width: calc(100% - 220px);
+  max-width: 100%;
   pointer-events: none;
 }
 .ticker > * {
@@ -971,14 +993,10 @@
 
 /* Capitulation / Major Event parchment ribbon (like "Romania has capitulated...") */
 .newsRibbon {
-  position: absolute;
-  top: calc(var(--top) - 8px);
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: min(520px, calc(100vw - 140px));
+  max-width: min(520px, 100%);
   padding: 8px 18px 8px 12px;
   background: linear-gradient(180deg, #ede5cf, #ddd3b8);
   border: 2px solid #2b2722;
@@ -1006,8 +1024,8 @@
   text-overflow: ellipsis;
 }
 @keyframes ribbonIn {
-  from { opacity: 0; transform: translate(-50%, -10px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 /* Dramatic comic-outlined ENCIRCLED! / KUŞATILDI! celebration popup */

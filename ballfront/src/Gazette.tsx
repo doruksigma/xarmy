@@ -705,20 +705,25 @@ export function DispatchAlerts({
     })
     if (added.length) publish((q) => [...q, ...added])
   }, [h.outcomes, country])
+  const petition = h.pending[0]
+  const pendingEvent = petition && index.get(petition.event)
   useEffect(() => {
-    if (!head || !visible) return
-    const timer = window.setTimeout(() => publish((q) => q.slice(1)), 7000)
+    // Don't consume queued news while a decision or panel takes the slot.
+    if (!head || !visible || pendingEvent) return
+    const timer = window.setTimeout(() => publish((q) => (q[0] === head ? q.slice(1) : q)), 7000)
     return () => clearTimeout(timer)
-  }, [head, visible])
-  const petition=h.pending[0]
-  const pendingEvent=index.get(petition?.event)
-  if(visible&&pendingEvent)return (
+  }, [head, visible, pendingEvent])
+  if (visible && pendingEvent) return (
     <div className="dispatchAlert" role="status">
-      <button onClick={()=>show(pendingEvent.id)}><Clock3/><span>
-        <small>{t('Karar bekleniyor','Decision required')} · {date(pendingEvent.at,lang)}</small>
-        <b>{pendingEvent[lang]}</b>
-        <span className="dispatchNotes">{pendingEvent.place} · {t('Karar ver','Decide')}</span>
-      </span><ChevronRight/></button>
+      <button type="button" onClick={() => show(pendingEvent.id)}>
+        <Clock3 />
+        <span>
+          <small>{t('Karar bekleniyor', 'Decision required')} · {date(pendingEvent.at, lang)}</small>
+          <b>{pendingEvent[lang]}</b>
+          <span className="dispatchNotes">{pendingEvent.place} · {t('Karar ver', 'Decide')}</span>
+        </span>
+        <ChevronRight />
+      </button>
     </div>
   )
   const e = index.get(head)
