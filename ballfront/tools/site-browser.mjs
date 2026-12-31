@@ -96,23 +96,32 @@ async function session(touch) {
     await click(frame.locator('.theatre button').last())
     await frame.locator('.theatre button[aria-pressed=true]').filter({ hasText: 'Dünya' }).waitFor()
   }
-  async function join(code) {
+  // Open the other player's form before starting the clock. The Rhineland
+  // decision belongs to the host so a bot cannot take it while we're joining.
+  const prepared = dispatch && !touch
+  if (prepared) {
+    await button('Özel Oda')
+    await frame.locator('[type=password]').fill(password)
+  }
+  async function join(code, created) {
     if (code) {
-      await button('Özel Oda')
+      if (!prepared) await button('Özel Oda')
       await frame.getByPlaceholder('A4B3CF').fill(code)
     } else {
       await button('Sunucu Oluştur')
       await frame.getByRole('checkbox').check()
     }
-    await frame.locator('[type=password]').fill(password)
+    if (!prepared) await frame.locator('[type=password]').fill(password)
     await button('Ülkeni seç')
-    if (code) await click(frame.locator('.nations button').filter({ hasText: dispatch ? 'Almanya' : 'Bulgaristan' }))
+    const picked = dispatch ? !code && 'Almanya' : code && 'Bulgaristan'
+    if (picked) await click(frame.locator('.nations button').filter({ hasText: picked }))
     const { room, country } = await request('join', () => button('Sefere Başla'))
     assert(room.private && room.locked)
     assert.match(room.code, /^[A-F0-9]{6}$/)
     if (code) assert.equal(room.code, code)
-    assert.equal(country, code ? (dispatch ? 'germany' : 'bulgaria') : 'turkey')
+    assert.equal(country, picked ? (dispatch ? 'germany' : 'bulgaria') : 'turkey')
     assert.equal(room.count, code ? 2 : 1)
+    created?.(room.code)
     await frame.locator('.hud').waitFor()
     assert.equal(await frame.locator('.roomCode').textContent(), room.code)
     return room.code
@@ -136,42 +145,61 @@ function owner(game, region) {
   return row?.owner ?? game.groups.find(([, ids]) => ids.includes(region))?.[0].owner
 }
 try {
-  const [host, guest] = await Promise.all([session(false), session(true)])
+  const [host, guest] = await Promise.all([session(dispatch), session(!dispatch)])
   console.log('Desktop and touch browsers ready')
-  const code = await host.join()
-  console.log('First seat connected')
-  await guest.join(code)
+  const { promise: room, resolve } = Promise.withResolvers()
+  const [code] = await Promise.all([host.join(undefined, resolve), room.then((id) => guest.join(id))])
   console.log('Two browser contexts joined one locked Next room via the site iframe')
 
   if (dispatch) {
-    const decision = guest.frame.locator('.dispatchAlert button').filter({ hasText: 'Karar bekleniyor' })
-    await decision.waitFor()
-    console.log('Rhineland decision received')
-    for (const { frame } of [guest, host]) {
-      await frame.locator('.battle.following canvas[tabindex="0"]').first().waitFor()
-      assert.equal(await frame.locator('.walkBar, .walkBearing, .walkPlace, .walkHint').count(), 0)
-    }
-    assert.match(await decision.innerText(), /Ren Bölgesi/)
-    assert(await decision.evaluate((button) => {
+    const decision = host.frame.locator('.dispatchAlert button').filter({ hasText: /Karar bekleniyor.*Ren Bölgesi/s })
+    // Check the hit area in one round trip. On software WebGL each extra
+    // frame can cost seconds while the server's 45-second vote stays live.
+    const point = await decision.evaluate((button) => {
       const box = button.getBoundingClientRect()
       const hud = document.querySelector('.hud').getBoundingClientRect()
-      return box.top >= hud.bottom && [0.1, 0.5, 0.9].every((offset) =>
-        button.contains(document.elementFromPoint(box.left + offset * box.width, box.top + box.height / 2)))
-    }), 'decision must be unobstructed')
-    if (process.env.BF_HISTORY_SHOT) await guest.page.screenshot({ path: process.env.BF_HISTORY_SHOT })
-    await decision.tap()
-    const answer = guest.frame.locator('.gazette .historyYes')
-    const other = host.frame.locator('.dispatchAlert').filter({ hasText: 'Ren Bölgesi' })
-    const [response, visible] = await Promise.all([
-      guest.request('cmd', () => answer.tap()),
-      other.evaluate((el) => {
-        const r = el.getBoundingClientRect()
-        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
-      }),
+      const frame = window.frameElement.getBoundingClientRect()
+      const clear = button.innerText.includes('Ren Bölgesi') && box.top >= hud.bottom &&
+        [0.1, 0.5, 0.9].every((offset) =>
+          button.contains(document.elementFromPoint(box.left + offset * box.width, box.top + box.height / 2)))
+      return clear && { x: frame.left + box.left + box.width / 2, y: frame.top + box.top + box.height / 2 }
+    })
+    assert(point, 'Rhineland decision must be unobstructed')
+    console.log('Rhineland decision received')
+    if (process.env.BF_HISTORY_SHOT) await host.page.screenshot({ path: process.env.BF_HISTORY_SHOT })
+    await host.page.touchscreen.tap(point.x, point.y)
+    console.log('Touch opened the decision')
+    const answer = host.frame.locator('.gazette .historyYes')
+    // The spectator brief lasts seven seconds. Capture the hit test inside
+    // the frame when it appears, before a remote locator can go stale.
+    const [brief, response] = await Promise.all([
+      guest.frame.locator('body').evaluate((body) => new Promise((resolve, reject) => {
+        const watch = new MutationObserver(check)
+        const deadline = setTimeout(() => {
+          watch.disconnect()
+          reject(new Error('Missing Rhineland brief on the second browser'))
+        }, 85000)
+        function check() {
+          const button = body.querySelector('.dispatchAlert button')
+          if (!button?.textContent.includes('Ren Bölgesi')) return
+          const r = button.getBoundingClientRect()
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+          watch.disconnect()
+          clearTimeout(deadline)
+          resolve({ visible: button.contains(hit), hit: hit?.tagName, cls: hit?.className, top: r.top })
+        }
+        watch.observe(body, { childList: true, subtree: true })
+        check()
+      })),
+      host.request('cmd', () => answer.tap({ force: true })),
     ])
-    assert(visible)
     assert.equal(response.ok, 'history')
     assert.equal((response.game ?? response.patch.state).chronicle.outcomes.rhineland.result, 'accepted')
+    assert(brief.visible, JSON.stringify(brief))
+    await Promise.all([host, guest].map(async ({ frame }) => {
+      await frame.locator('.battle.following canvas[tabindex="0"]').first().waitFor()
+      assert.equal(await frame.locator('.walkBar, .walkBearing, .walkPlace, .walkHint').count(), 0)
+    }))
     assert(host.patches() && guest.patches())
     assert.deepEqual(errors, [])
     console.log('Touch decision, desktop dispatch and both online projections passed')
