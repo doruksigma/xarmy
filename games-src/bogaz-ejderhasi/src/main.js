@@ -1,17 +1,28 @@
 import * as THREE from 'three'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { U } from './common.js'
-import { buildDepthMap, districtName, LANDMARKS } from './geo.js'
+import { buildDepthMap, districtName } from './geo.js'
 import { createSkySystem, TIME_PRESETS } from './sky.js'
 import { createWater } from './water.js'
 import { createIstanbul } from './city.js'
 import { createDragon } from './dragon.js'
 import { createEffects } from './fx.js'
 import { createAudio } from './audio.js'
+import { loadBlenderAssets } from './assets.js'
+import { createWarSystem, UNIT_DEFS, FLAG_DEFS } from './war.js'
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 
-export function startGame() {
-  // --- 1. RENDERER (WebGL2, ACES Filmic cinematic tone mapping, crisp DPR) ---
+async function startGame() {
+  const $ = (id) => document.getElementById(id)
+  const loadBar = $('loadBar')
+  const loadTxt = $('loadTxt')
+  const loaderEl = $('loader')
+
+  // --- 1. WEBGL2 PHOTOREALISTIC RENDERER + HDR BLOOM COMPOSER ---
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     powerPreference: 'high-performance',
@@ -20,33 +31,100 @@ export function startGame() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
   renderer.setSize(window.innerWidth, window.innerHeight)
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.06
+  renderer.toneMappingExposure = 0.95
   renderer.outputColorSpace = THREE.SRGBColorSpace
-  document.body.appendChild(renderer.domElement)
+  document.body.insertBefore(renderer.domElement, document.body.firstChild)
 
   const scene = new THREE.Scene()
-  const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.8, 28000)
+  const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.8, 32000)
 
-  // --- 2. BUILD WORLD SYSTEMS (zero external files!) ---
+  // HDR HalfFloat RenderTarget -> RenderPass -> UnrealBloomPass -> OutputPass (ACESFilmic + sRGB)
+  const composerTarget = new THREE.WebGLRenderTarget(
+    Math.max(1, Math.floor(window.innerWidth * renderer.getPixelRatio())),
+    Math.max(1, Math.floor(window.innerHeight * renderer.getPixelRatio())),
+    { type: THREE.HalfFloatType },
+  )
+  const composer = new EffectComposer(renderer, composerTarget)
+  composer.addPass(new RenderPass(scene, camera))
+  const bloom = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    0.34,
+    0.44,
+    1.38,
+  )
+  composer.addPass(bloom)
+  composer.addPass(new OutputPass())
+
+  // --- 2. LOAD REAL BLENDER 4.0.2 PBR MODELS ---
+  const assets = await loadBlenderAssets((p, file) => {
+    if (loadBar) loadBar.style.transform = `scaleX(${(0.2 + p * 0.7).toFixed(2)})`
+    if (loadTxt) loadTxt.textContent = `Blender 3B modeller yükleniyor (${file})…`
+  })
+  if (loadBar) loadBar.style.transform = 'scaleX(1)'
+
+  // --- 3. BUILD WORLD, BLENDER DRAGON, BLENDER ISTANBUL & MAVI vs KIRMIZI WAR ---
   buildDepthMap()
   const sky = createSkySystem(scene, renderer)
   const water = createWater(scene)
-  const istanbul = createIstanbul(scene)
-  const dragon = createDragon(scene, renderer)
+  const istanbul = createIstanbul(scene, assets.landmarks)
+  const dragon = createDragon(scene, renderer, assets.dragon)
   const fx = createEffects(scene)
   const audio = createAudio()
+  const war = createWarSystem(scene, assets.units, audio)
 
-  // --- 3. HUD DOM REFERENCES ---
-  const $ = (id) => document.getElementById(id)
+  // Generate real-time PMREM HDR sky environment map so Blender metals, glass & dragon scales reflect Istanbul's sky!
+  const pmrem = new THREE.PMREMGenerator(renderer)
+  let envRT = null
+  const envScene = new THREE.Scene()
+  const envSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(50, 24, 16),
+    new THREE.ShaderMaterial({
+      uniforms: U,
+      vertexShader: 'varying vec3 vD; void main(){ vD=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+      fragmentShader: `
+        uniform sampler2D uSkyLUT;
+        varying vec3 vD;
+        void main(){
+          vec3 d = normalize(vD);
+          float az = atan(d.x, -d.z)/6.2831853 + .5;
+          float e = asin(clamp(d.y, -1., 1.));
+          float v = .5 + .5*sign(e)*sqrt(abs(e)/1.5707963);
+          gl_FragColor = vec4(texture2D(uSkyLUT, vec2(az, v)).rgb * 1.15, 1.);
+        }
+      `,
+      side: THREE.BackSide,
+    }),
+  )
+  envScene.add(envSphere)
+
+  function refreshEnvMap() {
+    sky.update(0.016, camera)
+    const next = pmrem.fromScene(envScene, 0.02)
+    scene.environment = next.texture
+    if (envRT) envRT.dispose()
+    envRT = next
+  }
+  refreshEnvMap()
+  if (loaderEl) loaderEl.classList.add('done')
+
+  // --- 4. 2D TACTICAL OVERLAY CANVAS FOR FLOATING A..G FLAG MARKERS ---
+  const ovCanvas = $('overlay')
+  const ovCtx = ovCanvas.getContext('2d')
+  function sizeOverlay() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    ovCanvas.width = Math.floor(window.innerWidth * dpr)
+    ovCanvas.height = Math.floor(window.innerHeight * dpr)
+    ovCtx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  }
+  sizeOverlay()
+
+  // --- 5. HUD & HAMMER DEPLOYMENT MODAL REFERENCES ---
   const introEl = $('intro')
   const hudEl = $('hud')
   const districtEl = $('district')
   const altEl = $('altVal')
   const spdEl = $('spdVal')
   const stamBar = $('stamBar')
-  const beaconCountEl = $('beaconCount')
-  const compassArrow = $('compassArrow')
-  const compassTarget = $('compassTarget')
   const toastEl = $('toast')
   const toastTitle = $('toastTitle')
   const toastSub = $('toastSub')
@@ -54,20 +132,143 @@ export function startGame() {
   const camBtn = $('camBtn')
   const muteBtn = $('muteBtn')
 
+  // Top Mavi vs Kırmızı Scoreboard elements
+  const blueTotalEl = $('blueTotal')
+  const redTotalEl = $('redTotal')
+  const blueFlagsEl = $('blueFlags')
+  const redFlagsEl = $('redFlags')
+  const blueBreakEl = $('blueBreak')
+  const redBreakEl = $('redBreak')
+  const killsValEl = $('killsVal')
+  const flagStripEl = $('flagStrip')
+
+  // Build A..G flag strip pills
+  const flagPills = FLAG_DEFS.map((fd) => {
+    const el = document.createElement('div')
+    el.className = 'flagPill'
+    el.innerHTML = `<span class="fpKey">${fd.key}</span><div class="fpBar"><i></i></div>`
+    flagStripEl.appendChild(el)
+    return { key: fd.key, el, bar: el.querySelector('i') }
+  })
+
+  // Pause & Hammer Spawn Modal!
+  const spawnModal = $('spawnModal')
+  const spawnTitle = $('spawnTitle')
+  const spawnSub = $('spawnSub')
+  const spawnLocRow = $('spawnLocRow')
+  const spawnGrid = $('spawnGrid')
+  const spawnLog = $('spawnLog')
+  const resumeBtn = $('resumeBtn')
+
+  let playing = false
+  let paused = false
+  let spawnTeam = 'blue'
+  let spawnLoc = 'front'
+  let hudHidden = false
+  let camMode = 0
+  const CAM_LABELS = ['Sinematik', 'Yakın Kanat', 'Panorama']
+
+  // Location buttons inside Hammer Modal (Cephe + Karargâh + A..G)
+  const LOC_OPTIONS = [
+    { key: 'front', label: '🔥 Cephe (Köprü)' },
+    { key: 'hq', label: '🏰 Karargâh' },
+    ...FLAG_DEFS.map((f) => ({ key: f.key, label: `${f.key} · ${f.name.split(' ')[0]}` })),
+  ]
+  function renderLocButtons() {
+    spawnLocRow.innerHTML = ''
+    for (const opt of LOC_OPTIONS) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'locChip' + (spawnLoc === opt.key ? ' active' : '')
+      b.textContent = opt.label
+      b.onclick = () => {
+        spawnLoc = opt.key
+        renderLocButtons()
+      }
+      spawnLocRow.appendChild(b)
+    }
+  }
+
+  function renderSpawnGrid() {
+    const st = war.getStats()
+    const counts = spawnTeam === 'blue' ? st.blue : st.red
+    spawnSub.textContent =
+      spawnTeam === 'blue'
+        ? `Mavi Ordu Aktif Kuvvet: ${counts.total} Birlik · Oyun Duraklatıldı`
+        : `Kırmızı Ordu Aktif Kuvvet: ${counts.total} Birlik · Oyun Duraklatıldı`
+    spawnGrid.innerHTML = ''
+    for (const def of Object.values(UNIT_DEFS)) {
+      const card = document.createElement('div')
+      card.className = 'unitCard'
+      card.innerHTML = `
+        <div class="uHead">
+          <span class="uIcon">${def.icon}</span>
+          <div>
+            <div class="uName">${def.name}</div>
+            <div class="uDesc">${def.desc}</div>
+          </div>
+          <span class="uCount">Mevcut: <b>${counts[def.id]}</b></span>
+        </div>
+        <div class="uBtns">
+          <button type="button" data-n="1">+1 Ekle</button>
+          <button type="button" data-n="5">+5 Ekle</button>
+          <button type="button" data-n="10">+10 Ordu</button>
+        </div>
+      `
+      card.querySelectorAll('button').forEach((btn) => {
+        btn.onclick = () => {
+          const n = Number(btn.dataset.n)
+          const added = war.spawnBatch(spawnTeam, def.id, n, spawnLoc)
+          const teamTr = spawnTeam === 'blue' ? 'Mavi' : 'Kırmızı'
+          const locTr = LOC_OPTIONS.find((x) => x.key === spawnLoc)?.label || spawnLoc
+          spawnLog.textContent =
+            added > 0
+              ? `✓ +${added} ${teamTr} ${def.name} → ${locTr} noktasına konuşlandırıldı!`
+              : 'Maksimum birlik limitine (240) ulaşıldı.'
+          renderSpawnGrid()
+          syncWarHud()
+        }
+      })
+      spawnGrid.appendChild(card)
+    }
+  }
+
+  function openHammerModal(team) {
+    if (!playing) beginFlight()
+    spawnTeam = team
+    paused = true
+    mouseFire = false
+    orbiting = false
+    keys.clear()
+    spawnModal.dataset.team = team
+    spawnTitle.textContent = team === 'blue' ? '🔨 MAVİ ORDU · BİRLİK EKLE' : '🔨 KIRMIZI ORDU · BİRLİK EKLE'
+    spawnLog.textContent = 'Oyun duraklatıldı — dilediğin birlikleri ekleyip savaşa devam et!'
+    renderLocButtons()
+    renderSpawnGrid()
+    spawnModal.classList.add('open')
+  }
+
+  function closeHammerModal() {
+    if (!paused) return
+    paused = false
+    spawnModal.classList.remove('open')
+    lastTime = performance.now() * 0.001
+  }
+
+  $('blueHammer').addEventListener('click', (e) => { e.stopPropagation(); openHammerModal('blue') })
+  $('redHammer').addEventListener('click', (e) => { e.stopPropagation(); openHammerModal('red') })
+  resumeBtn.addEventListener('click', closeHammerModal)
+  spawnModal.addEventListener('click', (e) => { if (e.target === spawnModal) closeHammerModal() })
+
   let toastTimer = 0
-  function showToast(title, sub = '', dur = 3.6) {
+  function showToast(title, sub = '', dur = 3.4) {
     toastTitle.textContent = title
     toastSub.textContent = sub
     toastEl.classList.add('show')
     toastTimer = dur
   }
 
-  // --- 4. CONTROLS (Effortless Mouse Steering + Full WASD/Arrow Keys + Right-Drag Free Orbit) ---
-  let playing = false
-  let hudHidden = false
-  let camMode = 0 // 0: Sinematik Takip, 1: Yakın Kanat, 2: Geniş Panorama
-  const CAM_LABELS = ['Sinematik', 'Yakın Kanat', 'Panorama']
-
+  // --- 6. FLIGHT CONTROLS ---
   const keys = new Set()
   let mouseX = 0, mouseY = 0, mouseActive = false
   let mouseFire = false
@@ -81,7 +282,7 @@ export function startGame() {
     introEl.classList.add('hidden')
     hudEl.classList.add('visible')
     dragon.triggerFlap()
-    showToast('İSTANBUL BOĞAZI', '7 antik meşaleyi ateşle veya özgürce süzül', 4.2)
+    showToast('İSTANBUL BOĞAZI SAVAŞI', 'Mavi vs Kırmızı A–G bayrakları için çarpışıyor — ateşinle cepheyi yak!', 4.2)
   }
 
   $('startBtn').addEventListener('click', beginFlight)
@@ -89,7 +290,8 @@ export function startGame() {
     e.stopPropagation()
     const p = sky.nextPreset()
     timeBtn.textContent = p.label
-    showToast(p.label.toUpperCase(), 'Gökyüzü ve Boğaz ışığı değişiyor', 2.2)
+    setTimeout(refreshEnvMap, 450)
+    showToast(p.label.toUpperCase(), 'Boğaz atmosferi ve yansımalar güncelleniyor', 2.0)
   })
   camBtn.addEventListener('click', (e) => {
     e.stopPropagation()
@@ -103,12 +305,13 @@ export function startGame() {
     muteBtn.textContent = m ? 'Ses: Kapalı' : 'Ses: Açık'
   })
 
-  // Keyboard listener (both WASD and Arrow keys work cleanly, immune to browser extension hijacks!)
   window.addEventListener('keydown', (e) => {
-    if (!playing && (e.code === 'Space' || e.code === 'Enter')) {
-      e.preventDefault()
-      beginFlight()
+    if (paused) {
+      if (e.code === 'Escape' || e.code === 'Enter') { e.preventDefault(); closeHammerModal() }
       return
+    }
+    if (!playing && (e.code === 'Space' || e.code === 'Enter')) {
+      e.preventDefault(); beginFlight(); return
     }
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault()
     if (!keys.has(e.code)) {
@@ -116,13 +319,15 @@ export function startGame() {
       if (e.code === 'KeyE' && playing) {
         dragon.triggerRoar()
         fx.triggerRoarWave(dragon.getMuzzleWorld(), dragon.root.quaternion)
+        war.applyRoar(dragon.state.pos)
         audio.playRoar()
         camPunch = Math.min(1, camPunch + 0.65)
       }
       if (e.code === 'KeyT') {
         const p = sky.nextPreset()
         timeBtn.textContent = p.label
-        showToast(p.label.toUpperCase(), 'Atmosfer güncellendi', 2.0)
+        setTimeout(refreshEnvMap, 450)
+        showToast(p.label.toUpperCase(), 'Gökyüzü ve ışık güncellendi', 2.0)
       }
       if (e.code === 'KeyV') {
         camMode = (camMode + 1) % CAM_LABELS.length
@@ -131,30 +336,27 @@ export function startGame() {
       if (e.code === 'KeyH') {
         hudHidden = !hudHidden
         hudEl.style.opacity = hudHidden ? '0' : ''
+        toastEl.style.display = hudHidden ? 'none' : ''
       }
       if (e.code === 'KeyM') {
         const m = audio.toggleMute()
         muteBtn.textContent = m ? 'Ses: Kapalı' : 'Ses: Açık'
       }
+      if (e.code === 'Digit1' && playing) openHammerModal('blue')
+      if (e.code === 'Digit2' && playing) openHammerModal('red')
     }
     keys.add(e.code)
   })
   window.addEventListener('keyup', (e) => keys.delete(e.code))
-  window.addEventListener('blur', () => {
-    keys.clear()
-    mouseFire = false
-    orbiting = false
-  })
+  window.addEventListener('blur', () => { keys.clear(); mouseFire = false; orbiting = false })
 
   const dom = renderer.domElement
   dom.addEventListener('contextmenu', (e) => e.preventDefault())
   dom.addEventListener('pointerdown', (e) => {
-    if (!playing) return
+    if (!playing || paused) return
     audio.ensure()
     if (e.button === 2) {
-      orbiting = true
-      lastPX = e.clientX
-      lastPY = e.clientY
+      orbiting = true; lastPX = e.clientX; lastPY = e.clientY
     } else if (e.button === 0) {
       mouseFire = true
     }
@@ -164,17 +366,16 @@ export function startGame() {
     if (e.button === 0) mouseFire = false
   })
   window.addEventListener('pointermove', (e) => {
+    if (paused) return
     if (orbiting) {
       orbitYaw -= (e.clientX - lastPX) * 0.0065
       orbitPitch = clamp(orbitPitch + (e.clientY - lastPY) * 0.005, -0.45, 1.05)
-      lastPX = e.clientX
-      lastPY = e.clientY
+      lastPX = e.clientX; lastPY = e.clientY
       return
     }
     if (!playing) return
     const nx = (e.clientX / window.innerWidth) * 2 - 1
     const ny = (e.clientY / window.innerHeight) * 2 - 1
-    // Gentle center deadzone so straight flight stays rock-solid
     mouseX = Math.abs(nx) < 0.06 ? 0 : (nx - Math.sign(nx) * 0.06) / 0.94
     mouseY = Math.abs(ny) < 0.06 ? 0 : (ny - Math.sign(ny) * 0.06) / 0.94
     mouseActive = true
@@ -184,210 +385,255 @@ export function startGame() {
     camera.aspect = window.innerWidth / window.innerHeight
     camera.updateProjectionMatrix()
     renderer.setSize(window.innerWidth, window.innerHeight)
+    composer.setSize(window.innerWidth, window.innerHeight)
+    bloom.setSize(window.innerWidth, window.innerHeight)
+    sizeOverlay()
   })
 
-  // --- 5. CINEMATIC WEIGHTED CAMERA STATE ---
-  const camPos = new THREE.Vector3(160, 155, 2245)
-  const camLook = new THREE.Vector3(160, 145, 2150)
-  const desiredPos = new THREE.Vector3()
-  const desiredLook = new THREE.Vector3()
-  const tmpBack = new THREE.Vector3()
-  const tmpRight = new THREE.Vector3()
-  const tmpUp = new THREE.Vector3()
+  function syncWarHud() {
+    const ws = war.getStats()
+    blueTotalEl.textContent = ws.blue.total
+    redTotalEl.textContent = ws.red.total
+    blueFlagsEl.textContent = `${ws.blue.flags} ⚑`
+    redFlagsEl.textContent = `${ws.red.flags} ⚑`
+    blueBreakEl.textContent = `🪖${ws.blue.infantry} 🚛${ws.blue.motorized} 🛡️${ws.blue.tank} ✈️${ws.blue.jet} 🎯${ws.blue.aa}`
+    redBreakEl.textContent = `🪖${ws.red.infantry} 🚛${ws.red.motorized} 🛡️${ws.red.tank} ✈️${ws.red.jet} 🎯${ws.red.aa}`
+    killsValEl.textContent = ws.dragonKills
+    for (let i = 0; i < ws.flags.length; i++) {
+      const fl = ws.flags[i]
+      const fp = flagPills[i]
+      fp.el.dataset.owner = fl.owner
+      fp.el.classList.toggle('contested', fl.contested)
+      fp.bar.style.width = `${Math.round(Math.abs(fl.progress) * 100)}%`
+    }
+  }
+
+  // Draw crisp 3D-projected floating A..G flag markers over Istanbul
+  const projV = new THREE.Vector3()
+  function drawFlagOverlay() {
+    const W = window.innerWidth, H = window.innerHeight
+    ovCtx.clearRect(0, 0, W, H)
+    if (!playing || hudHidden) return
+    const dp = dragon.state.pos
+    for (const fl of war.flags) {
+      projV.set(fl.x, fl.pos.y + 62, fl.z)
+      projV.project(camera)
+      if (projV.z < -1 || projV.z > 1) continue
+      const sx = (projV.x * 0.5 + 0.5) * W
+      const sy = (-projV.y * 0.5 + 0.5) * H
+      if (sx < -30 || sx > W + 30 || sy < -30 || sy > H + 30) continue
+      const distKm = (dp.distanceTo(fl.pos) / 1000).toFixed(1)
+      const col = fl.owner === 'blue' ? '#3ba0ff' : fl.owner === 'red' ? '#ff4757' : '#e8eef5'
+      const bg = fl.owner === 'blue' ? 'rgba(18,54,116,.78)' : fl.owner === 'red' ? 'rgba(116,20,30,.78)' : 'rgba(20,26,38,.72)'
+
+      ovCtx.save()
+      ovCtx.translate(sx, sy)
+      // Tactical diamond frame
+      ovCtx.beginPath()
+      ovCtx.moveTo(0, -15); ovCtx.lineTo(15, 0); ovCtx.lineTo(0, 15); ovCtx.lineTo(-15, 0); ovCtx.closePath()
+      ovCtx.fillStyle = bg
+      ovCtx.fill()
+      ovCtx.lineWidth = fl.contested ? 2.5 : 1.8
+      ovCtx.strokeStyle = fl.contested ? '#ffd452' : col
+      ovCtx.stroke()
+
+      ovCtx.fillStyle = '#fff9ec'
+      ovCtx.font = '700 12px system-ui,sans-serif'
+      ovCtx.textAlign = 'center'
+      ovCtx.textBaseline = 'middle'
+      ovCtx.fillText(fl.key, 0, 0.5)
+
+      ovCtx.font = '600 10px system-ui,sans-serif'
+      ovCtx.fillStyle = 'rgba(255,248,232,.85)'
+      ovCtx.fillText(`${distKm} km`, 0, 24)
+      ovCtx.restore()
+    }
+  }
+
+  // --- 7. CINEMATIC CHASE CAMERA & MAIN LOOP ---
+  const camPos = new THREE.Vector3(140, 165, 1720)
+  const camLook = new THREE.Vector3(140, 150, 1620)
+  const desiredPos = new THREE.Vector3(), desiredLook = new THREE.Vector3()
+  const tmpBack = new THREE.Vector3(), tmpRight = new THREE.Vector3(), tmpUp = new THREE.Vector3()
 
   let lastTime = performance.now() * 0.001
   let uiAccum = 0
   let shadowTick = 0
 
-  function frame() {
-    requestAnimationFrame(frame)
-    const now = performance.now() * 0.001
-    const dt = clamp(now - lastTime, 0.001, 0.05)
-    lastTime = now
-    U.uTime.value += dt
-
-    // Build combined keyboard + smooth mouse flight input (or sweeping cinematic autopilot on intro screen)
-    const kTurn =
-      (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
-      (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
-    const kPitch =
-      (keys.has('KeyW') || keys.has('ArrowUp') ? -1 : 0) +
-      (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)
-
-    let input
-    if (!playing) {
-      // Majestic golden-hour autopilot gliding down the Bosphorus toward 15 Temmuz Bridge!
-      const autoTurn = Math.sin(U.uTime.value * 0.22) * 0.22
-      const targetAlt = 148 + Math.sin(U.uTime.value * 0.35) * 18
-      const autoPitch = clamp((targetAlt - dragon.state.pos.y) * 0.012, -0.25, 0.25)
-      input = {
-        turn: autoTurn,
-        pitch: autoPitch,
-        flap: Math.sin(U.uTime.value * 0.55) > 0.78,
-        dive: false,
-        flare: false,
-        fire: false,
-      }
-      // Gently loop intro path if it flies far north
-      if (dragon.state.pos.z < -2400) {
-        dragon.state.pos.set(160, 148, 2250)
-        dragon.state.yaw = 0.04
-      }
-    } else {
-      // Keyboard overrides mouse on that axis immediately so both feel 100% crisp
-      const turn = kTurn !== 0 ? kTurn : mouseActive ? clamp(mouseX * 1.15, -1, 1) : 0
-      const pitch = kPitch !== 0 ? kPitch : mouseActive ? clamp(-mouseY * 0.92, -1, 1) : 0
-      input = {
-        turn,
-        pitch,
-        flap: keys.has('Space'),
-        dive: keys.has('ShiftLeft') || keys.has('ShiftRight'),
-        flare: keys.has('KeyB') || keys.has('KeyC'),
-        fire: keys.has('KeyF') || mouseFire,
-      }
-    }
-
-    // Step dragon physics & wing articulation
-    dragon.update(dt, input, {
-      onWingbeat(strength, alt) {
-        if (playing) {
-          audio.playWingbeat(strength, alt)
-          camPunch = Math.min(1.0, camPunch + 0.55 * strength)
-        }
-      },
-      onUnderBridge(name) {
-        if (playing) {
-          audio.playStunt()
-          showToast('KÖPRÜ ALTI GEÇİŞİ!', name, 3.2)
-          camPunch = Math.min(1.0, camPunch + 0.5)
-        }
-      },
-    })
-
-    // Step VFX & Istanbul beacons
-    const litCount = fx.update(dt, U.uTime.value, dragon, {
-      onBeaconLit(lm, total, max) {
-        audio.playChime(total)
-        camPunch = 0.75
-        if (total === max) {
-          showToast('BOĞAZIN ALTIN EJDERHASI!', 'İstanbul’un 7 meşalesi yandı — Altın Alev açıldı!', 6.0)
-        } else {
-          showToast(`${lm.name.toUpperCase()} · MEŞALE YANDI (${total}/${max})`, lm.sub, 4.0)
-        }
-      },
-    })
-
-    // Update water flap ripple pulse & Istanbul bridges/ferries/lights
-    water.setFlapPulse(dragon.state.flapPulse)
-    istanbul.update(dt, U.uTime.value, U.uNight.value)
-
-    // --- 6. CINEMATIC WEIGHTED CAMERA FOLLOW ---
-    const st = dragon.state
-    const fwd = dragon.getForward()
-    tmpBack.copy(fwd).negate()
-    tmpUp.set(0, 1, 0)
-    tmpRight.crossVectors(fwd, tmpUp).normalize()
-
-    camPunch = Math.max(0, camPunch - dt * 2.6)
-
-    if (!playing) {
-      // Sweeping hero showcase camera framing dragon + blazing sunset behind 15 Temmuz Bridge + golden Bosphorus!
-      const ang = 0.24 + Math.sin(U.uTime.value * 0.25) * 0.34
-      desiredPos
-        .copy(st.pos)
-        .addScaledVector(tmpBack, Math.cos(ang) * 32)
-        .addScaledVector(tmpRight, Math.sin(ang) * 26)
-      desiredPos.y += 7.2
-      desiredLook.copy(st.pos).addScaledVector(fwd, 28)
-      desiredLook.y += 1.5
-      camPos.lerp(desiredPos, Math.min(1, dt * 3.5))
-      camLook.lerp(desiredLook, Math.min(1, dt * 4.5))
-      camera.fov += (56 - camera.fov) * Math.min(1, dt * 4)
-    } else {
-      // Smoothly return right-drag orbit back behind dragon when released
-      if (!orbiting) {
-        orbitYaw *= Math.exp(-dt * 2.8)
-        orbitPitch += (0.16 - orbitPitch) * Math.min(1, dt * 2.8)
-      }
-      const dist = camMode === 1 ? 22 : camMode === 2 ? 52 : 34
-      const lift = camMode === 1 ? 5.8 : camMode === 2 ? 15.5 : 10.2
-      const speedExtra = clamp((st.speed - 55) * 0.14, -2, 12)
-
-      // Rotate chase offset by free orbit angle
-      const totalDist = dist + speedExtra
-      const baseYaw = st.yaw + orbitYaw
-      const ox = Math.sin(baseYaw) * Math.cos(orbitPitch) * totalDist
-      const oz = Math.cos(baseYaw) * Math.cos(orbitPitch) * totalDist
-      const oy = Math.sin(orbitPitch) * totalDist + lift * 0.5
-
-      // Tactile wingbeat heave & subtle dive rumble transmitted to camera!
-      const wingCamKick = -st.bodyHeave * 0.28 + Math.sin(U.uTime.value * 36) * camPunch * 0.22
-      const diveShake = st.speed > 100 ? (Math.random() - 0.5) * 0.18 * ((st.speed - 100) / 50) : 0
-
-      desiredPos.set(st.pos.x + ox + diveShake, Math.max(4.5, st.pos.y + oy + wingCamKick), st.pos.z + oz + diveShake)
-      desiredLook.copy(st.pos).addScaledVector(fwd, 36)
-      desiredLook.y += 2.2
-
-      const lag = camMode === 1 ? 8.5 : 6.2
-      camPos.lerp(desiredPos, Math.min(1, dt * lag))
-      camLook.lerp(desiredLook, Math.min(1, dt * 9.5))
-
-      // Dynamic FOV kick: widens dramatically during screaming high-speed dives!
-      const targetFov = (camMode === 2 ? 64 : 56) + clamp((st.speed - 50) * 0.22, -3, 21) + camPunch * 2.4
-      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 4.5)
-    }
-    camera.position.copy(camPos)
-    camera.lookAt(camLook)
-    camera.updateProjectionMatrix()
-
-    // Update sky LUT, lighting, cloud shell & dragon shadow map
-    sky.update(dt, camera)
-    if (shadowTick++ % 2 === 0) dragon.renderShadow()
-    if (playing) audio.update(st.speed, st.altitude, st.breath, st.skimmingWater)
-
-    // Render full scene!
-    renderer.render(scene, camera)
-
-    // Update minimalist HUD (throttled ~12Hz for zero DOM jank)
-    uiAccum += dt
-    if (toastTimer > 0) {
-      toastTimer -= dt
-      if (toastTimer <= 0) toastEl.classList.remove('show')
-    }
-    if (uiAccum > 0.08 && playing) {
-      uiAccum = 0
-      altEl.textContent = `${Math.round(st.altitude)} m`
-      spdEl.textContent = `${Math.round(st.speed * 3.6)} km/s`
-      stamBar.style.transform = `scaleX(${st.stamina.toFixed(3)})`
-      districtEl.textContent = districtName(st.pos.x, st.pos.z)
-      beaconCountEl.textContent = `${litCount} / ${LANDMARKS.length}`
-
-      const near = fx.getNearestUnlit(st.pos)
-      if (near.landmark) {
-        const dx = near.landmark.x - st.pos.x
-        const dz = near.landmark.z - st.pos.z
-        // Angle from dragon forward (-sin(yaw), -cos(yaw)) to target
-        const worldAng = Math.atan2(dx, -dz)
-        const relDeg = ((worldAng + st.yaw) * 180) / Math.PI
-        compassArrow.style.transform = `rotate(${relDeg.toFixed(1)}deg)`
-        compassTarget.textContent = `${near.landmark.name} · ${(near.dist / 1000).toFixed(1)} km`
-      } else {
-        compassArrow.style.transform = `rotate(0deg)`
-        compassTarget.textContent = 'Tüm Meşaleler Yandı · Altın Alev'
-      }
-    }
-  }
-
   function snapCamera() {
     const st = dragon.state
     const dist = 34
     camPos.set(st.pos.x + Math.sin(st.yaw) * dist, Math.max(6, st.pos.y + 11), st.pos.z + Math.cos(st.yaw) * dist)
-    camLook.set(st.pos.x - Math.sin(st.yaw) * 32, st.pos.y + 2, st.pos.z - Math.cos(st.yaw) * 32)
+    camLook.set(st.pos.x - Math.sin(st.yaw) * 34, st.pos.y + 2, st.pos.z - Math.cos(st.yaw) * 34)
+    camera.position.copy(camPos)
+    camera.lookAt(camLook)
   }
 
-  // Expose lightweight debug handle for automated verification
-  window.__BOGAZ__ = { dragon, sky, fx, beginFlight, setPreset: sky.setPreset, snapCamera, TIME_PRESETS }
+  function frame() {
+    requestAnimationFrame(frame)
+    const now = performance.now() * 0.001
+    const dt = paused ? 0 : clamp(now - lastTime, 0.001, 0.05)
+    lastTime = now
+
+    if (!paused) {
+      U.uTime.value += dt
+
+      const kTurn =
+        (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
+        (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
+      const kPitch =
+        (keys.has('KeyW') || keys.has('ArrowUp') ? -1 : 0) +
+        (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)
+
+      let input
+      if (!playing) {
+        const autoTurn = Math.sin(U.uTime.value * 0.22) * 0.18
+        const targetAlt = 152 + Math.sin(U.uTime.value * 0.35) * 16
+        input = {
+          turn: autoTurn,
+          pitch: clamp((targetAlt - dragon.state.pos.y) * 0.012, -0.25, 0.25),
+          flap: Math.sin(U.uTime.value * 0.6) > 0.72,
+          dive: false,
+          flare: false,
+          fire: false,
+        }
+        if (dragon.state.pos.z < -1800) {
+          dragon.state.pos.set(140, 155, 1680)
+          dragon.state.yaw = 0.04
+        }
+      } else {
+        const turn = kTurn !== 0 ? kTurn : mouseActive ? clamp(mouseX * 1.15, -1, 1) : 0
+        const pitch = kPitch !== 0 ? kPitch : mouseActive ? clamp(-mouseY * 0.96, -1, 1) : 0
+        input = {
+          turn,
+          pitch,
+          flap: keys.has('Space'),
+          dive: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+          flare: keys.has('KeyB') || keys.has('KeyC'),
+          fire: keys.has('KeyF') || mouseFire,
+        }
+      }
+
+      dragon.update(dt, input, {
+        onWingbeat(strength, alt) {
+          if (playing) {
+            audio.playWingbeat(strength, alt)
+            camPunch = Math.min(1.0, camPunch + 0.55 * strength)
+          }
+        },
+        onUnderBridge(name) {
+          if (playing) {
+            audio.playStunt()
+            showToast('KÖPRÜ ALTI GEÇİŞİ!', name, 3.0)
+            camPunch = Math.min(1, camPunch + 0.5)
+          }
+        },
+      })
+
+      fx.update(dt, dragon)
+      if (dragon.state.breath > 0.25) {
+        war.applyDragonFire(dragon.getMuzzleWorld(), dragon.getForward(), dt, (killed, total) => {
+          camPunch = Math.min(1, camPunch + 0.35)
+          if (total % 3 === 1 || killed >= 2) {
+            showToast(`🔥 ${total} BİRLİK KÜLE DÖNDÜ!`, 'Ejderha ateşi cepheyi yarıyor', 2.0)
+          }
+        })
+      }
+
+      war.update(dt, U.uTime.value, dragon.state)
+      water.setFlapPulse(dragon.state.flapPulse)
+      istanbul.update(dt, U.uTime.value, U.uNight.value)
+
+      // Update weighted camera
+      const st = dragon.state
+      const fwd = dragon.getForward()
+      tmpBack.copy(fwd).negate()
+      tmpUp.set(0, 1, 0)
+      tmpRight.crossVectors(fwd, tmpUp).normalize()
+      camPunch = Math.max(0, camPunch - dt * 2.6)
+
+      if (!playing) {
+        const ang = 0.24 + Math.sin(U.uTime.value * 0.24) * 0.32
+        desiredPos.copy(st.pos).addScaledVector(tmpBack, Math.cos(ang) * 32).addScaledVector(tmpRight, Math.sin(ang) * 26)
+        desiredPos.y += 7.5
+        desiredLook.copy(st.pos).addScaledVector(fwd, 32); desiredLook.y += 1.0
+        camPos.lerp(desiredPos, Math.min(1, dt * 3.5))
+        camLook.lerp(desiredLook, Math.min(1, dt * 4.5))
+        camera.fov += (56 - camera.fov) * Math.min(1, dt * 4)
+      } else {
+        if (!orbiting) {
+          orbitYaw *= Math.exp(-dt * 2.8)
+          orbitPitch += (0.16 - orbitPitch) * Math.min(1, dt * 2.8)
+        }
+        const dist = camMode === 1 ? 22 : camMode === 2 ? 54 : 35
+        const lift = camMode === 1 ? 5.8 : camMode === 2 ? 16.0 : 10.5
+        const speedExtra = clamp((st.speed - 55) * 0.14, -2, 13)
+        const totalDist = dist + speedExtra
+        const baseYaw = st.yaw + orbitYaw
+        const ox = Math.sin(baseYaw) * Math.cos(orbitPitch) * totalDist
+        const oz = Math.cos(baseYaw) * Math.cos(orbitPitch) * totalDist
+        const oy = Math.sin(orbitPitch) * totalDist + lift * 0.5
+        const wingCamKick = -st.bodyHeave * 0.28 + Math.sin(U.uTime.value * 36) * camPunch * 0.22
+        const diveShake = st.speed > 105 ? (Math.random() - 0.5) * 0.18 * ((st.speed - 105) / 55) : 0
+
+        desiredPos.set(st.pos.x + ox + diveShake, Math.max(4.5, st.pos.y + oy + wingCamKick), st.pos.z + oz + diveShake)
+        desiredLook.copy(st.pos).addScaledVector(fwd, 38); desiredLook.y += 2.0
+        const lag = camMode === 1 ? 8.5 : 6.2
+        camPos.lerp(desiredPos, Math.min(1, dt * lag))
+        camLook.lerp(desiredLook, Math.min(1, dt * 9.5))
+
+        const targetFov = (camMode === 2 ? 64 : 56) + clamp((st.speed - 50) * 0.22, -3, 21) + camPunch * 2.4
+        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 4.5)
+      }
+      camera.position.copy(camPos)
+      camera.lookAt(camLook)
+      camera.updateProjectionMatrix()
+
+      sky.update(dt, camera)
+      if (shadowTick++ % 2 === 0) dragon.renderShadow()
+      if (playing) audio.update(st.speed, st.altitude, st.breath, st.skimmingWater)
+
+      uiAccum += dt
+      if (toastTimer > 0) {
+        toastTimer -= dt
+        if (toastTimer <= 0) toastEl.classList.remove('show')
+      }
+      if (uiAccum > 0.1 && playing) {
+        uiAccum = 0
+        altEl.textContent = `${Math.round(st.altitude)} m`
+        spdEl.textContent = `${Math.round(st.speed * 3.6)} km/s`
+        stamBar.style.transform = `scaleX(${st.stamina.toFixed(3)})`
+        districtEl.textContent = districtName(st.pos.x, st.pos.z)
+        syncWarHud()
+      }
+    }
+
+    composer.render()
+    drawFlagOverlay()
+  }
+
+  syncWarHud()
+  window.__BOGAZ__ = {
+    dragon,
+    sky,
+    fx,
+    war,
+    beginFlight,
+    openHammerModal,
+    closeHammerModal,
+    setPreset: (i, inst) => {
+      const p = sky.setPreset(i, inst)
+      if (inst) refreshEnvMap()
+      return p
+    },
+    snapCamera,
+    TIME_PRESETS,
+  }
   frame()
 }
 
-startGame()
+startGame().catch((err) => {
+  console.error(err)
+  const el = document.getElementById('loadTxt')
+  if (el) el.textContent = 'Yükleme hatası: ' + err.message
+})

@@ -337,3 +337,8 @@
 .orbit .artwork::before {
   background: #051123 url("/orbit/cover.webp") 50% 50% / cover no-repeat;
 }
+.dragon { --accent: #ffb85c; }
+.dragon .artwork::before {
+  background: #0a1020 url("/games/bogaz-ejderhasi-cover.jpg") 50% 48% / cover no-repeat;
+}
+

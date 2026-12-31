@@ -3,92 +3,162 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Boğaz Ejderhası · İstanbul</title>
+<title>Boğaz Ejderhası · İstanbul Savaşı</title>
 <style>
   *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-  html,body{width:100%;height:100%;overflow:hidden;background:#0a0e18;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#f7f1e3;user-select:none;-webkit-user-select:none}
-  canvas{display:block;width:100%;height:100%;cursor:crosshair}
+  html,body{width:100%;height:100%;overflow:hidden;background:#070a12;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#f7f1e3;user-select:none;-webkit-user-select:none}
+  canvas{display:block;width:100%;height:100%}
+  #overlay{position:fixed;inset:0;pointer-events:none;z-index:8}
+  #vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 58%,rgba(4,7,14,.46) 100%);z-index:2}
 
-  /* Subtle cinematic lens vignette */
-  #vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 56%,rgba(5,8,16,.46) 100%);z-index:2}
+  /* Asset Loading Curtain */
+  #loader{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#070a12;transition:opacity .55s ease,visibility .55s ease}
+  #loader.done{opacity:0;visibility:hidden;pointer-events:none}
+  .loadTitle{font-family:'Palatino Linotype',Georgia,serif;font-size:28px;letter-spacing:.14em;color:#f7d083}
+  .loadTrack{width:260px;height:5px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden}
+  #loadBar{width:100%;height:100%;transform:scaleX(.1);transform-origin:left;background:linear-gradient(90deg,#e0702a,#ffd36b);transition:transform .2s ease}
+  #loadTxt{font-size:12px;color:rgba(247,241,227,.72);letter-spacing:.08em}
 
-  /* Live cinematic intro overlay: title cleanly at top, button at bottom, dragon 100% unobstructed in center! */
-  #intro{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:5.5vh 24px 5.5vh;background:linear-gradient(180deg,rgba(8,10,18,.58) 0%,rgba(8,10,18,.0) 28%,rgba(8,10,18,.0) 68%,rgba(8,10,18,.74) 100%);transition:opacity .7s ease,visibility .7s ease}
+  /* Intro Overlay: Title at top, Start button at bottom, Dragon + Bridge clash 100% visible in center */
+  #intro{position:fixed;inset:0;z-index:25;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:4.8vh 24px 4.8vh;background:linear-gradient(180deg,rgba(6,8,16,.64) 0%,rgba(6,8,16,0) 27%,rgba(6,8,16,0) 68%,rgba(6,8,16,.80) 100%);transition:opacity .65s ease,visibility .65s ease}
   #intro.hidden{opacity:0;visibility:hidden;pointer-events:none}
   .introTop,.introBottom{display:flex;flex-direction:column;align-items:center}
-  .eyebrow{letter-spacing:.42em;font-size:11px;text-transform:uppercase;color:#f2c97d;opacity:.95;margin-bottom:6px;text-shadow:0 2px 12px rgba(0,0,0,.85)}
-  .title{font-family:'Palatino Linotype','Book Antiqua',Georgia,serif;font-size:clamp(32px,5.2vw,60px);font-weight:700;letter-spacing:.1em;text-align:center;background:linear-gradient(180deg,#fff7e2 0%,#f4c773 56%,#d8853a 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 6px 24px rgba(0,0,0,.85));margin-bottom:6px}
-  .subtitle{max-width:560px;text-align:center;font-size:14px;line-height:1.5;color:rgba(247,241,227,.9);text-shadow:0 2px 10px rgba(0,0,0,.9);margin-bottom:18px}
-  #startBtn{appearance:none;border:1px solid rgba(246,204,122,.65);background:linear-gradient(180deg,rgba(230,152,58,.92) 0%,rgba(176,86,28,.95) 100%);color:#fff9ec;font-size:15px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;padding:15px 40px;border-radius:999px;cursor:pointer;box-shadow:0 10px 34px rgba(0,0,0,.55),0 0 32px rgba(240,148,54,.35);transition:transform .18s ease,box-shadow .18s ease,filter .18s ease}
-  #startBtn:hover{transform:translateY(-2px) scale(1.03);filter:brightness(1.08);box-shadow:0 14px 42px rgba(0,0,0,.6),0 0 42px rgba(255,174,72,.55)}
-  .introKeys{display:flex;flex-wrap:wrap;justify-content:center;gap:14px 20px;margin-top:22px;font-size:12px;color:rgba(247,241,227,.75);text-shadow:0 1px 6px rgba(0,0,0,.9)}
-  .introKeys kbd{display:inline-block;padding:2px 7px;border-radius:5px;border:1px solid rgba(255,224,166,.35);background:rgba(16,20,32,.62);color:#ffd78a;font-family:inherit;font-size:11px;font-weight:600;margin-right:5px}
+  .eyebrow{letter-spacing:.42em;font-size:11px;text-transform:uppercase;color:#f2c97d;margin-bottom:6px;text-shadow:0 2px 12px rgba(0,0,0,.9)}
+  .title{font-family:'Palatino Linotype','Book Antiqua',Georgia,serif;font-size:clamp(32px,5.2vw,60px);font-weight:700;letter-spacing:.1em;text-align:center;background:linear-gradient(180deg,#fff7e2 0%,#f4c773 56%,#d8853a 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 6px 24px rgba(0,0,0,.9));margin-bottom:6px}
+  .subtitle{max-width:620px;text-align:center;font-size:14px;line-height:1.52;color:rgba(247,241,227,.92);text-shadow:0 2px 10px rgba(0,0,0,.95);margin-bottom:18px}
+  #startBtn{appearance:none;border:1px solid rgba(246,204,122,.72);background:linear-gradient(180deg,rgba(232,148,50,.95) 0%,rgba(176,78,24,.96) 100%);color:#fff9ec;font-size:15px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;padding:15px 42px;border-radius:999px;cursor:pointer;box-shadow:0 10px 36px rgba(0,0,0,.6),0 0 36px rgba(244,148,52,.42);transition:transform .18s,filter .18s}
+  #startBtn:hover{transform:translateY(-2px) scale(1.03);filter:brightness(1.08)}
+  .introKeys{display:flex;flex-wrap:wrap;justify-content:center;gap:10px 16px;margin-top:18px;font-size:11.5px;color:rgba(247,241,227,.8);text-shadow:0 1px 6px rgba(0,0,0,.95)}
+  .introKeys kbd{display:inline-block;padding:2px 7px;border-radius:5px;border:1px solid rgba(255,224,166,.35);background:rgba(14,18,30,.72);color:#ffd78a;font-family:inherit;font-size:11px;font-weight:600;margin-right:4px}
 
-  /* Minimalist luxury in-flight HUD */
-  #hud{position:fixed;inset:0;z-index:10;pointer-events:none;opacity:0;transition:opacity .65s ease}
+  /* In-flight HUD */
+  #hud{position:fixed;inset:0;z-index:12;pointer-events:none;opacity:0;transition:opacity .55s ease}
   #hud.visible{opacity:1}
 
-  .topBar{position:absolute;top:18px;left:22px;right:22px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-  .locCard{background:rgba(10,14,24,.46);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.24);border-radius:14px;padding:10px 16px;min-width:210px}
-  .locLabel{font-size:10px;letter-spacing:.26em;text-transform:uppercase;color:#ebb967;margin-bottom:2px}
-  #district{font-family:'Palatino Linotype',Georgia,serif;font-size:18px;font-weight:700;letter-spacing:.03em;color:#fff7e6}
+  .topBar{position:absolute;top:14px;left:18px;right:18px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .locCard{background:rgba(8,12,22,.56);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.24);border-radius:12px;padding:9px 14px;min-width:185px}
+  .locLabel{font-size:9px;letter-spacing:.26em;text-transform:uppercase;color:#ebb967;margin-bottom:2px}
+  #district{font-family:'Palatino Linotype',Georgia,serif;font-size:16px;font-weight:700;color:#fff7e6}
 
-  .compassBox{display:flex;align-items:center;gap:11px;background:rgba(10,14,24,.46);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.24);border-radius:999px;padding:8px 18px}
-  .arrowWrap{width:26px;height:26px;border-radius:50%;border:1px solid rgba(255,212,126,.45);display:flex;align-items:center;justify-content:center;background:rgba(255,196,92,.10)}
-  #compassArrow{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:11px solid #ffd272;transform-origin:center 7px;transition:transform .08s linear}
-  .compassText{display:flex;flex-direction:column}
-  .compassMeta{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:#ebb967}
-  #compassTarget{font-size:13px;font-weight:600;color:#fff6e2}
-  .beaconPill{font-size:12px;font-weight:700;color:#ffda85;padding-left:10px;border-left:1px solid rgba(255,220,150,.22)}
+  /* MAVI vs KIRMIZI WAR SCOREBOARD + HAMMER BUTTONS + A..G FLAGS */
+  .warCenter{display:flex;flex-direction:column;align-items:center;gap:7px;pointer-events:auto}
+  .warBar{display:flex;align-items:center;gap:10px;background:rgba(8,12,22,.68);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,228,176,.22);border-radius:16px;padding:7px 12px;box-shadow:0 8px 28px rgba(0,0,0,.45)}
+  .factionBox{display:flex;align-items:center;gap:9px}
+  .factionInfo{display:flex;flex-direction:column}
+  .factionInfo.right{align-items:flex-end}
+  .fRow{display:flex;align-items:baseline;gap:8px}
+  .fName{font-size:12px;font-weight:800;letter-spacing:.14em}
+  .fName.blue{color:#5bb4ff}
+  .fName.red{color:#ff5b69}
+  .fTotal{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;color:#fff}
+  .fFlags{font-size:11px;font-weight:700;padding:1px 6px;border-radius:99px;background:rgba(255,255,255,.1)}
+  .fBreak{font-size:10px;color:rgba(240,242,248,.76);letter-spacing:.02em;white-space:nowrap}
 
-  .actionBtns{display:flex;gap:8px;pointer-events:auto}
-  .pillBtn{appearance:none;background:rgba(10,14,24,.50);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.28);color:#f7ecd5;font-size:12px;font-weight:600;padding:8px 13px;border-radius:999px;cursor:pointer;transition:background .16s,border-color .16s}
-  .pillBtn:hover{background:rgba(235,164,68,.26);border-color:rgba(255,216,136,.65)}
+  .hammerBtn{appearance:none;width:38px;height:38px;border-radius:11px;display:grid;place-items:center;font-size:18px;cursor:pointer;transition:transform .15s,box-shadow .15s,filter .15s}
+  .hammerBtn.blue{border:1px solid rgba(90,178,255,.65);background:linear-gradient(180deg,rgba(40,122,235,.88),rgba(20,70,165,.92));box-shadow:0 0 18px rgba(56,148,255,.35)}
+  .hammerBtn.red{border:1px solid rgba(255,102,114,.65);background:linear-gradient(180deg,rgba(225,52,66,.88),rgba(154,24,36,.92));box-shadow:0 0 18px rgba(255,66,82,.35)}
+  .hammerBtn:hover{transform:scale(1.08);filter:brightness(1.14)}
+
+  .vsMid{display:flex;flex-direction:column;align-items:center;padding:0 10px;border-left:1px solid rgba(255,255,255,.12);border-right:1px solid rgba(255,255,255,.12)}
+  .vsBadge{font-size:11px;font-weight:900;letter-spacing:.2em;color:#ffd57a}
+  .killStat{font-size:11px;font-weight:700;color:#ffae5c;margin-top:2px;white-space:nowrap}
+
+  #flagStrip{display:flex;gap:6px}
+  .flagPill{display:flex;flex-direction:column;align-items:center;min-width:34px;padding:3px 7px 4px;border-radius:8px;background:rgba(10,14,24,.66);border:1px solid rgba(255,255,255,.22);transition:border-color .2s,background .2s}
+  .flagPill[data-owner="blue"]{border-color:rgba(76,170,255,.85);background:rgba(20,66,145,.72)}
+  .flagPill[data-owner="red"]{border-color:rgba(255,82,96,.85);background:rgba(138,24,36,.72)}
+  .flagPill.contested{border-color:#ffd452;box-shadow:0 0 12px rgba(255,212,82,.55)}
+  .fpKey{font-size:11px;font-weight:800;color:#fff}
+  .fpBar{width:22px;height:3px;border-radius:99px;background:rgba(255,255,255,.18);margin-top:2px;overflow:hidden}
+  .fpBar i{display:block;height:100%;background:#fff}
+  .flagPill[data-owner="blue"] .fpBar i{background:#66c2ff}
+  .flagPill[data-owner="red"] .fpBar i{background:#ff6b78}
+
+  .actionBtns{display:flex;gap:7px;pointer-events:auto}
+  .pillBtn{appearance:none;background:rgba(8,12,22,.58);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.28);color:#f7ecd5;font-size:11.5px;font-weight:600;padding:8px 12px;border-radius:999px;cursor:pointer;transition:background .16s,border-color .16s}
+  .pillBtn:hover{background:rgba(235,164,68,.28);border-color:rgba(255,216,136,.65)}
 
   /* Bottom flight telemetry */
-  .bottomBar{position:absolute;bottom:18px;left:22px;right:22px;display:flex;align-items:flex-end;justify-content:space-between;gap:14px}
-  .gauges{display:flex;gap:10px}
-  .gauge{background:rgba(10,14,24,.48);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.22);border-radius:12px;padding:9px 14px;min-width:96px}
-  .gLbl{font-size:9px;letter-spacing:.24em;text-transform:uppercase;color:rgba(242,201,125,.8);margin-bottom:3px}
-  .gVal{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;color:#fff8ea}
-  .stamWrap{width:136px}
-  .stamTrack{height:7px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden;margin-top:8px}
-  #stamBar{width:100%;height:100%;transform-origin:left center;background:linear-gradient(90deg,#e0702a 0%,#ffd36b 100%);border-radius:999px}
-
-  .hintStrip{background:rgba(10,14,24,.44);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,224,166,.16);border-radius:999px;padding:7px 15px;font-size:11px;color:rgba(247,241,227,.8);display:flex;flex-wrap:wrap;gap:12px}
+  .bottomBar{position:absolute;bottom:16px;left:18px;right:18px;display:flex;align-items:flex-end;justify-content:space-between;gap:14px}
+  .gauges{display:flex;gap:9px}
+  .gauge{background:rgba(8,12,22,.56);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.22);border-radius:12px;padding:8px 13px;min-width:92px}
+  .gLbl{font-size:9px;letter-spacing:.24em;text-transform:uppercase;color:rgba(242,201,125,.82);margin-bottom:2px}
+  .gVal{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;color:#fff8ea}
+  .stamWrap{width:130px}
+  .stamTrack{height:7px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden;margin-top:7px}
+  #stamBar{width:100%;height:100%;transform-origin:left center;background:linear-gradient(90deg,#e0702a,#ffd36b);border-radius:999px}
+  .hintStrip{background:rgba(8,12,22,.52);backdrop-filter:blur(8px);border:1px solid rgba(255,224,166,.16);border-radius:999px;padding:7px 14px;font-size:11px;color:rgba(247,241,227,.84);display:flex;flex-wrap:wrap;gap:11px}
   .hintStrip b{color:#ffd580;font-weight:600}
 
-  /* Poetic landmark / stunt toast */
-  #toast{position:fixed;top:20%;left:50%;transform:translate(-50%,-10px);z-index:15;pointer-events:none;text-align:center;opacity:0;transition:opacity .45s ease,transform .45s ease}
-  #toast.show{opacity:1;transform:translate(-50%,0)}
-  #toastTitle{font-family:'Palatino Linotype',Georgia,serif;font-size:clamp(20px,3vw,32px);font-weight:700;letter-spacing:.14em;color:#fff5dc;text-shadow:0 4px 24px rgba(0,0,0,.85),0 0 24px rgba(255,168,54,.55)}
-  #toastSub{margin-top:5px;font-size:13px;letter-spacing:.16em;text-transform:uppercase;color:#f4ca78;text-shadow:0 2px 12px rgba(0,0,0,.9)}
+  /* Tactical Pause & Hammer Deployment Modal */
+  #spawnModal{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(5,9,18,.68);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+  #spawnModal.open{display:flex}
+  .modalBox{width:min(760px,96vw);max-height:90vh;overflow:auto;background:rgba(12,17,29,.95);border:1px solid rgba(255,220,155,.3);border-radius:20px;padding:22px 24px;box-shadow:0 24px 70px rgba(0,0,0,.75)}
+  #spawnModal[data-team="blue"] .modalBox{border-color:rgba(84,174,255,.65);box-shadow:0 24px 70px rgba(0,0,0,.75),0 0 40px rgba(48,136,255,.22)}
+  #spawnModal[data-team="red"] .modalBox{border-color:rgba(255,92,108,.65);box-shadow:0 24px 70px rgba(0,0,0,.75),0 0 40px rgba(255,58,74,.22)}
+  .mHeader{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+  #spawnTitle{font-size:20px;font-weight:800;letter-spacing:.08em}
+  #spawnModal[data-team="blue"] #spawnTitle{color:#66beff}
+  #spawnModal[data-team="red"] #spawnTitle{color:#ff6b78}
+  #spawnSub{font-size:12px;color:rgba(235,238,245,.74);margin-top:3px}
+  #resumeBtn{appearance:none;border:1px solid rgba(248,208,128,.7);background:linear-gradient(180deg,#e49635,#b3541c);color:#fff;font-size:13px;font-weight:700;letter-spacing:.1em;padding:10px 20px;border-radius:999px;cursor:pointer}
+  #resumeBtn:hover{filter:brightness(1.1)}
 
-  @media (max-width:780px){
-    .hintStrip,.compassBox .beaconPill{display:none}
-    .topBar{flex-wrap:wrap}
+  .secLbl{font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:#ebc072;margin:10px 0 8px}
+  #spawnLocRow{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+  .locChip{appearance:none;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#e8ecf4;font-size:11.5px;font-weight:600;padding:6px 11px;border-radius:999px;cursor:pointer}
+  .locChip.active{border-color:#ffd46b;background:rgba(255,204,92,.22);color:#fff6dc}
+
+  #spawnGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:10px}
+  .unitCard{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.11);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+  .uHead{display:flex;align-items:center;gap:10px}
+  .uIcon{font-size:24px;width:36px;text-align:center}
+  .uName{font-size:14px;font-weight:700;color:#fff}
+  .uDesc{font-size:11px;color:rgba(220,226,236,.72);margin-top:2px}
+  .uCount{margin-left:auto;font-size:11px;color:rgba(255,224,158,.86);white-space:nowrap}
+  .uBtns{display:flex;gap:7px}
+  .uBtns button{flex:1;appearance:none;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.09);color:#fff;font-size:12px;font-weight:700;padding:7px 8px;border-radius:9px;cursor:pointer;transition:background .14s,transform .12s}
+  .uBtns button:hover{background:rgba(255,206,96,.28);border-color:#ffd46b;transform:translateY(-1px)}
+  #spawnLog{margin-top:13px;font-size:12px;color:#9cf2bd;min-height:18px;text-align:center}
+
+  /* Poetic toast */
+  #toast{position:fixed;top:22%;left:50%;transform:translate(-50%,-10px);z-index:16;pointer-events:none;text-align:center;opacity:0;transition:opacity .4s ease,transform .4s ease}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+  #toastTitle{font-family:'Palatino Linotype',Georgia,serif;font-size:clamp(18px,2.7vw,30px);font-weight:700;letter-spacing:.12em;color:#fff5dc;text-shadow:0 4px 24px rgba(0,0,0,.9),0 0 24px rgba(255,158,48,.6)}
+  #toastSub{margin-top:4px;font-size:12.5px;letter-spacing:.14em;text-transform:uppercase;color:#f4ca78;text-shadow:0 2px 12px rgba(0,0,0,.95)}
+
+  @media (max-width:980px){
+    .fBreak,.hintStrip,.locCard{display:none}
+    .topBar{justify-content:center;flex-wrap:wrap}
   }
 </style>
 </head>
 <body>
+<canvas id="overlay"></canvas>
 <div id="vignette"></div>
+
+<div id="loader">
+  <div class="loadTitle">BOĞAZ EJDERHASI</div>
+  <div class="loadTrack"><div id="loadBar"></div></div>
+  <div id="loadTxt">Blender 3B modeller hazırlanıyor…</div>
+</div>
 
 <div id="intro">
   <div class="introTop">
-    <div class="eyebrow">İSTANBUL · BOĞAZİÇİ</div>
+    <div class="eyebrow">İSTANBUL BOĞAZI · BLENDER 3B SAVAŞ ARENASI</div>
     <h1 class="title">BOĞAZ EJDERHASI</h1>
   </div>
   <div class="introBottom">
-    <p class="subtitle">Altın saatte Boğaz dalgalarını yalayıp geç, 15 Temmuz Köprüsü’nün altından süzül, hacimsel bulutları delip İstanbul’un 7 antik meşalesini ejderha ateşinle yak.</p>
-    <button id="startBtn">Uçuşa Başla</button>
+    <p class="subtitle">Mavi ve Kırmızı ordular İstanbul’un A–G stratejik noktaları ve 15 Temmuz Köprüsü için çarpışıyor. Ejderhanla istediğin irtifaya yüksel, cepheleri ateşinle yak, 🔨 çekiçle savaşı durdurup yeni birlikler ekle!</p>
+    <button id="startBtn">Savaşa ve Uçuşa Başla</button>
     <div class="introKeys">
-      <span><kbd>Fare / WASD / Oklar</kbd>Yön &amp; Eğim</span>
+      <span><kbd>Fare / WASD / Oklar</kbd>Yön &amp; Serbest Yükseliş</span>
       <span><kbd>Space</kbd>Kanat Çırp</span>
       <span><kbd>Shift</kbd>Dalış</span>
-      <span><kbd>Sol Tık / F</kbd>Ejderha Ateşi</span>
+      <span><kbd>Sol Tık / F</kbd>Ejderha Ateşi (Birlikleri Yak)</span>
       <span><kbd>E</kbd>Kükre</span>
-      <span><kbd>Sağ Sürükle</kbd>Kamerayı Döndür</span>
-      <span><kbd>T</kbd>Saat Değiştir</span>
+      <span><kbd>1 / 2 veya 🔨</kbd>Mavi / Kırmızı Birlik Ekle</span>
+      <span><kbd>T</kbd>Saat</span>
     </div>
   </div>
 </div>
@@ -100,13 +170,39 @@
       <div id="district">İstanbul Boğazı</div>
     </div>
 
-    <div class="compassBox">
-      <div class="arrowWrap"><div id="compassArrow"></div></div>
-      <div class="compassText">
-        <span class="compassMeta">SIRADAKİ MEŞALE</span>
-        <span id="compassTarget">Kız Kulesi</span>
+    <div class="warCenter">
+      <div class="warBar">
+        <div class="factionBox">
+          <button id="blueHammer" class="hammerBtn blue" title="Mavi Orduya Birlik Ekle (Duraklat) [1]">🔨</button>
+          <div class="factionInfo">
+            <div class="fRow">
+              <span class="fName blue">MAVİ</span>
+              <span id="blueTotal" class="fTotal">0</span>
+              <span id="blueFlags" class="fFlags">0 ⚑</span>
+            </div>
+            <div id="blueBreak" class="fBreak">🪖0 🚛0 🛡️0 ✈️0 🎯0</div>
+          </div>
+        </div>
+
+        <div class="vsMid">
+          <span class="vsBadge">VS</span>
+          <span class="killStat">🔥 <span id="killsVal">0</span></span>
+        </div>
+
+        <div class="factionBox">
+          <div class="factionInfo right">
+            <div class="fRow">
+              <span id="redFlags" class="fFlags">0 ⚑</span>
+              <span id="redTotal" class="fTotal">0</span>
+              <span class="fName red">KIRMIZI</span>
+            </div>
+            <div id="redBreak" class="fBreak">🪖0 🚛0 🛡️0 ✈️0 🎯0</div>
+          </div>
+          <button id="redHammer" class="hammerBtn red" title="Kırmızı Orduya Birlik Ekle (Duraklat) [2]">🔨</button>
+        </div>
       </div>
-      <div class="beaconPill">🔥 <span id="beaconCount">0 / 7</span></div>
+
+      <div id="flagStrip"></div>
     </div>
 
     <div class="actionBtns">
@@ -120,11 +216,11 @@
     <div class="gauges">
       <div class="gauge">
         <div class="gLbl">İRTİFA</div>
-        <div id="altVal" class="gVal">145 m</div>
+        <div id="altVal" class="gVal">155 m</div>
       </div>
       <div class="gauge">
         <div class="gLbl">HIZ</div>
-        <div id="spdVal" class="gVal">230 km/s</div>
+        <div id="spdVal" class="gVal">245 km/s</div>
       </div>
       <div class="gauge stamWrap">
         <div class="gLbl">KANAT GÜCÜ</div>
@@ -136,11 +232,29 @@
       <span><b>Shift</b> Dalış</span>
       <span><b>Sol Tık / F</b> Ateş</span>
       <span><b>E</b> Kükre</span>
-      <span><b>B</b> Fren</span>
+      <span><b>1 / 2</b> 🔨 Birlik Ekle</span>
       <span><b>T</b> Saat</span>
       <span><b>V</b> Kamera</span>
       <span><b>H</b> Gizle</span>
     </div>
+  </div>
+</div>
+
+<!-- Pause & Deploy Forces Hammer Modal -->
+<div id="spawnModal" data-team="blue">
+  <div class="modalBox">
+    <div class="mHeader">
+      <div>
+        <div id="spawnTitle">🔨 MAVİ ORDU · BİRLİK EKLE</div>
+        <div id="spawnSub">Oyun duraklatıldı</div>
+      </div>
+      <button id="resumeBtn" type="button">▶ Savaşa Devam Et</button>
+    </div>
+    <div class="secLbl">KONUŞLANDIRMA NOKTASI SEÇ</div>
+    <div id="spawnLocRow"></div>
+    <div class="secLbl">BİRLİK TİPİ VE ADEDİ EKLE</div>
+    <div id="spawnGrid"></div>
+    <div id="spawnLog"></div>
   </div>
 </div>
 

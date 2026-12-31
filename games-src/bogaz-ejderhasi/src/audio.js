@@ -198,11 +198,65 @@ export function createAudio() {
     o.stop(now + 0.7)
   }
 
+  let lastBoom = 0
+  function playExplosion(pos) {
+    if (!ctx || ctx.state !== 'running') return
+    const now = ctx.currentTime
+    if (now - lastBoom < 0.14) return
+    lastBoom = now
+    // Low concussion thump + filtered blast roar
+    const o = ctx.createOscillator()
+    const og = ctx.createGain()
+    o.type = 'sine'
+    o.frequency.setValueAtTime(64, now)
+    o.frequency.exponentialRampToValueAtTime(22, now + 0.45)
+    og.gain.setValueAtTime(0.001, now)
+    og.gain.linearRampToValueAtTime(0.28, now + 0.025)
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.55)
+    o.connect(og).connect(master)
+    o.start(now)
+    o.stop(now + 0.58)
+
+    const src = ctx.createBufferSource()
+    src.buffer = noiseBuf
+    const f = ctx.createBiquadFilter()
+    f.type = 'lowpass'
+    f.frequency.setValueAtTime(620, now)
+    f.frequency.exponentialRampToValueAtTime(95, now + 0.72)
+    const ng = ctx.createGain()
+    ng.gain.setValueAtTime(0.001, now)
+    ng.gain.linearRampToValueAtTime(0.24, now + 0.03)
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.75)
+    src.connect(f).connect(ng).connect(master)
+    src.start(now, Math.random() * 1.5, 0.78)
+    void pos
+  }
+
+  let lastCannon = 0
+  function playCannon() {
+    if (!ctx || ctx.state !== 'running') return
+    const now = ctx.currentTime
+    if (now - lastCannon < 0.22) return
+    lastCannon = now
+    const src = ctx.createBufferSource()
+    src.buffer = noiseBuf
+    const f = ctx.createBiquadFilter()
+    f.type = 'bandpass'
+    f.frequency.value = 340
+    f.Q.value = 1.1
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.001, now)
+    g.gain.linearRampToValueAtTime(0.14, now + 0.015)
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24)
+    src.connect(f).connect(g).connect(master)
+    src.start(now, Math.random() * 1.5, 0.28)
+  }
+
   function toggleMute() {
     muted = !muted
     if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : 0.72, ctx.currentTime, 0.04)
     return muted
   }
 
-  return { ensure, update, playWingbeat, playRoar, playChime, playStunt, toggleMute, isMuted: () => muted }
+  return { ensure, update, playWingbeat, playRoar, playChime, playStunt, playExplosion, playCannon, toggleMute, isMuted: () => muted }
 }

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 const nav = [
   { href: "/", label: "Ana sayfa" },
+  { href: "/games/bogaz-ejderhasi", label: "Boğaz Ejderhası" },
   { href: "/games/orbit", label: "Yörünge" },
   { href: "/play", label: "Battle Royale" },
   { href: "/games/europa-war", label: "Europa War" },
@@ -18,7 +19,7 @@ const nav = [
 export default function Navbar() {
   const pathname = usePathname() ?? "";
   // Keep unrelated game bundles out of active campaigns.
-  const prefetch = pathname.startsWith("/games/europa-war") || pathname === "/games/ballfront" || pathname === "/games/orbit"
+  const prefetch = pathname.startsWith("/games/europa-war") || pathname === "/games/ballfront" || pathname === "/games/orbit" || pathname === "/games/bogaz-ejderhasi"
     ? false
     : undefined;
   const [open, setOpen] = useState(false);

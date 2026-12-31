@@ -3,6 +3,16 @@ import styles from "./home.module.css";
 
 const games = [
   {
+    id: "dragon" as const,
+    href: "/games/bogaz-ejderhasi",
+    eyebrow: "3D EJDERHA & İSTANBUL SAVAŞI · YENİ",
+    name: "Boğaz Ejderhası",
+    description:
+      "İstanbul Boğazı’nda Blender 3B ejderhanla istediğin irtifaya yüksel. Mavi vs Kırmızı A–G bayrak savaşında tank, jet ve uçaksavar ordularını alevinle yak; 🔨 çekiçle savaşı durdurup yeni birlikler ekle.",
+    tags: ["Blender 3B & HDR Bloom", "Mavi vs Kırmızı A–G", "🔨 Birlik Ekleme"],
+    action: "Boğaza havalan",
+  },
+  {
     id: "orbit" as const,
     href: "/games/orbit",
     eyebrow: "UZAY MACERASI · TEK OYUNCULU",
@@ -101,7 +111,7 @@ export default function HomePage() {
             X
           </span>
           <span>
-            Yedi farklı deneyim.
+            Sekiz farklı deneyim.
             <br />
             <strong>Tek bir arena.</strong>
           </span>
@@ -119,7 +129,7 @@ export default function HomePage() {
         <div className={styles.grid}>
           {games.map((game) => (
             <Link
-              prefetch={game.id === "orbit" || game.id === "front" || game.id === "ballfront" ? false : undefined}
+              prefetch={game.id === "dragon" || game.id === "orbit" || game.id === "front" || game.id === "ballfront" ? false : undefined}
               key={game.id}
               href={game.href}
               className={`${styles.card} ${styles[game.id]}`}
