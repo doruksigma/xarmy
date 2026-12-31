@@ -28,7 +28,10 @@ async function startGame() {
     powerPreference: 'high-performance',
     alpha: false,
   })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+  const isMobileScreen =
+    (window.matchMedia && (window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches)) ||
+    window.innerWidth <= 920
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileScreen ? 1.5 : 2))
   renderer.setSize(window.innerWidth, window.innerHeight)
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 0.95
@@ -240,6 +243,7 @@ async function startGame() {
     mouseFire = false
     orbiting = false
     keys.clear()
+    resetTouchInputs()
     spawnModal.dataset.team = team
     spawnTitle.textContent = team === 'blue' ? '🔨 MAVİ ORDU · BİRLİK EKLE' : '🔨 KIRMIZI ORDU · BİRLİK EKLE'
     spawnLog.textContent = 'Oyun duraklatıldı — dilediğin birlikleri ekleyip savaşa devam et!'
@@ -268,12 +272,208 @@ async function startGame() {
     toastTimer = dur
   }
 
-  // --- 6. FLIGHT CONTROLS ---
+  function setPill(btn, icon, label) {
+    btn.innerHTML = `${icon}<span class="pTxt"> ${label}</span>`
+  }
+
+  // --- 6. FLIGHT CONTROLS (DESKTOP + MULTI-TOUCH MOBILE JOYSTICK & ACTION BUTTONS) ---
   const keys = new Set()
   let mouseX = 0, mouseY = 0, mouseActive = false
   let mouseFire = false
-  let orbiting = false, orbitYaw = 0, orbitPitch = 0.16, lastPX = 0, lastPY = 0
+  let orbiting = false, orbitPointerId = null, orbitYaw = 0, orbitPitch = 0.16, lastPX = 0, lastPY = 0
   let camPunch = 0
+
+  // Multi-touch virtual joystick & combat action state
+  let touchUIEnabled = false
+  let joyPointerId = null, joyOriginX = 0, joyOriginY = 0
+  let joyTurn = 0, joyPitch = 0, joyActive = false
+  let touchFire = false, touchFlap = false, touchDive = false
+
+  const touchToggleBtn = $('touchToggleBtn')
+  const joyZone = $('joyZone')
+  const joyBase = $('joyBase')
+  const joyKnob = $('joyKnob')
+  const btnFire = $('btnFire')
+  const btnFlap = $('btnFlap')
+  const btnDive = $('btnDive')
+  const btnRoar = $('btnRoar')
+
+  function setTouchUI(enabled) {
+    touchUIEnabled = !!enabled
+    document.body.classList.toggle('touch-ui', touchUIEnabled)
+    if (touchToggleBtn) touchToggleBtn.classList.toggle('active', touchUIEnabled)
+    if (!touchUIEnabled) resetTouchInputs()
+  }
+
+  function resetJoystickVisual() {
+    joyPointerId = null
+    joyActive = false
+    joyTurn = 0
+    joyPitch = 0
+    if (joyBase) {
+      joyBase.classList.remove('active')
+      joyBase.style.transform = ''
+    }
+    if (joyKnob) joyKnob.style.transform = 'translate3d(0,0,0)'
+  }
+
+  const buttonPointerSets = []
+  function resetTouchInputs() {
+    resetJoystickVisual()
+    touchFire = false
+    touchFlap = false
+    touchDive = false
+    orbitPointerId = null
+    orbiting = false
+    for (const s of buttonPointerSets) {
+      s.ids.clear()
+      s.btn.classList.remove('active')
+    }
+  }
+
+  function triggerRoarAction() {
+    if (!playing || paused) return
+    audio.ensure()
+    dragon.triggerRoar()
+    fx.triggerRoarWave(dragon.getMuzzleWorld(), dragon.root.quaternion)
+    war.applyRoar(dragon.state.pos)
+    audio.playRoar()
+    camPunch = Math.min(1, camPunch + 0.65)
+  }
+
+  // Auto-enable ergonomic mobile touch UI on phones, tablets, and coarse-pointer screens
+  const autoTouch =
+    (window.matchMedia && (window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches)) ||
+    (navigator.maxTouchPoints || 0) > 0 ||
+    window.innerWidth <= 920
+  setTouchUI(autoTouch)
+
+  touchToggleBtn?.addEventListener('click', (e) => {
+    e.stopPropagation()
+    setTouchUI(!touchUIEnabled)
+    showToast(
+      touchUIEnabled ? 'DOKUNMATİK KONTROL AÇIK' : 'DOKUNMATİK KONTROL KAPALI',
+      touchUIEnabled ? 'Sol Joystick + Sağ Ateş / Kanat / Dalış aktif' : 'Klavye / Fare modu',
+      1.8,
+    )
+  })
+
+  // Virtual 360° Flight Joystick (left thumb — dynamic floating catch + smooth center spring)
+  function updateJoystickFromClient(clientX, clientY) {
+    const baseSize = joyBase ? joyBase.offsetWidth || 130 : 130
+    const maxR = Math.max(36, baseSize * 0.41)
+    const rawX = clientX - joyOriginX
+    const rawY = clientY - joyOriginY
+    const dist = Math.hypot(rawX, rawY)
+    const clampedDist = Math.min(dist, maxR)
+    const ang = dist > 0.001 ? Math.atan2(rawY, rawX) : 0
+    const kx = Math.cos(ang) * clampedDist
+    const ky = Math.sin(ang) * clampedDist
+    if (joyKnob) joyKnob.style.transform = `translate3d(${kx.toFixed(1)}px,${ky.toFixed(1)}px,0)`
+
+    const nx = kx / maxR
+    const ny = ky / maxR
+    const mag = Math.hypot(nx, ny)
+    if (mag < 0.08) {
+      joyTurn = 0
+      joyPitch = 0
+    } else {
+      const scaled = (mag - 0.08) / 0.92
+      const curved = 0.55 * scaled + 0.45 * scaled * scaled
+      joyTurn = clamp((nx / mag) * curved * 1.05, -1, 1)
+      // Pushing thumb UP (ny < 0) pitches dragon UP to climb; pushing DOWN dives smoothly!
+      joyPitch = clamp((-ny / mag) * curved * 1.02, -1, 1)
+    }
+  }
+
+  if (joyZone && joyBase) {
+    joyZone.addEventListener('pointerdown', (e) => {
+      if (!playing || paused || joyPointerId !== null) return
+      e.preventDefault()
+      e.stopPropagation()
+      audio.ensure()
+      setTouchUI(true)
+      mouseActive = false
+      mouseFire = false
+      joyPointerId = e.pointerId
+      joyActive = true
+      try { joyZone.setPointerCapture(e.pointerId) } catch {}
+
+      const rect = joyBase.getBoundingClientRect()
+      const restCx = rect.left + rect.width * 0.5
+      const restCy = rect.top + rect.height * 0.5
+      const dRest = Math.hypot(e.clientX - restCx, e.clientY - restCy)
+      // If thumb lands inside the visible ring, anchor cleanly at ring center; otherwise float ring to thumb!
+      if (dRest <= rect.width * 0.58) {
+        joyOriginX = restCx
+        joyOriginY = restCy
+        joyBase.style.transform = ''
+      } else {
+        const shiftX = clamp(e.clientX - restCx, -42, 62)
+        const shiftY = clamp(e.clientY - restCy, -58, 34)
+        joyOriginX = restCx + shiftX
+        joyOriginY = restCy + shiftY
+        joyBase.style.transform = `translate3d(${shiftX.toFixed(1)}px,${shiftY.toFixed(1)}px,0)`
+      }
+      joyBase.classList.add('active')
+      updateJoystickFromClient(e.clientX, e.clientY)
+    })
+
+    joyZone.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== joyPointerId) return
+      e.preventDefault()
+      updateJoystickFromClient(e.clientX, e.clientY)
+    })
+
+    const endJoy = (e) => {
+      if (e.pointerId !== joyPointerId) return
+      resetJoystickVisual()
+    }
+    joyZone.addEventListener('pointerup', endJoy)
+    joyZone.addEventListener('pointercancel', endJoy)
+    joyZone.addEventListener('lostpointercapture', endJoy)
+  }
+
+  // Multi-touch ergonomic combat buttons (Fire, Flap, Dive, Roar)
+  function bindTouchHoldButton(btn, onHoldChange, onPressOnce) {
+    if (!btn) return
+    const ids = new Set()
+    buttonPointerSets.push({ btn, ids })
+
+    btn.addEventListener('pointerdown', (e) => {
+      if (!playing || paused) return
+      e.preventDefault()
+      e.stopPropagation()
+      audio.ensure()
+      if (e.pointerType === 'touch') {
+        setTouchUI(true)
+        mouseActive = false
+        mouseFire = false
+      }
+      ids.add(e.pointerId)
+      try { btn.setPointerCapture(e.pointerId) } catch {}
+      btn.classList.add('active')
+      onPressOnce?.()
+      onHoldChange?.(true)
+    })
+
+    const release = (e) => {
+      if (!ids.has(e.pointerId)) return
+      ids.delete(e.pointerId)
+      if (ids.size === 0) {
+        btn.classList.remove('active')
+        onHoldChange?.(false)
+      }
+    }
+    btn.addEventListener('pointerup', release)
+    btn.addEventListener('pointercancel', release)
+    btn.addEventListener('lostpointercapture', release)
+  }
+
+  bindTouchHoldButton(btnFire, (v) => { touchFire = v })
+  bindTouchHoldButton(btnFlap, (v) => { touchFlap = v }, () => { dragon.triggerFlap() })
+  bindTouchHoldButton(btnDive, (v) => { touchDive = v })
+  bindTouchHoldButton(btnRoar, null, () => { triggerRoarAction() })
 
   function beginFlight() {
     if (playing) return
@@ -282,27 +482,33 @@ async function startGame() {
     introEl.classList.add('hidden')
     hudEl.classList.add('visible')
     dragon.triggerFlap()
-    showToast('İSTANBUL BOĞAZI SAVAŞI', 'Mavi vs Kırmızı A–G bayrakları için çarpışıyor — ateşinle cepheyi yak!', 4.2)
+    showToast(
+      'İSTANBUL BOĞAZI SAVAŞI',
+      touchUIEnabled
+        ? 'Sol Joystick ile uç · 🔥 Ateş & 🪽 Kanat ile cepheyi yak!'
+        : 'Mavi vs Kırmızı A–G bayrakları için çarpışıyor — ateşinle cepheyi yak!',
+      4.0,
+    )
   }
 
   $('startBtn').addEventListener('click', beginFlight)
   timeBtn.addEventListener('click', (e) => {
     e.stopPropagation()
     const p = sky.nextPreset()
-    timeBtn.textContent = p.label
+    setPill(timeBtn, '☀️', p.label)
     setTimeout(refreshEnvMap, 450)
     showToast(p.label.toUpperCase(), 'Boğaz atmosferi ve yansımalar güncelleniyor', 2.0)
   })
   camBtn.addEventListener('click', (e) => {
     e.stopPropagation()
     camMode = (camMode + 1) % CAM_LABELS.length
-    camBtn.textContent = 'Kamera: ' + CAM_LABELS[camMode]
+    setPill(camBtn, '👁️', CAM_LABELS[camMode])
   })
   muteBtn.addEventListener('click', (e) => {
     e.stopPropagation()
     audio.ensure()
     const m = audio.toggleMute()
-    muteBtn.textContent = m ? 'Ses: Kapalı' : 'Ses: Açık'
+    setPill(muteBtn, m ? '🔇' : '🔊', m ? 'Kapalı' : 'Ses')
   })
 
   window.addEventListener('keydown', (e) => {
@@ -316,22 +522,16 @@ async function startGame() {
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault()
     if (!keys.has(e.code)) {
       if (e.code === 'Space' && playing) dragon.triggerFlap()
-      if (e.code === 'KeyE' && playing) {
-        dragon.triggerRoar()
-        fx.triggerRoarWave(dragon.getMuzzleWorld(), dragon.root.quaternion)
-        war.applyRoar(dragon.state.pos)
-        audio.playRoar()
-        camPunch = Math.min(1, camPunch + 0.65)
-      }
+      if (e.code === 'KeyE' && playing) triggerRoarAction()
       if (e.code === 'KeyT') {
         const p = sky.nextPreset()
-        timeBtn.textContent = p.label
+        setPill(timeBtn, '☀️', p.label)
         setTimeout(refreshEnvMap, 450)
         showToast(p.label.toUpperCase(), 'Gökyüzü ve ışık güncellendi', 2.0)
       }
       if (e.code === 'KeyV') {
         camMode = (camMode + 1) % CAM_LABELS.length
-        camBtn.textContent = 'Kamera: ' + CAM_LABELS[camMode]
+        setPill(camBtn, '👁️', CAM_LABELS[camMode])
       }
       if (e.code === 'KeyH') {
         hudHidden = !hudHidden
@@ -340,7 +540,7 @@ async function startGame() {
       }
       if (e.code === 'KeyM') {
         const m = audio.toggleMute()
-        muteBtn.textContent = m ? 'Ses: Kapalı' : 'Ses: Açık'
+        setPill(muteBtn, m ? '🔇' : '🔊', m ? 'Kapalı' : 'Ses')
       }
       if (e.code === 'Digit1' && playing) openHammerModal('blue')
       if (e.code === 'Digit2' && playing) openHammerModal('red')
@@ -348,32 +548,58 @@ async function startGame() {
     keys.add(e.code)
   })
   window.addEventListener('keyup', (e) => keys.delete(e.code))
-  window.addEventListener('blur', () => { keys.clear(); mouseFire = false; orbiting = false })
+  window.addEventListener('blur', () => { keys.clear(); mouseFire = false; resetTouchInputs() })
 
   const dom = renderer.domElement
   dom.addEventListener('contextmenu', (e) => e.preventDefault())
   dom.addEventListener('pointerdown', (e) => {
     if (!playing || paused) return
     audio.ensure()
+    if (e.pointerType === 'touch') {
+      // Touch drag on open sky pans camera gently without triggering accidental fire or stuck cursor!
+      setTouchUI(true)
+      mouseActive = false
+      mouseFire = false
+      if (orbitPointerId === null) {
+        orbitPointerId = e.pointerId
+        orbiting = true
+        lastPX = e.clientX
+        lastPY = e.clientY
+      }
+      return
+    }
     if (e.button === 2) {
+      orbitPointerId = e.pointerId
       orbiting = true; lastPX = e.clientX; lastPY = e.clientY
     } else if (e.button === 0) {
       mouseFire = true
     }
   })
   window.addEventListener('pointerup', (e) => {
-    if (e.button === 2) orbiting = false
-    if (e.button === 0) mouseFire = false
+    if (e.pointerId === orbitPointerId) {
+      orbitPointerId = null
+      orbiting = false
+    }
+    if (e.pointerType !== 'touch') {
+      if (e.button === 2) orbiting = false
+      if (e.button === 0) mouseFire = false
+    }
+  })
+  window.addEventListener('pointercancel', (e) => {
+    if (e.pointerId === orbitPointerId) {
+      orbitPointerId = null
+      orbiting = false
+    }
   })
   window.addEventListener('pointermove', (e) => {
     if (paused) return
-    if (orbiting) {
+    if (orbiting && (orbitPointerId === null || e.pointerId === orbitPointerId)) {
       orbitYaw -= (e.clientX - lastPX) * 0.0065
       orbitPitch = clamp(orbitPitch + (e.clientY - lastPY) * 0.005, -0.45, 1.05)
       lastPX = e.clientX; lastPY = e.clientY
       return
     }
-    if (!playing) return
+    if (!playing || e.pointerType === 'touch') return
     const nx = (e.clientX / window.innerWidth) * 2 - 1
     const ny = (e.clientY / window.innerHeight) * 2 - 1
     mouseX = Math.abs(nx) < 0.06 ? 0 : (nx - Math.sign(nx) * 0.06) / 0.94
@@ -502,15 +728,16 @@ async function startGame() {
           dragon.state.yaw = 0.04
         }
       } else {
-        const turn = kTurn !== 0 ? kTurn : mouseActive ? clamp(mouseX * 1.15, -1, 1) : 0
-        const pitch = kPitch !== 0 ? kPitch : mouseActive ? clamp(-mouseY * 0.96, -1, 1) : 0
+        const hasJoy = joyActive || Math.abs(joyTurn) > 0.001 || Math.abs(joyPitch) > 0.001
+        const turn = kTurn !== 0 ? kTurn : hasJoy ? joyTurn : mouseActive ? clamp(mouseX * 1.15, -1, 1) : 0
+        const pitch = kPitch !== 0 ? kPitch : hasJoy ? joyPitch : mouseActive ? clamp(-mouseY * 0.96, -1, 1) : 0
         input = {
           turn,
           pitch,
-          flap: keys.has('Space'),
-          dive: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+          flap: keys.has('Space') || touchFlap,
+          dive: keys.has('ShiftLeft') || keys.has('ShiftRight') || touchDive,
           flare: keys.has('KeyB') || keys.has('KeyC'),
-          fire: keys.has('KeyF') || mouseFire,
+          fire: keys.has('KeyF') || mouseFire || touchFire,
         }
       }
 
@@ -624,6 +851,8 @@ async function startGame() {
     beginFlight,
     openHammerModal,
     closeHammerModal,
+    setTouchUI,
+    getTouchState: () => ({ touchUIEnabled, joyActive, joyTurn, joyPitch, touchFire, touchFlap, touchDive }),
     setPaused: (v) => { paused = !!v },
     setFreeCam: (px, py, pz, lx, ly, lz, fov = 52) => {
       paused = true

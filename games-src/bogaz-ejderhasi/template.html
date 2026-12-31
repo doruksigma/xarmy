@@ -2,12 +2,12 @@
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Boğaz Ejderhası · İstanbul Savaşı</title>
 <style>
-  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-  html,body{width:100%;height:100%;overflow:hidden;background:#070a12;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#f7f1e3;user-select:none;-webkit-user-select:none}
-  canvas{display:block;width:100%;height:100%}
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;background:#070a12;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#f7f1e3;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+  canvas{display:block;width:100%;height:100%;touch-action:none}
   #overlay{position:fixed;inset:0;pointer-events:none;z-index:8}
   #vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 58%,rgba(4,7,14,.46) 100%);z-index:2}
 
@@ -20,34 +20,38 @@
   #loadTxt{font-size:12px;color:rgba(247,241,227,.72);letter-spacing:.08em}
 
   /* Intro Overlay: Title at top, Start button at bottom, Dragon + Bridge clash 100% visible in center */
-  #intro{position:fixed;inset:0;z-index:25;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:4.8vh 24px 4.8vh;background:linear-gradient(180deg,rgba(6,8,16,.64) 0%,rgba(6,8,16,0) 27%,rgba(6,8,16,0) 68%,rgba(6,8,16,.80) 100%);transition:opacity .65s ease,visibility .65s ease}
+  #intro{position:fixed;inset:0;z-index:25;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:max(4.2vh,env(safe-area-inset-top)) 20px max(4.2vh,env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(6,8,16,.64) 0%,rgba(6,8,16,0) 27%,rgba(6,8,16,0) 68%,rgba(6,8,16,.84) 100%);transition:opacity .22s ease,visibility .22s ease}
   #intro.hidden{opacity:0;visibility:hidden;pointer-events:none}
   .introTop,.introBottom{display:flex;flex-direction:column;align-items:center}
-  .eyebrow{letter-spacing:.42em;font-size:11px;text-transform:uppercase;color:#f2c97d;margin-bottom:6px;text-shadow:0 2px 12px rgba(0,0,0,.9)}
-  .title{font-family:'Palatino Linotype','Book Antiqua',Georgia,serif;font-size:clamp(32px,5.2vw,60px);font-weight:700;letter-spacing:.1em;text-align:center;background:linear-gradient(180deg,#fff7e2 0%,#f4c773 56%,#d8853a 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 6px 24px rgba(0,0,0,.9));margin-bottom:6px}
-  .subtitle{max-width:620px;text-align:center;font-size:14px;line-height:1.52;color:rgba(247,241,227,.92);text-shadow:0 2px 10px rgba(0,0,0,.95);margin-bottom:18px}
-  #startBtn{appearance:none;border:1px solid rgba(246,204,122,.72);background:linear-gradient(180deg,rgba(232,148,50,.95) 0%,rgba(176,78,24,.96) 100%);color:#fff9ec;font-size:15px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;padding:15px 42px;border-radius:999px;cursor:pointer;box-shadow:0 10px 36px rgba(0,0,0,.6),0 0 36px rgba(244,148,52,.42);transition:transform .18s,filter .18s}
+  .eyebrow{letter-spacing:.36em;font-size:10.5px;text-transform:uppercase;color:#f2c97d;margin-bottom:6px;text-align:center;text-shadow:0 2px 12px rgba(0,0,0,.9)}
+  .title{font-family:'Palatino Linotype','Book Antiqua',Georgia,serif;font-size:clamp(28px,5.2vw,60px);font-weight:700;letter-spacing:.1em;text-align:center;background:linear-gradient(180deg,#fff7e2 0%,#f4c773 56%,#d8853a 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 6px 24px rgba(0,0,0,.9));margin-bottom:6px}
+  .subtitle{max-width:620px;text-align:center;font-size:14px;line-height:1.52;color:rgba(247,241,227,.92);text-shadow:0 2px 10px rgba(0,0,0,.95);margin-bottom:16px}
+  #startBtn{appearance:none;border:1px solid rgba(246,204,122,.72);background:linear-gradient(180deg,rgba(232,148,50,.95) 0%,rgba(176,78,24,.96) 100%);color:#fff9ec;font-size:15px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;padding:15px 38px;border-radius:999px;cursor:pointer;box-shadow:0 10px 36px rgba(0,0,0,.6),0 0 36px rgba(244,148,52,.42);transition:transform .18s,filter .18s}
   #startBtn:hover{transform:translateY(-2px) scale(1.03);filter:brightness(1.08)}
-  .introKeys{display:flex;flex-wrap:wrap;justify-content:center;gap:10px 16px;margin-top:18px;font-size:11.5px;color:rgba(247,241,227,.8);text-shadow:0 1px 6px rgba(0,0,0,.95)}
+  #startBtn:active{transform:scale(.97)}
+  .introKeys{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 14px;margin-top:16px;font-size:11.5px;color:rgba(247,241,227,.82);text-shadow:0 1px 6px rgba(0,0,0,.95)}
   .introKeys kbd{display:inline-block;padding:2px 7px;border-radius:5px;border:1px solid rgba(255,224,166,.35);background:rgba(14,18,30,.72);color:#ffd78a;font-family:inherit;font-size:11px;font-weight:600;margin-right:4px}
+  .introMobileHint{display:none;margin-top:12px;font-size:12px;line-height:1.45;text-align:center;color:#ffe6b5;text-shadow:0 1px 8px rgba(0,0,0,.95);max-width:460px}
+  body.touch-ui .introKeys{display:none}
+  body.touch-ui .introMobileHint{display:block}
 
   /* In-flight HUD */
-  #hud{position:fixed;inset:0;z-index:12;pointer-events:none;opacity:0;transition:opacity .55s ease}
+  #hud{position:fixed;inset:0;z-index:12;pointer-events:none;opacity:0;transition:opacity .22s ease}
   #hud.visible{opacity:1}
 
-  .topBar{position:absolute;top:14px;left:18px;right:18px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-  .locCard{background:rgba(8,12,22,.56);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.24);border-radius:12px;padding:9px 14px;min-width:185px}
+  .topBar{position:absolute;top:max(10px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+  .locCard{background:rgba(8,12,22,.56);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.24);border-radius:12px;padding:9px 14px;min-width:175px}
   .locLabel{font-size:9px;letter-spacing:.26em;text-transform:uppercase;color:#ebb967;margin-bottom:2px}
   #district{font-family:'Palatino Linotype',Georgia,serif;font-size:16px;font-weight:700;color:#fff7e6}
 
   /* MAVI vs KIRMIZI WAR SCOREBOARD + HAMMER BUTTONS + A..G FLAGS */
-  .warCenter{display:flex;flex-direction:column;align-items:center;gap:7px;pointer-events:auto}
-  .warBar{display:flex;align-items:center;gap:10px;background:rgba(8,12,22,.68);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,228,176,.22);border-radius:16px;padding:7px 12px;box-shadow:0 8px 28px rgba(0,0,0,.45)}
-  .factionBox{display:flex;align-items:center;gap:9px}
+  .warCenter{display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:auto}
+  .warBar{display:flex;align-items:center;gap:10px;background:rgba(8,12,22,.70);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,228,176,.24);border-radius:16px;padding:6px 11px;box-shadow:0 8px 28px rgba(0,0,0,.45)}
+  .factionBox{display:flex;align-items:center;gap:8px}
   .factionInfo{display:flex;flex-direction:column}
   .factionInfo.right{align-items:flex-end}
-  .fRow{display:flex;align-items:baseline;gap:8px}
-  .fName{font-size:12px;font-weight:800;letter-spacing:.14em}
+  .fRow{display:flex;align-items:baseline;gap:7px}
+  .fName{font-size:12px;font-weight:800;letter-spacing:.12em}
   .fName.blue{color:#5bb4ff}
   .fName.red{color:#ff5b69}
   .fTotal{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;color:#fff}
@@ -58,78 +62,247 @@
   .hammerBtn.blue{border:1px solid rgba(90,178,255,.65);background:linear-gradient(180deg,rgba(40,122,235,.88),rgba(20,70,165,.92));box-shadow:0 0 18px rgba(56,148,255,.35)}
   .hammerBtn.red{border:1px solid rgba(255,102,114,.65);background:linear-gradient(180deg,rgba(225,52,66,.88),rgba(154,24,36,.92));box-shadow:0 0 18px rgba(255,66,82,.35)}
   .hammerBtn:hover{transform:scale(1.08);filter:brightness(1.14)}
+  .hammerBtn:active{transform:scale(.94)}
 
-  .vsMid{display:flex;flex-direction:column;align-items:center;padding:0 10px;border-left:1px solid rgba(255,255,255,.12);border-right:1px solid rgba(255,255,255,.12)}
-  .vsBadge{font-size:11px;font-weight:900;letter-spacing:.2em;color:#ffd57a}
+  .vsMid{display:flex;flex-direction:column;align-items:center;padding:0 9px;border-left:1px solid rgba(255,255,255,.12);border-right:1px solid rgba(255,255,255,.12)}
+  .vsBadge{font-size:11px;font-weight:900;letter-spacing:.18em;color:#ffd57a}
   .killStat{font-size:11px;font-weight:700;color:#ffae5c;margin-top:2px;white-space:nowrap}
 
-  #flagStrip{display:flex;gap:6px}
-  .flagPill{display:flex;flex-direction:column;align-items:center;min-width:34px;padding:3px 7px 4px;border-radius:8px;background:rgba(10,14,24,.66);border:1px solid rgba(255,255,255,.22);transition:border-color .2s,background .2s}
+  #flagStrip{display:flex;gap:5px}
+  .flagPill{display:flex;flex-direction:column;align-items:center;min-width:32px;padding:3px 6px 4px;border-radius:8px;background:rgba(10,14,24,.66);border:1px solid rgba(255,255,255,.22);transition:border-color .2s,background .2s}
   .flagPill[data-owner="blue"]{border-color:rgba(76,170,255,.85);background:rgba(20,66,145,.72)}
   .flagPill[data-owner="red"]{border-color:rgba(255,82,96,.85);background:rgba(138,24,36,.72)}
   .flagPill.contested{border-color:#ffd452;box-shadow:0 0 12px rgba(255,212,82,.55)}
   .fpKey{font-size:11px;font-weight:800;color:#fff}
-  .fpBar{width:22px;height:3px;border-radius:99px;background:rgba(255,255,255,.18);margin-top:2px;overflow:hidden}
+  .fpBar{width:20px;height:3px;border-radius:99px;background:rgba(255,255,255,.18);margin-top:2px;overflow:hidden}
   .fpBar i{display:block;height:100%;background:#fff}
   .flagPill[data-owner="blue"] .fpBar i{background:#66c2ff}
   .flagPill[data-owner="red"] .fpBar i{background:#ff6b78}
 
-  .actionBtns{display:flex;gap:7px;pointer-events:auto}
-  .pillBtn{appearance:none;background:rgba(8,12,22,.58);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.28);color:#f7ecd5;font-size:11.5px;font-weight:600;padding:8px 12px;border-radius:999px;cursor:pointer;transition:background .16s,border-color .16s}
-  .pillBtn:hover{background:rgba(235,164,68,.28);border-color:rgba(255,216,136,.65)}
+  .actionBtns{display:flex;gap:6px;pointer-events:auto;flex-wrap:wrap;justify-content:flex-end}
+  .pillBtn{appearance:none;background:rgba(16,24,42,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(248,214,144,.42);color:#fff3d6;font-size:11.5px;font-weight:600;padding:8px 11px;border-radius:999px;cursor:pointer;transition:background .16s,border-color .16s;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+  .pillBtn:hover{background:rgba(235,164,68,.30);border-color:rgba(255,216,136,.75)}
+  .pillBtn.active{background:rgba(235,164,68,.36);border-color:#ffd46b;color:#fff7e2}
 
   /* Bottom flight telemetry */
   .bottomBar{position:absolute;bottom:16px;left:18px;right:18px;display:flex;align-items:flex-end;justify-content:space-between;gap:14px}
   .gauges{display:flex;gap:9px}
   .gauge{background:rgba(8,12,22,.56);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(245,208,136,.22);border-radius:12px;padding:8px 13px;min-width:92px}
   .gLbl{font-size:9px;letter-spacing:.24em;text-transform:uppercase;color:rgba(242,201,125,.82);margin-bottom:2px}
-  .gVal{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;color:#fff8ea}
+  .gVal{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;color:#fff8ea;white-space:nowrap}
   .stamWrap{width:130px}
   .stamTrack{height:7px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden;margin-top:7px}
   #stamBar{width:100%;height:100%;transform-origin:left center;background:linear-gradient(90deg,#e0702a,#ffd36b);border-radius:999px}
   .hintStrip{background:rgba(8,12,22,.52);backdrop-filter:blur(8px);border:1px solid rgba(255,224,166,.16);border-radius:999px;padding:7px 14px;font-size:11px;color:rgba(247,241,227,.84);display:flex;flex-wrap:wrap;gap:11px}
   .hintStrip b{color:#ffd580;font-weight:600}
 
+  /* ===== MOBILE DUAL-THUMB TOUCH CONTROLS (VIRTUAL JOYSTICK + FIRE / FLAP / DIVE / ROAR) ===== */
+  #touchControls{position:fixed;inset:0;z-index:15;pointer-events:none;display:none}
+  body.touch-ui #hud.visible #touchControls{display:block}
+  body.touch-ui .hintStrip{display:none}
+
+  /* Left generous floating/anchored virtual joystick catch zone */
+  #joyZone{position:absolute;left:0;bottom:0;width:min(46vw,250px);height:min(46vh,235px);pointer-events:auto;touch-action:none}
+  #joyBase{
+    position:absolute;
+    left:max(22px,env(safe-area-inset-left));
+    bottom:max(24px,env(safe-area-inset-bottom));
+    width:134px;height:134px;border-radius:50%;
+    background:radial-gradient(circle,rgba(20,28,44,.28) 0%,rgba(8,12,22,.62) 72%,rgba(245,198,108,.18) 100%);
+    border:2px solid rgba(246,204,122,.46);
+    box-shadow:0 8px 28px rgba(0,0,0,.45),inset 0 0 24px rgba(255,204,112,.14);
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+    display:grid;place-items:center;
+    transition:border-color .15s,box-shadow .15s;
+    pointer-events:none;
+  }
+  #joyBase.active{
+    border-color:rgba(255,216,120,.92);
+    box-shadow:0 8px 32px rgba(0,0,0,.55),0 0 22px rgba(248,184,72,.35),inset 0 0 26px rgba(255,204,112,.24);
+  }
+  #joyBase::before{content:'';position:absolute;inset:14px;border-radius:50%;border:1px dashed rgba(255,222,158,.24)}
+  .jArrow{position:absolute;font-size:10px;font-weight:800;color:rgba(255,224,160,.62);line-height:1}
+  .jArrow.up{top:7px}
+  .jArrow.dn{bottom:7px}
+  .jArrow.lt{left:8px}
+  .jArrow.rt{right:8px}
+  #joyKnob{
+    width:56px;height:56px;border-radius:50%;
+    background:radial-gradient(circle at 35% 30%,#ffe4a0 0%,#e59436 58%,#9e4816 100%);
+    border:2px solid rgba(255,244,214,.85);
+    box-shadow:0 6px 18px rgba(0,0,0,.6),0 0 18px rgba(245,158,52,.48);
+    transform:translate3d(0,0,0);
+    will-change:transform;
+  }
+  #joyBase:not(.active){transition:transform .16s cubic-bezier(.22,1,.36,1),border-color .15s,box-shadow .15s}
+  #joyBase:not(.active) #joyKnob{transition:transform .14s cubic-bezier(.22,1,.36,1)}
+
+  /* Right ergonomic combat action button arc */
+  #touchActions{
+    position:absolute;
+    right:max(16px,env(safe-area-inset-right));
+    bottom:max(20px,env(safe-area-inset-bottom));
+    width:188px;height:184px;
+    pointer-events:none;
+  }
+  .tBtn{
+    position:absolute;appearance:none;pointer-events:auto;touch-action:none;
+    border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+    color:#fff9ec;font-weight:800;cursor:pointer;
+    backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    transition:transform .09s ease,box-shadow .12s ease,filter .12s ease;
+    box-shadow:0 8px 24px rgba(0,0,0,.52);
+  }
+  .tBtn .tIco{line-height:1}
+  .tBtn .tLbl{font-size:9px;letter-spacing:.08em;text-transform:uppercase;opacity:.94}
+  .tBtn.active,.tBtn:active{transform:scale(.91);filter:brightness(1.2)}
+
+  /* Primary giant Molten Fire Button */
+  #btnFire{
+    right:2px;bottom:2px;width:86px;height:86px;
+    border:2.5px solid rgba(255,196,112,.88);
+    background:radial-gradient(circle at 35% 30%,rgba(255,134,42,.95) 0%,rgba(218,52,24,.94) 68%,rgba(128,18,12,.96) 100%);
+    box-shadow:0 10px 28px rgba(0,0,0,.58),0 0 28px rgba(255,96,28,.52);
+  }
+  #btnFire .tIco{font-size:28px}
+  #btnFire .tLbl{font-size:10.5px;letter-spacing:.12em}
+  #btnFire.active{box-shadow:0 6px 22px rgba(0,0,0,.6),0 0 42px rgba(255,126,38,.92)}
+
+  /* Wingbeat / Boost Button */
+  #btnFlap{
+    right:100px;bottom:14px;width:66px;height:66px;
+    border:2px solid rgba(255,218,136,.75);
+    background:linear-gradient(180deg,rgba(232,164,54,.88),rgba(148,84,22,.92));
+  }
+  #btnFlap .tIco{font-size:22px}
+  #btnFlap.active{box-shadow:0 0 26px rgba(255,204,88,.8)}
+
+  /* High-Speed Dive Button */
+  #btnDive{
+    right:14px;bottom:102px;width:60px;height:60px;
+    border:2px solid rgba(112,206,255,.72);
+    background:linear-gradient(180deg,rgba(38,124,210,.86),rgba(18,58,128,.92));
+  }
+  #btnDive .tIco{font-size:20px}
+  #btnDive.active{box-shadow:0 0 24px rgba(84,192,255,.85)}
+
+  /* Shockwave Roar Button */
+  #btnRoar{
+    right:88px;bottom:94px;width:54px;height:54px;
+    border:2px solid rgba(255,134,142,.74);
+    background:linear-gradient(180deg,rgba(198,42,66,.86),rgba(116,18,36,.92));
+  }
+  #btnRoar .tIco{font-size:18px}
+
+  /* Compact mobile telemetry repositioning so it NEVER collides with Joystick or Fire buttons */
+  body.touch-ui .bottomBar{
+    top:auto;bottom:max(14px,env(safe-area-inset-bottom));
+    left:50%;right:auto;transform:translateX(-50%);
+    justify-content:center;pointer-events:none;
+  }
+  body.touch-ui .gauges{gap:5px}
+  body.touch-ui .gauge{padding:4px 8px;min-width:0;border-radius:9px;background:rgba(8,12,22,.52)}
+  body.touch-ui .gLbl{font-size:7.5px;letter-spacing:.14em;margin-bottom:1px}
+  body.touch-ui .gVal{font-size:12px}
+  body.touch-ui .stamWrap{width:68px}
+  body.touch-ui .stamTrack{height:5px;margin-top:4px}
+
   /* Tactical Pause & Hammer Deployment Modal */
-  #spawnModal{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(5,9,18,.68);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+  #spawnModal{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;padding:14px;background:rgba(5,9,18,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);touch-action:auto}
   #spawnModal.open{display:flex}
-  .modalBox{width:min(760px,96vw);max-height:90vh;overflow:auto;background:rgba(12,17,29,.95);border:1px solid rgba(255,220,155,.3);border-radius:20px;padding:22px 24px;box-shadow:0 24px 70px rgba(0,0,0,.75)}
+  .modalBox{width:min(760px,96vw);max-height:90vh;overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;background:rgba(12,17,29,.96);border:1px solid rgba(255,220,155,.3);border-radius:20px;padding:18px 20px;box-shadow:0 24px 70px rgba(0,0,0,.75)}
   #spawnModal[data-team="blue"] .modalBox{border-color:rgba(84,174,255,.65);box-shadow:0 24px 70px rgba(0,0,0,.75),0 0 40px rgba(48,136,255,.22)}
   #spawnModal[data-team="red"] .modalBox{border-color:rgba(255,92,108,.65);box-shadow:0 24px 70px rgba(0,0,0,.75),0 0 40px rgba(255,58,74,.22)}
-  .mHeader{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
-  #spawnTitle{font-size:20px;font-weight:800;letter-spacing:.08em}
+  .mHeader{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+  #spawnTitle{font-size:18px;font-weight:800;letter-spacing:.06em}
   #spawnModal[data-team="blue"] #spawnTitle{color:#66beff}
   #spawnModal[data-team="red"] #spawnTitle{color:#ff6b78}
-  #spawnSub{font-size:12px;color:rgba(235,238,245,.74);margin-top:3px}
-  #resumeBtn{appearance:none;border:1px solid rgba(248,208,128,.7);background:linear-gradient(180deg,#e49635,#b3541c);color:#fff;font-size:13px;font-weight:700;letter-spacing:.1em;padding:10px 20px;border-radius:999px;cursor:pointer}
+  #spawnSub{font-size:11.5px;color:rgba(235,238,245,.74);margin-top:3px}
+  #resumeBtn{appearance:none;border:1px solid rgba(248,208,128,.7);background:linear-gradient(180deg,#e49635,#b3541c);color:#fff;font-size:13px;font-weight:700;letter-spacing:.08em;padding:10px 18px;border-radius:999px;cursor:pointer}
   #resumeBtn:hover{filter:brightness(1.1)}
 
-  .secLbl{font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:#ebc072;margin:10px 0 8px}
-  #spawnLocRow{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
-  .locChip{appearance:none;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#e8ecf4;font-size:11.5px;font-weight:600;padding:6px 11px;border-radius:999px;cursor:pointer}
+  .secLbl{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:#ebc072;margin:10px 0 7px}
+  #spawnLocRow{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+  .locChip{appearance:none;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#e8ecf4;font-size:11.5px;font-weight:600;padding:7px 11px;border-radius:999px;cursor:pointer}
   .locChip.active{border-color:#ffd46b;background:rgba(255,204,92,.22);color:#fff6dc}
 
-  #spawnGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:10px}
-  .unitCard{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.11);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+  #spawnGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px}
+  .unitCard{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.11);border-radius:14px;padding:12px 13px;display:flex;flex-direction:column;gap:9px}
   .uHead{display:flex;align-items:center;gap:10px}
-  .uIcon{font-size:24px;width:36px;text-align:center}
+  .uIcon{font-size:24px;width:34px;text-align:center}
   .uName{font-size:14px;font-weight:700;color:#fff}
   .uDesc{font-size:11px;color:rgba(220,226,236,.72);margin-top:2px}
   .uCount{margin-left:auto;font-size:11px;color:rgba(255,224,158,.86);white-space:nowrap}
   .uBtns{display:flex;gap:7px}
-  .uBtns button{flex:1;appearance:none;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.09);color:#fff;font-size:12px;font-weight:700;padding:7px 8px;border-radius:9px;cursor:pointer;transition:background .14s,transform .12s}
+  .uBtns button{flex:1;appearance:none;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.09);color:#fff;font-size:12.5px;font-weight:700;padding:9px 8px;border-radius:9px;cursor:pointer;transition:background .14s,transform .12s}
   .uBtns button:hover{background:rgba(255,206,96,.28);border-color:#ffd46b;transform:translateY(-1px)}
-  #spawnLog{margin-top:13px;font-size:12px;color:#9cf2bd;min-height:18px;text-align:center}
+  #spawnLog{margin-top:12px;font-size:12px;color:#9cf2bd;min-height:18px;text-align:center}
 
   /* Poetic toast */
-  #toast{position:fixed;top:22%;left:50%;transform:translate(-50%,-10px);z-index:16;pointer-events:none;text-align:center;opacity:0;transition:opacity .4s ease,transform .4s ease}
+  #toast{position:fixed;top:24%;left:50%;transform:translate(-50%,-10px);z-index:16;pointer-events:none;text-align:center;opacity:0;transition:opacity .4s ease,transform .4s ease;width:min(90vw,560px)}
   #toast.show{opacity:1;transform:translate(-50%,0)}
-  #toastTitle{font-family:'Palatino Linotype',Georgia,serif;font-size:clamp(18px,2.7vw,30px);font-weight:700;letter-spacing:.12em;color:#fff5dc;text-shadow:0 4px 24px rgba(0,0,0,.9),0 0 24px rgba(255,158,48,.6)}
-  #toastSub{margin-top:4px;font-size:12.5px;letter-spacing:.14em;text-transform:uppercase;color:#f4ca78;text-shadow:0 2px 12px rgba(0,0,0,.95)}
+  #toastTitle{font-family:'Palatino Linotype',Georgia,serif;font-size:clamp(16px,2.7vw,28px);font-weight:700;letter-spacing:.1em;color:#fff5dc;text-shadow:0 4px 24px rgba(0,0,0,.9),0 0 24px rgba(255,158,48,.6)}
+  #toastSub{margin-top:4px;font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:#f4ca78;text-shadow:0 2px 12px rgba(0,0,0,.95)}
 
+  /* Responsive Phone & Tablet Polish */
   @media (max-width:980px){
     .fBreak,.hintStrip,.locCard{display:none}
-    .topBar{justify-content:center;flex-wrap:wrap}
+    .topBar{justify-content:center;flex-wrap:wrap;gap:6px}
+    .warBar{padding:5px 8px;gap:7px;border-radius:13px}
+    .hammerBtn{width:34px;height:34px;font-size:16px;border-radius:9px}
+    .fName{font-size:10.5px;letter-spacing:.08em}
+    .fTotal{font-size:15px}
+    .fFlags{font-size:10px;padding:1px 5px}
+    .vsMid{padding:0 6px}
+    .vsBadge{font-size:9.5px}
+    .killStat{font-size:10px}
+    .flagPill{min-width:26px;padding:2px 4px 3px}
+    .fpKey{font-size:10px}
+    .fpBar{width:16px}
+    .pillBtn{padding:6px 9px;font-size:11px}
+    .pillBtn .pTxt{display:none}
+  }
+
+  /* Compact Phone Portrait (< 540px wide): keep telemetry above bottom controls so zero overlap with joystick/fire */
+  @media (max-width:540px){
+    .topBar{top:max(6px,env(safe-area-inset-top));left:8px;right:8px}
+    .warBar{gap:5px;padding:4px 7px}
+    .fName{display:none}
+    .fRow{gap:4px}
+    .actionBtns{width:100%;justify-content:center;gap:5px}
+    body.touch-ui .bottomBar{bottom:max(204px,calc(env(safe-area-inset-bottom) + 198px))}
+    #joyBase{width:124px;height:124px;left:14px;bottom:max(18px,env(safe-area-inset-bottom))}
+    #joyKnob{width:52px;height:52px}
+    #touchActions{right:10px;bottom:max(16px,env(safe-area-inset-bottom));width:176px;height:172px}
+    #btnFire{width:80px;height:80px}
+    #btnFlap{right:92px;bottom:10px;width:62px;height:62px}
+    #btnDive{right:10px;bottom:94px;width:56px;height:56px}
+    #btnRoar{right:80px;bottom:86px;width:50px;height:50px}
+    #spawnGrid{grid-template-columns:1fr}
+    .subtitle{font-size:12.5px;margin-bottom:12px}
+    #startBtn{padding:13px 28px;font-size:13.5px}
+  }
+
+  /* Compact Phone Landscape (< 460px tall): maximize central battlefield visibility */
+  @media (max-height:460px){
+    .topBar{top:6px;left:10px;right:10px;flex-wrap:nowrap;justify-content:space-between;align-items:flex-start}
+    .actionBtns{width:auto;justify-content:flex-end}
+    #flagStrip{gap:4px}
+    #joyZone{height:185px}
+    #joyBase{width:112px;height:112px;left:14px;bottom:14px}
+    #joyKnob{width:46px;height:46px}
+    #touchActions{right:12px;bottom:12px;width:166px;height:156px}
+    #btnFire{width:72px;height:72px}
+    #btnFire .tIco{font-size:24px}
+    #btnFlap{right:84px;bottom:6px;width:56px;height:56px}
+    #btnFlap .tIco{font-size:19px}
+    #btnDive{right:8px;bottom:84px;width:52px;height:52px}
+    #btnRoar{right:74px;bottom:76px;width:48px;height:48px}
+    body.touch-ui .bottomBar{bottom:10px}
+    #intro{padding:14px 20px}
+    .subtitle{font-size:12px;margin-bottom:10px}
+    #startBtn{padding:11px 28px;font-size:13px}
+    .introMobileHint{margin-top:8px;font-size:11px}
   }
 </style>
 </head>
@@ -159,6 +332,9 @@
       <span><kbd>E</kbd>Kükre</span>
       <span><kbd>1 / 2 veya 🔨</kbd>Mavi / Kırmızı Birlik Ekle</span>
       <span><kbd>T</kbd>Saat</span>
+    </div>
+    <div class="introMobileHint">
+      🕹️ Sol Joystick ile yön &amp; yükselme/alçalma · 🔥 Ateş · 🪽 Kanat Çırp · ⚡ Dalış · 📣 Kükre · 🔨 Birlik Ekle
     </div>
   </div>
 </div>
@@ -206,9 +382,10 @@
     </div>
 
     <div class="actionBtns">
-      <button id="timeBtn" class="pillBtn">Gün Batımı</button>
-      <button id="camBtn" class="pillBtn">Kamera: Sinematik</button>
-      <button id="muteBtn" class="pillBtn">Ses: Açık</button>
+      <button id="touchToggleBtn" class="pillBtn" title="Dokunmatik Joystick ve Tuşları Aç/Kapat">🎮<span class="pTxt"> Kontrol</span></button>
+      <button id="timeBtn" class="pillBtn" title="Saat / Atmosfer">☀️<span class="pTxt"> Gün Batımı</span></button>
+      <button id="camBtn" class="pillBtn" title="Kamera Açısı">👁️<span class="pTxt"> Sinematik</span></button>
+      <button id="muteBtn" class="pillBtn" title="Ses">🔊<span class="pTxt"> Ses</span></button>
     </div>
   </div>
 
@@ -236,6 +413,37 @@
       <span><b>T</b> Saat</span>
       <span><b>V</b> Kamera</span>
       <span><b>H</b> Gizle</span>
+    </div>
+  </div>
+
+  <!-- Mobile / Tablet Multi-Touch Virtual Joystick + Combat Action Buttons -->
+  <div id="touchControls" aria-label="Dokunmatik Kontroller">
+    <div id="joyZone">
+      <div id="joyBase">
+        <span class="jArrow up">▲</span>
+        <span class="jArrow dn">▼</span>
+        <span class="jArrow lt">◀</span>
+        <span class="jArrow rt">▶</span>
+        <div id="joyKnob"></div>
+      </div>
+    </div>
+    <div id="touchActions">
+      <button id="btnRoar" class="tBtn" type="button" aria-label="Kükre">
+        <span class="tIco">📣</span>
+        <span class="tLbl">Kükre</span>
+      </button>
+      <button id="btnDive" class="tBtn" type="button" aria-label="Hızlı Dalış">
+        <span class="tIco">⚡</span>
+        <span class="tLbl">Dalış</span>
+      </button>
+      <button id="btnFlap" class="tBtn" type="button" aria-label="Kanat Çırp">
+        <span class="tIco">🪽</span>
+        <span class="tLbl">Kanat</span>
+      </button>
+      <button id="btnFire" class="tBtn" type="button" aria-label="Ejderha Ateşi">
+        <span class="tIco">🔥</span>
+        <span class="tLbl">ATEŞ</span>
+      </button>
     </div>
   </div>
 </div>
