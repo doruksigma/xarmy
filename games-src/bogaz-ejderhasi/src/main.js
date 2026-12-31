@@ -618,9 +618,30 @@ async function startGame() {
     sky,
     fx,
     war,
+    istanbul,
+    camera,
+    composer,
     beginFlight,
     openHammerModal,
     closeHammerModal,
+    setPaused: (v) => { paused = !!v },
+    setFreeCam: (px, py, pz, lx, ly, lz, fov = 52) => {
+      paused = true
+      camera.fov = fov
+      camera.position.set(px, py, pz)
+      camera.lookAt(lx, ly, lz)
+      camera.updateProjectionMatrix()
+      sky.update(0.016, camera)
+      composer.render()
+      drawFlagOverlay()
+    },
+    stepSim: (steps = 1, dt = 0.05) => {
+      for (let i = 0; i < steps; i++) {
+        U.uTime.value += dt
+        war.update(dt, U.uTime.value, dragon.state)
+        istanbul.update(dt, U.uTime.value, U.uNight.value)
+      }
+    },
     setPreset: (i, inst) => {
       const p = sky.setPreset(i, inst)
       if (inst) refreshEnvMap()

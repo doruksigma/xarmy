@@ -119,22 +119,24 @@ export function createDragon(scene, renderer, dragonPack) {
   const scaleMats = []
   const mawMats = []
   function getPart(name) {
-    const obj = clonePart(dragonPack, name, { shadow: false, envIntensity: 1.75 })
+    const obj = clonePart(dragonPack, name, { shadow: false, envIntensity: 0.95 })
     obj.traverse((c) => {
       if (!c.isMesh) return
       const arr = Array.isArray(c.material) ? c.material : [c.material]
       for (const m of arr) {
         if (m.name === 'DragonScale') {
+          m.color.setRGB(0.025, 0.022, 0.028)
           m.normalMap = scaleNormal
-          m.normalScale = new THREE.Vector2(0.85, 0.85)
-          m.roughness = 0.28
-          m.metalness = 0.48
+          m.normalScale = new THREE.Vector2(1.05, 1.05)
+          m.roughness = 0.36
+          m.metalness = 0.24
           scaleMats.push(m)
         } else if (m.name === 'DragonBelly') {
+          m.color.setRGB(0.28, 0.12, 0.045)
           m.normalMap = scaleNormal
-          m.normalScale = new THREE.Vector2(0.45, 0.45)
-          m.roughness = 0.30
-          m.metalness = 0.62
+          m.normalScale = new THREE.Vector2(0.55, 0.55)
+          m.roughness = 0.34
+          m.metalness = 0.52
         } else if (m.name === 'DragonMaw') {
           mawMats.push(m)
         }
@@ -279,7 +281,7 @@ export function createDragon(scene, renderer, dragonPack) {
   const vTop0 = new THREE.Vector3(), vTop1 = new THREE.Vector3()
 
   function updateMembranes(camber) {
-    body.updateMatrixWorld(true)
+    root.updateMatrixWorld(true)
     invBody.copy(body.matrixWorld).invert()
 
     for (const w of wings) {
@@ -620,8 +622,8 @@ export function createDragon(scene, renderer, dragonPack) {
     uGoldMode.value += ((state.goldMode ? 1 : 0) - uGoldMode.value) * Math.min(1, dt * 1.5)
     for (const m of mawMats) m.emissiveIntensity = 3.2 + glowAmt * 9.5
     for (const m of scaleMats) {
-      m.emissive.setRGB(0.65 * glowAmt, 0.16 * glowAmt, 0.02 * glowAmt)
-      m.emissiveIntensity = glowAmt * 0.45
+      m.emissive.setRGB(0.18 * glowAmt, 0.03 * glowAmt, 0.005 * glowAmt)
+      m.emissiveIntensity = glowAmt * 0.16
     }
 
     for (const l of legs) l.rotation.x = -state.flare * 0.65

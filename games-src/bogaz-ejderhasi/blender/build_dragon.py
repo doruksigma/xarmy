@@ -28,10 +28,10 @@ def make_mat(name, base_rgba, metallic=0.15, roughness=0.42, emission=None, emis
     return m
 
 
-MAT_SCALE = make_mat("DragonScale", (0.045, 0.032, 0.030, 1.0), metallic=0.42, roughness=0.30)
-MAT_BRONZE = make_mat("DragonBelly", (0.32, 0.16, 0.06, 1.0), metallic=0.58, roughness=0.34)
-MAT_HORN = make_mat("DragonHorn", (0.08, 0.07, 0.062, 1.0), metallic=0.18, roughness=0.38)
-MAT_FANG = make_mat("DragonFang", (0.86, 0.80, 0.68, 1.0), metallic=0.05, roughness=0.22)
+MAT_SCALE = make_mat("DragonScale", (0.022, 0.018, 0.022, 1.0), metallic=0.38, roughness=0.36)
+MAT_BRONZE = make_mat("DragonBelly", (0.24, 0.11, 0.04, 1.0), metallic=0.55, roughness=0.38)
+MAT_HORN = make_mat("DragonHorn", (0.045, 0.040, 0.038, 1.0), metallic=0.22, roughness=0.34)
+MAT_FANG = make_mat("DragonFang", (0.88, 0.82, 0.70, 1.0), metallic=0.05, roughness=0.22)
 MAT_EYE = make_mat(
     "DragonEye",
     (1.0, 0.68, 0.10, 1.0),

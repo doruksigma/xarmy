@@ -154,16 +154,22 @@ for s in (-1.65, 1.65):
 add_box(bm, (0, -0.8, 2.68), (4.2, 1.2, 0.14), mat_idx=1)  # Hull team stripe
 finish(bm, "TankHull", bevel=0.10)
 
-# Rotating angular Leopard/Altay wedge turret + long 120mm cannon + bore evacuator
+# Rotating angular Leopard/Altay wedge turret + ERA blocks + commander MG + whip antenna + long 120mm cannon
 bm = bmesh.new()
-add_box(bm, (0, -0.35, 0.72), (3.65, 4.85, 1.35), mat_idx=0)
-add_box(bm, (0, 2.25, 0.68), (3.15, 1.65, 1.15), mat_idx=0, rot_x=0.35)  # Wedge front armor
-add_box(bm, (0, -1.35, 1.46), (2.95, 2.65, 0.20), mat_idx=1)             # Glowing team IFF roof stripe
-add_cyl(bm, (-0.85, -0.45, 1.65), 0.58, 0.52, 0.45, 10, mat_idx=2)       # Commander cupola
+add_box(bm, (0, -0.35, 0.78), (3.75, 5.1, 1.42), mat_idx=0)
+add_box(bm, (0, 2.35, 0.72), (3.25, 1.85, 1.22), mat_idx=0, rot_x=0.35)  # Wedge composite front armor
+# Reactive ERA armor bricks along turret cheeks
+for s in (-1.95, 1.95):
+    for ry in (-1.2, 0.0, 1.2):
+        add_box(bm, (s, ry, 0.78), (0.28, 0.95, 0.88), mat_idx=2)
+add_box(bm, (0, -1.35, 1.54), (3.05, 2.75, 0.22), mat_idx=1)             # Glowing team IFF roof stripe
+add_cyl(bm, (-0.85, -0.45, 1.72), 0.62, 0.56, 0.48, 10, mat_idx=2)       # Commander cupola
+add_cyl(bm, (0.85, 0.55, 1.78), 0.10, 0.08, 1.85, 8, mat_idx=2, axis="Y")  # Pintle roof machine gun
+add_cyl(bm, (-1.45, -2.25, 3.05), 0.05, 0.02, 3.2, 6, mat_idx=2)         # Radio antenna whip
 # 120mm smoothbore gun barrel + thermal sleeve + bore evacuator
-add_cyl(bm, (0, 4.95, 0.78), 0.24, 0.18, 6.2, 10, mat_idx=2, axis="Y")
-add_cyl(bm, (0, 4.55, 0.78), 0.34, 0.34, 1.15, 10, mat_idx=2, axis="Y")
-add_cyl(bm, (0, 8.05, 0.78), 0.24, 0.24, 0.45, 10, mat_idx=2, axis="Y")
+add_cyl(bm, (0, 5.15, 0.82), 0.26, 0.20, 6.6, 10, mat_idx=2, axis="Y")
+add_cyl(bm, (0, 4.65, 0.82), 0.38, 0.38, 1.25, 10, mat_idx=2, axis="Y")
+add_cyl(bm, (0, 8.45, 0.82), 0.26, 0.26, 0.50, 10, mat_idx=2, axis="Y")
 finish(bm, "TankTurret", bevel=0.08)
 
 
