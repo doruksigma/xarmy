@@ -7,16 +7,17 @@ import { groundRegion } from './region-index'
 export { groundRegion }
 
 const cities = regions.filter((r) => r.city || r.capital)
-const startAngle = Math.atan2(0.7, 1.75)
+// Leave a clear lane to the capital garrison beside the avatar on entry.
+const startAngle = Math.atan2(2.45, 1.75)
 
 export function spawnWalker(capital: number): Point {
   const city = regions[capital]
   if (!city) return { x: width * 0.5, y: height * 0.5 }
-  const ideal = { x: city.x + 0.7, y: city.y + 1.75 }
-  const nearby = cities.filter((r) => dist(city, r) < 3)
+  const ideal = { x: city.x + 2.45, y: city.y + 1.75 }
+  const nearby = cities.filter((r) => dist(city, r) < 4.2)
   let best = { x: city.x, y: city.y }
   let score = Infinity
-  for (const radius of [Math.hypot(0.7, 1.75), 1.5, 1.2, 1, 0.8]) {
+  for (const radius of [Math.hypot(2.45, 1.75), 2.3, 1.9, 1.5, 1.2, 1, 0.8]) {
     for (let i = 0; i < 32; i++) {
       const angle = startAngle + (i * Math.PI) / 16
       const p = { x: city.x + radius * Math.sin(angle), y: city.y + radius * Math.cos(angle) }

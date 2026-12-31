@@ -1,7 +1,7 @@
 import { nation, allNations, nations, countriesFor, regions } from './atlas'
 import { homeland, owners1941 } from './occupation1941'
 import { config } from './balance'
-import type { Command, Game, Offer, Treaty } from './contract'
+import { land, type Command, type Game, type Offer, type Treaty } from './contract'
 import { updateIncome } from './economy'
 import { pauseEntity } from './ground-routes'
 
@@ -36,6 +36,8 @@ export function transfer(g: Game, region: number, owner: string, occupied = fals
   if (!old || old === owner) return
   // No inherited queues and no enemy reinforcements from a captured province.
   g.countries[old].queue = g.countries[old].queue.filter((job) => job.region !== region)
+  const plans = g.countries[old].autoRecruit
+  if (plans) for (const kind of land) if (plans[kind]?.region === region) delete plans[kind]
   p.owner = owner
   delete p.attacker
   delete p.capture
@@ -151,6 +153,7 @@ function dissolve(g: Game, loser: string, winner: string) {
   delete c.surrender
   delete c.master
   delete c.research
+  delete c.autoRecruit
   c.queue = []
   for (const p of g.provinces)
     if (p.owner === loser || p.attacker === loser) {

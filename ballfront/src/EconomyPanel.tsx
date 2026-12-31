@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Anchor,
   Castle,
@@ -8,6 +8,7 @@ import {
   Users,
   Flag,
   ChevronDown,
+  Repeat2,
   Ship,
   Swords,
   MapPin,
@@ -21,6 +22,8 @@ import { config, stats } from './balance'
 import { air, buildings, kinds, land, sea, techs } from './contract'
 import type { Building, Kind, Tech } from './contract'
 import {
+  autoRecruitError,
+  autoRecruitPeriod,
   buildingCost,
   jobState,
   maxBatch,
@@ -29,8 +32,10 @@ import {
   researchCost,
   researchDuration,
 } from './economy'
+import { translate } from './errors'
 import { label, tr } from './labels'
 import type { EconomyProps } from './panels'
+import { deploymentSite } from './recruit'
 import { send } from './store'
 import RegimentSeal from './RegimentSeal'
 import './war-office.css'
@@ -57,15 +62,122 @@ const technology = {
   supply: Fuel,
 }
 
+type Ground = (typeof land)[number]
+const isGround = (kind: Kind): kind is Ground => (land as readonly Kind[]).includes(kind)
+const siteName = (id: number, lang: EconomyProps['lang']) =>
+  provinceLabel(id) ?? label(regions[id].terrain, lang) + ' #' + (id + 1)
+
+function AutoTrain({
+  game: g,
+  country,
+  kind,
+  region,
+  lang,
+  disabled,
+}: Pick<EconomyProps, 'game' | 'country' | 'lang'> & {
+  kind: Ground
+  region?: number
+  disabled: boolean
+}) {
+  const t = tr(lang)
+  const plan = g.countries[country].autoRecruit?.[kind]
+  const target = plan?.region ?? region
+  const qty = plan?.qty ?? 0
+  const error = target === undefined ? 'Gerekli bina yok' : autoRecruitError(g, country, kind, target)
+  const unavailable = !!error && error !== 'Kaynaklar yetersiz'
+  const unitName = label(kind, lang)
+  const remaining = plan && Math.max(0, Math.ceil(plan.next - g.elapsed))
+  const different = plan && region !== undefined && plan.region !== region
+  // A second tap may arrive before the online server has sent its first
+  // update. Fold rapid taps into an absolute requested quantity. Only the
+  // authoritative value is displayed and a pending value never grants troops.
+  const pending = useRef<{ at: number; value: number; target: number } | undefined>(undefined)
+  useEffect(() => {
+    // After acknowledgement a co-op teammate or the HUD may set a new
+    // quantity. A subsequent tap must start from that authoritative value.
+    if (pending.current?.value === qty || pending.current?.target !== target) pending.current = undefined
+  }, [qty, target])
+  function step(delta: number) {
+    if (target === undefined) return
+    const prior = pending.current
+    const at = performance.now()
+    const from = prior && prior.target === target && at - prior.at < 1200 ? prior.value : qty
+    const value = Math.max(0, Math.min(maxBatch, from + delta))
+    pending.current = { at, value, target }
+    send({ type: 'autoRecruit', kind, region: target, qty: value })
+  }
+  return (
+    <div className="autoTrain" data-enabled={qty > 0 || undefined}>
+      <div className="rateCaption">
+        <b>
+          <Repeat2 aria-hidden="true" />
+          {t('Otomatik', 'Auto-train')} ·{' '}
+          {qty ? qty + ' / ' + autoRecruitPeriod + t(' sn', 's') : t('Kapalı', 'Off')}
+        </b>
+        {plan && (
+          <small>
+            {siteName(plan.region, lang)} ·{' '}
+            {plan.remaining
+              ? t('Bekleyen ', 'Pending ') + plan.remaining
+              : t('Sonraki ', 'Next ') + remaining + t(' sn', 's')}
+          </small>
+        )}
+      </div>
+      <button
+        className="lowerRate"
+        disabled={disabled || !qty}
+        aria-label={unitName + t(' otomatik üretimini azalt', ' · reduce auto-training')}
+        onClick={() => step(-1)}
+      >
+        −
+      </button>
+      <output aria-label={unitName + t(' otomatik üretim sayısı', ' auto-training rate')}>{qty}</output>
+      <button
+        className="raiseRate"
+        disabled={disabled || unavailable || qty >= maxBatch}
+        aria-label={unitName + t(' otomatik üretimini artır', ' · increase auto-training')}
+        onClick={() => step(1)}
+      >
+        +
+      </button>
+      {different && !g.provinces[region].attacker && (
+        <button
+          className="retarget"
+          disabled={disabled}
+          onClick={() => send({ type: 'autoRecruit', kind, qty, region })}
+        >
+          <MapPin />
+          {t('Sevk noktasını değiştir', 'Change deployment')} · {siteName(region, lang)}
+        </button>
+      )}
+      {plan && error && (plan.remaining > 0 || unavailable) && (
+        <span className="autoHold">{translate(error, lang)}</span>
+      )}
+    </div>
+  )
+}
+
 export default function Economy({ game: g, country, selected, focus, select, lang, mode }: EconomyProps) {
   const t = tr(lang)
   const rolls = useRef<HTMLElement>(null)
+  // Reuse the site's facility index during camera movement and between
+  // command updates. Several cards use the very same barracks or tank works.
+  const { provinces } = g
+  const { own, facilities } = useMemo(() => {
+    const own = mode === 'tech' ? [] : regions.filter((r) => provinces[r.id].owner === country)
+    const facilities = new Map<Building, typeof own>()
+    if (mode === 'produce') {
+      for (const kind of kinds) {
+        const facility = stats[kind].building
+        if (!facilities.has(facility)) {
+          facilities.set(facility, own.filter((r) => !!provinces[r.id].build[facility]))
+        }
+      }
+    }
+    return { own, facilities }
+  }, [mode, provinces, country])
   const [kind, change] = useState<Kind>('infantry')
-  const [qty, amount] = useState(1)
-  const own = useMemo(
-    () => regions.filter((r) => g.provinces[r.id].owner === country),
-    [g.provinces, country],
-  )
+  const [qty, amount] = useState(2)
   const counts = useMemo(() => {
     const map = new Map<Kind, number>()
     for (const u of g.units) if (u.owner === country) map.set(u.kind, (map.get(u.kind) ?? 0) + 1)
@@ -133,13 +245,11 @@ export default function Economy({ game: g, country, selected, focus, select, lan
       </div>
     )
 
-  const title = (id: number) => provinceLabel(id) ?? label(regions[id].terrain, lang) + ' #' + (id + 1)
+  const title = (id: number) => siteName(id, lang)
   const unit = stats[kind]
-  const possible = mode === 'produce' ? own.filter((r) => !!g.provinces[r.id].build[unit.building]) : own
-  const here =
-    possible.find((r) => r.id === selected) ??
-    possible.find((r) => r.id === nation[country].capital) ??
-    possible[0]
+  const capital = nation[country].capital
+  const possible = mode === 'produce' ? facilities.get(unit.building)! : own
+  const here = deploymentSite(provinces, possible, capital, selected)
   const site = here && g.provinces[here.id]
   const duration = here ? productionDuration(g, country, here.id, kind) : unit.duration
   const instant = duration === 0
@@ -152,11 +262,10 @@ export default function Economy({ game: g, country, selected, focus, select, lan
   }
   function choose(next: Kind) {
     change(next)
-    amount(1)
+    amount(2)
     if (rolls.current) rolls.current.scrollTop = 0
-    const options = own.filter((r) => g.provinces[r.id].build[stats[next].building])
-    if (options.length && !options.some((r) => r.id === selected))
-      pick((options.find((r) => r.capital) ?? options[0]).id)
+    const target = deploymentSite(provinces, facilities.get(stats[next].building)!, capital, selected)
+    if (target && target.id !== selected) pick(target.id)
   }
   const benefit = (b: Building) =>
     b === 'fort'
@@ -326,102 +435,151 @@ export default function Economy({ game: g, country, selected, focus, select, lan
             ))}
           </select>
         </div>
+        <p className="recruitHint">
+          {t(
+            'Kartı seçerek 1 birlik çıkar. + ile otomatik üretimi aç.',
+            'Tap a card for one unit. Use + to start auto-training.',
+          )}
+        </p>
         {ordered.map((k) => {
           const active = kind === k
-          const batch = active ? qty : 1
           const spec = stats[k]
+          const ground = isGround(k)
+          const facility = spec.building
+          // Resolve the actual site before the tap. Training a different
+          // land type must not first move its card or change the batch selector.
+          const target = active
+            ? here
+            : !ground
+              ? undefined
+              : deploymentSite(provinces, facilities.get(facility)!, capital, here?.id)
+          const missing = !target || !g.provinces[target.id].build[facility]
+          const shortage = c.money < spec.cost || c.oil < spec.oil || c.people < spec.people
+          const reason = missing
+            ? label(facility, lang) + t(' gerekli', ' required')
+            : g.provinces[target.id].attacker
+              ? t('Saldırı altında', 'Under attack')
+              : shortage
+                ? t('Kaynaklar yetersiz', 'Insufficient resources')
+                : active && queueFull
+                  ? t('Kuyruk dolu', 'Queue full')
+                  : undefined
+          const details = !ground && !active
+          const manual = active
+            ? t('Üretime al', instant ? 'Deploy now' : 'Queue production')
+            : details
+              ? label(k, lang)
+              : t('1 ', 'Train 1 ') + label(k, lang) + t(' eğit', '')
           return (
-            <article key={k} className={'unitRoll' + (active ? ' openRoll' : '')}>
+            <article key={k} data-kind={k} className={'unitRoll' + (active ? ' openRoll' : '')}>
               <button
                 className="rollHeading"
-                onClick={() => choose(k)}
-                disabled={active}
-                aria-label={label(k, lang)}
-                aria-pressed={active}
+                onClick={() => {
+                  if (details) choose(k)
+                  else if (target) send({ type: 'produce', kind: k, qty: 1, region: target.id })
+                }}
+                disabled={disabled || (!details && !!reason)}
+                aria-label={manual}
+                title={details ? manual : (reason ?? manual) + (target ? ' · ' + title(target.id) : '')}
               >
                 <RegimentSeal kind={k} />
                 <span>
                   <b>{label(k, lang)}</b>
-                  <small>
-                    {active && here
-                      ? instant
-                        ? qty + ' · ' + t('Anında', 'Instant')
-                        : qty + ' × ' + time(duration)
-                      : label(spec.building, lang) + ' · ×' + (counts.get(k) ?? 0)}
+                  <small className={!details && reason ? 'rollBlocked' : ''}>
+                    {details
+                      ? label(facility, lang) + ' · ×' + (counts.get(k) ?? 0)
+                      : (reason ??
+                        (active
+                          ? instant
+                            ? '1 · ' + t('Anında', 'Instant')
+                            : '1 × ' + time(duration)
+                          : '+1 · ' + (target && title(target.id))))}
                   </small>
                 </span>
                 <span className="batchCosts">
                   <span title={people}>
                     <Users />
-                    {batch * spec.people}
+                    {spec.people}
                   </span>
                   <span title={coin}>
                     <Coins />
-                    {batch * spec.cost}
+                    {spec.cost}
                   </span>
                   {spec.oil > 0 && (
                     <span title={oil}>
                       <Fuel />
-                      {spec.oil * batch}
+                      {spec.oil}
                     </span>
                   )}
                 </span>
-                {!active && <ChevronDown />}
+                {details && <ChevronDown />}
               </button>
+              {ground && (
+                <AutoTrain
+                  key={country}
+                  country={country}
+                  game={g}
+                  lang={lang}
+                  kind={k}
+                  region={target?.id}
+                  disabled={disabled}
+                />
+              )}
               {active && (
-                <>
-                  {here ? (
-                    <div className="adjustBatch">
-                      <button
-                        aria-label={t('Azalt', 'Less')}
-                        disabled={qty === 1}
-                        onClick={() => amount(qty - 1)}
-                      >
-                        −
-                      </button>
-                      <b>{qty}</b>
-                      <button
-                        aria-label={t('Artır', 'More')}
-                        disabled={qty === maxBatch}
-                        onClick={() => amount(qty + 1)}
-                      >
-                        +
-                      </button>
-                      <button
-                        className="success"
-                        disabled={blocked || low || queueFull}
-                        onClick={() => send({ type: 'produce', kind, qty, region: here.id })}
-                      >
-                        {low
-                          ? t('Kaynaklar yetersiz', 'Insufficient resources')
-                          : queueFull
-                            ? t('Kuyruk dolu', 'Queue full')
-                            : t('Üretime al', instant ? 'Deploy now' : 'Queue production')}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="note">
-                      {t('Önce bu binayı inşa et', 'Build this facility first')} ·{' '}
-                      {label(unit.building, lang)}
-                    </div>
-                  )}
-                  <details>
-                    <summary>
-                      {t('Can', 'HP')} {unit.hp} ·{' '}
-                      {kind === 'bomber'
-                        ? t('Destek +%', 'Support +') + config.supportPercent + (lang === 'en' ? '%' : '')
-                        : t('Saldırı', 'ATK') + ' ' + unit.attack}{' '}
-                      · {t('Savunma', 'DEF')} {unit.defense}
-                    </summary>
-                    <p>{unitHint[kind]}</p>
-                    {here && (
+                <details>
+                  <summary>{t('Özellikler ve toplu üretim', 'Stats and batch production')}</summary>
+                  <strong>
+                    {t('Can', 'HP')} {unit.hp} ·{' '}
+                    {kind === 'bomber'
+                      ? t('Destek +%', 'Support +') + config.supportPercent + (lang === 'en' ? '%' : '')
+                      : t('Saldırı', 'ATK') + ' ' + unit.attack}{' '}
+                    · {t('Savunma', 'DEF')} {unit.defense}
+                  </strong>
+                  <p>{unitHint[kind]}</p>
+                  {here && (
+                    <>
                       <strong>
                         {label(unit.building, lang)} · {site.build[unit.building]}/5
                         {!instant && ' · ' + time(duration * qty)}
                       </strong>
-                    )}
-                  </details>
-                </>
+                      <div className="adjustBatch">
+                        <select
+                          value={qty}
+                          onChange={(e) => amount(Number(e.target.value))}
+                          aria-label={t('Toplu üretim adedi', 'Batch quantity')}
+                        >
+                          {Array.from({ length: maxBatch - 1 }, (_, i) => (
+                            <option value={i + 2} key={i}>
+                              ×{i + 2}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          className="success"
+                          disabled={blocked || low || queueFull}
+                          onClick={() => send({ type: 'produce', kind, qty, region: here.id })}
+                        >
+                          {low
+                            ? t('Kaynaklar yetersiz', 'Insufficient resources')
+                            : queueFull
+                              ? t('Kuyruk dolu', 'Queue full')
+                              : t('Toplu üret', 'Train batch')}
+                        </button>
+                      </div>
+                      <div className="batchTotal">
+                        <Users />
+                        {unit.people * qty} <Coins />
+                        {unit.cost * qty}
+                        {unit.oil > 0 && (
+                          <>
+                            <Fuel />
+                            {unit.oil * qty}
+                          </>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </details>
               )}
             </article>
           )

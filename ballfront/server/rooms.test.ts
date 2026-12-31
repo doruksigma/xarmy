@@ -548,3 +548,23 @@ test('Socket.IO keeps a pending decision private and republishes the same resolu
   assert.equal(own.outcomes.rhineland.result, 'declined')
   assert.deepEqual(own.outcomes, other.outcomes)
 })
+
+test('Socket.IO automatic training updates the host and hides standing orders from other countries', async (t) => {
+  const { connect } = await harness(t)
+  const host = await connect('Host'),
+    guest = await connect('Guest')
+  const first = await join(host, { create, country: 'turkey' })
+  await join(guest, seat('greece', first.room.code))
+  const order = { type: 'autoRecruit', kind: 'infantry', qty: 1, region: nation.turkey.capital }
+  assert.ok(await refuse(host, { ...order, kind: 'fighter' }))
+  assert.ok(await refuse(guest, order))
+  const patches: Patch[] = []
+  host.on('delta', (p) => patches.push(p))
+  assert.equal(await accepted(host, order), 'autoRecruit')
+  for (let i = 0; i < 5 && !patches.some((p) => p.state.countries?.turkey.autoRecruit); i++)
+    await next(host, 'delta')
+  assert.ok(patches.some((p) => p.state.countries?.turkey.autoRecruit?.infantry?.qty === 1))
+  const sync = (s: Socket) => request<Campaign>(s, 'resync', undefined, 'world')
+  assert.equal((await sync(host)).game.countries.turkey.autoRecruit?.infantry?.qty, 1)
+  assert.equal((await sync(guest)).game.countries.turkey.autoRecruit, undefined)
+})

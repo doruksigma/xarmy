@@ -188,7 +188,7 @@ export function separate(
   const z = v.zoom,
     small = z < 14,
     // Maintain a readable footprint between overview and full 3D zoom.
-    landDiameter = Math.max(9, Math.min(22, z * 1.45), z * LAND_SCALE),
+    landDiameter = Math.max(9, Math.min(22, z * 1.8), z * LAND_SCALE),
     retention = Math.exp(-dt * 2.5)
   let maxR = 0
   for (const [key, p] of poses) {

@@ -382,3 +382,30 @@
     --stick-size: 70px;
   }
 }
+
+/* Keep the stick and both actions together, above the actual order rows.
+   The map switches and zoom tools must stay reachable in both camera modes. */
+@media (any-pointer: coarse), (max-width: 720px) {
+  .battle:not(.hasPanel) .walkControls .walkTouch {
+    --stick-size: clamp(64px, 18dvh, 88px);
+    left: calc(var(--rail) + var(--gap) + 12px);
+    right: auto;
+    bottom: calc(var(--deck-height, 48px) + 2 * var(--gap) + 8px);
+    gap: 6px;
+  }
+  .battle:not(.hasPanel) .walkControls .walkActions {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .battle:not(.hasPanel) .walkActions button {
+    width: clamp(34px, 9dvh, 42px);
+  }
+  .battle:not(.hasPanel) .walkActions span {
+    display: none;
+  }
+}
+@media (any-pointer: coarse) and (min-width: 801px) and (min-height: 521px) {
+  .battle:not(.hasPanel):has(.fieldOrders) .walkControls .walkTouch {
+    bottom: calc(2 * clamp(52px, 5vw, 70px) + var(--gap) + 12px);
+  }
+}

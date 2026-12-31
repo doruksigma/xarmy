@@ -190,6 +190,7 @@ export function bindControls(
   click: (p: Point, touch: boolean) => void,
   cancel: () => void,
   hover: (p?: Point) => void,
+  onWalk?: (p: Point) => void,
 ) {
   const ev = new AbortController(),
     signal = ev.signal
@@ -293,7 +294,10 @@ export function bindControls(
     if (!pointers.delete(e.pointerId)) return
     v.drag = pointers.size > 0
     if (e.type === 'pointerup' && tapped) {
-      if (secondary) cancel()
+      if (secondary && onWalk && e.pointerType === 'mouse' && !e.shiftKey) {
+        onWalk(unproject(pointer(e),v))
+        hover()
+      } else if (secondary) cancel()
       else click(pointer(e), e.pointerType !== 'mouse')
     }
     tapped = false

@@ -175,12 +175,12 @@ export const surfaceCommon = `
   vec3 daylight(vec3 col, vec2 p, vec2 clip) {
     vec2 wind = vec2(drift * .0017, drift * .00075);
     float clouds = texture2D(paper, p / 46. - wind).r;
-    float sun = 1. - smoothstep(.30, .72, clouds - .08 * clip.y);
+    float sun = 1. - smoothstep(.30, .72, clouds - .08 * clip.y * gl_FragCoord.w);
     vec3 shade = vec3(.90, .935, .995);
     vec3 light = vec3(1.12, 1.075, 1.01);
     col *= mix(shade, light, sun);
     // Small shafts of warm, raking light and a cool horizon on the title.
-    float haze = page * smoothstep(.12, 1., clip.y);
+    float haze = page * smoothstep(.12, 1., clip.y * gl_FragCoord.w);
     return mix(col, vec3(.78, .86, .94), haze * .24);
   }
   vec3 aerialHaze(vec3 col, vec3 worldPos) {

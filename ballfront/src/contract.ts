@@ -107,7 +107,15 @@ export type SquadOrder = {
   border?: string
   region?: number
 }
+export type RecruitPlan = {
+  region: number
+  qty: number
+  filled: number // keep the high-water mark when a player lowers a target mid-period
+  remaining: number
+  next: number
+}
 export type Country = {
+  autoRecruit?: Partial<Record<Kind, RecruitPlan>>
   squadProgress?: Record<number, SquadProgress>
   squadOrders?: Record<number, SquadOrder>
   reinforcementOrder?: SquadOrder
@@ -194,6 +202,7 @@ export type Command =
   | { type: 'order'; id: number; order: Order; region?: number; border?: string }
   | { type: 'build'; building: Building; region: number }
   | { type: 'produce'; region: number; kind: Kind; qty: number }
+  | { type: 'autoRecruit'; region: number; kind: Kind; qty: number }
   | { type: 'research'; tech: Tech }
   | {
       type: 'diplomacy'

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { buildings, kinds, skills, techs } from '../src/contract'
+import { buildings, kinds, land, skills, techs } from '../src/contract'
 import { regions, registry } from '../src/atlas'
 const id = z.int().positive()
 export const name = z
@@ -42,6 +42,7 @@ export const action = z.discriminatedUnion('type', [
     border: target.optional(),
   }),
   obj({ type: z.literal('build'), region, building: z.enum(buildings) }),
+  obj({ type: z.literal('autoRecruit'), region, kind: z.enum(land), qty: z.int().min(0).max(10) }),
   obj({ type: z.literal('produce'), region, kind: z.enum(kinds), qty: z.int().min(1).max(10) }),
   obj({ type: z.literal('research'), tech: z.enum(techs) }),
   obj({

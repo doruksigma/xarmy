@@ -144,6 +144,13 @@ function upgrade(g: Game) {
       job.region = naval ? harbour(job.region) : remap(job.region)
       return g.provinces[job.region].owner === owner && (!naval || seaSpawn(job.region) !== undefined)
     })
+    if (c.autoRecruit)
+      for (const kind of land) {
+        const order = c.autoRecruit[kind]
+        if (!order) continue
+        order.region = remap(order.region)
+        if (g.provinces[order.region].owner !== owner) delete c.autoRecruit[kind]
+      }
     const plans = new Set([...Object.values(c.squadOrders ?? {}), c.reinforcementOrder])
     for (const o of plans) if (o?.region !== undefined) o.region = remap(o.region)
   }

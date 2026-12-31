@@ -1,7 +1,7 @@
 import type { PerspectiveCamera } from 'three'
 import { cityScale } from './city-layout'
 import { cities1941 } from '../occupation1941'
-import { garrisonPin, selectionSight } from './insignia'
+import { garrisonPin, selectionSight, fieldBall, orderMark, orderPin } from './insignia'
 import { nation, regions, nations, states1941, registry, mapPoint, world } from '../atlas'
 import { formatHeadcount, type Pocket } from '../encirclement'
 import { battleSnapshot } from './battles'
@@ -12,7 +12,7 @@ import { movementRoutes, paintRoutes } from './routes'
 import { contains } from '../ground-routes'
 import type { Point, SceneProps, Kind, Order } from '../contract'
 import { GROUND, locate, unproject, type View } from './camera'
-import { effectiveZoom, projectWorld } from './walk'
+import { effectiveZoom, firstPerson, mapWalkerSize, projectWorld, WALKER_SIZE, type Walk } from './walk'
 
 const seaLabels = (
   world
@@ -207,118 +207,6 @@ function provinceLabels(c: C, v: View, props: SceneProps, blocked: number[], sho
   }
 }
 const fontTR = (p: SceneProps) => p.lang === 'tr'
-function drawCountryBall(
-  c: C,
-  x: number,
-  y: number,
-  r: number,
-  owner: string,
-  fierce: boolean,
-  chosen: boolean,
-  own: boolean,
-) {
-  c.save()
-  // Soft elliptical contact shadow under the Countryball.
-  c.beginPath()
-  c.ellipse(x + r * 0.06, y + r * 0.78, r * 0.94, r * 0.42, 0, 0, Math.PI * 2)
-  c.fillStyle = 'rgba(12, 18, 28, 0.36)'
-  c.fill()
-
-  // Spherical flag fill.
-  c.beginPath()
-  c.arc(x, y, r, 0, Math.PI * 2)
-  c.fillStyle = nation[owner]?.color ?? '#ffffff'
-  c.fill()
-  const flag = flagFor(owner)
-  c.save()
-  c.clip()
-  if (flag.complete && flag.naturalWidth) {
-    c.drawImage(flag, x - r * 1.38, y - r * 1.02, r * 2.76, r * 2.04)
-  }
-  // Glossy 3D spherical lighting: bright top-left gleam + gentle lower rim shading.
-  const gloss = c.createRadialGradient(x - r * 0.34, y - r * 0.36, r * 0.08, x, y, r * 1.05)
-  gloss.addColorStop(0, 'rgba(255, 255, 255, 0.34)')
-  gloss.addColorStop(0.42, 'rgba(255, 255, 255, 0.05)')
-  gloss.addColorStop(0.76, 'rgba(10, 14, 24, 0.10)')
-  gloss.addColorStop(1, 'rgba(8, 12, 22, 0.36)')
-  c.fillStyle = gloss
-  c.fillRect(x - r, y - r, r * 2, r * 2)
-  c.restore()
-
-  // Bold cartoon ink outline so every Countryball pops off light and dark terrain.
-  c.beginPath()
-  c.arc(x, y, r, 0, Math.PI * 2)
-  c.strokeStyle = chosen ? '#ffe66a' : own ? '#11161f' : '#18141a'
-  c.lineWidth = Math.max(1.4, Math.min(2.4, r * 0.17))
-  c.stroke()
-
-  // Expressive white Countryball eyes with crisp dark outlines facing the camera.
-  if (r >= 6.5) {
-    const eyeY = y - r * 0.06
-    const eyeX = r * 0.31
-    const rx = r * 0.185
-    const ry = r * (fierce ? 0.21 : 0.255)
-    c.fillStyle = '#fffef8'
-    c.strokeStyle = '#14171f'
-    c.lineWidth = Math.max(1, r * 0.11)
-    for (const side of [-1, 1]) {
-      c.save()
-      c.translate(x + side * eyeX, eyeY)
-      if (fierce) c.rotate(side * -0.22)
-      c.beginPath()
-      c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
-      c.fill()
-      c.stroke()
-      if (fierce) {
-        c.beginPath()
-        c.moveTo(-rx * 1.15, -ry * 0.65)
-        c.lineTo(rx * 1.15, -ry * 0.25)
-        c.stroke()
-      }
-      c.restore()
-    }
-  }
-  c.restore()
-}
-
-function drawOrderBadge(c: C, x: number, y: number, order: Order, own: boolean) {
-  const attacking = order === 'attack' || order === 'advance'
-  const guarding = order === 'guard' || order === 'defend'
-  if (!attacking && !guarding) return
-  const rad = 8.5
-  c.save()
-  c.beginPath()
-  c.arc(x, y, rad, 0, Math.PI * 2)
-  c.fillStyle = attacking ? (own ? '#39c868' : '#e54d42') : '#3bc86e'
-  c.fill()
-  c.strokeStyle = '#102218'
-  c.lineWidth = 1.6
-  c.stroke()
-  c.strokeStyle = '#ffffff'
-  c.fillStyle = '#ffffff'
-  c.lineWidth = 1.5
-  if (guarding) {
-    c.beginPath()
-    c.moveTo(x, y - 4.4)
-    c.lineTo(x + 3.8, y - 2.6)
-    c.lineTo(x + 3.4, y + 1.2)
-    c.quadraticCurveTo(x, y + 4.8, x, y + 4.8)
-    c.quadraticCurveTo(x - 3.4, y + 1.2, x - 3.4, y + 1.2)
-    c.lineTo(x - 3.8, y - 2.6)
-    c.closePath()
-    c.stroke()
-  } else {
-    // Crisp crossed swords
-    c.beginPath()
-    c.moveTo(x - 3.6, y - 3.6)
-    c.lineTo(x + 3.6, y + 3.6)
-    c.moveTo(x + 3.6, y - 3.6)
-    c.lineTo(x - 3.6, y + 3.6)
-    c.stroke()
-  }
-  c.restore()
-}
-
 function drawSeaCard(c: C, x: number, y: number, name: string, sub: string) {
   c.save()
   c.font = '700 11px Barlow, sans-serif'
@@ -407,7 +295,7 @@ function drawPocketCallout(
 
 export function paintHUD(
   el: HTMLCanvasElement,
-  props: SceneProps,
+  props: SceneProps & { walker?: Walk; showAvatar?: boolean },
   v: View,
   hits: Hit[],
   poses: Map<number, Pose>,
@@ -434,6 +322,19 @@ export function paintHUD(
   const g = props.game,
     z = camera ? effectiveZoom(camera, v.sh) : v.zoom
   const proj = (x: number, y: number, h = GROUND) => projectWorld(x, y, h, v, camera)
+  // Keep place names off the moving silhouette, including on the tactical board.
+  const avatar =
+    props.mode === 'play' && props.showAvatar !== false && (!camera || !firstPerson(camera))
+      ? props.walker?.pose
+      : undefined
+  const height = camera ? WALKER_SIZE : mapWalkerSize(v)
+  const base = avatar ? GROUND + avatar.elevation + avatar.jump : 0
+  const foot = avatar && proj(avatar.x, avatar.y, base)
+  const head = avatar && proj(avatar.x, avatar.y, base + height)
+  const reach = head?.visible && foot?.visible ? Math.min(head.scale * height * 0.34, v.sw * 0.24) : 0
+  const overlapsAvatar = (x: number, y: number, pad: number) =>
+    reach && head && foot && Math.abs(head.x - x) < reach + pad &&
+    y > Math.min(head.y, foot.y) - 13 && y < Math.max(head.y, foot.y) + 13
   const ids = new Set(props.unitIds ?? [])
   if (g) {
     // Roads are on the HUD canvas above WebGL. Punch out the silhouettes
@@ -462,6 +363,9 @@ export function paintHUD(
   }
   const drawProvinces = !camera && z >= 32 && props.mode === 'play'
   const blocked: number[] = []
+  if (drawProvinces && reach && head && foot) {
+    blocked.push(head.x, (head.y + foot.y) / 2, reach, Math.abs(head.y - foot.y) / 2 + 12)
+  }
   const shown = new Set<string>()
   const occupiedCities = new Map<number, number>()
   const cityCaptions: number[] = []
@@ -488,9 +392,9 @@ export function paintHUD(
       occupiedCities.set(id, Math.max(occupiedCities.get(id) ?? 0, p.screen.y + p.radius + 18))
   }
   if (drawProvinces) {
-    for (const id of models) {
-      const p = poses.get(id)
-      if (!p) continue
+    for (const p of poses.values()) {
+      if (p.screen.x < -120 || p.screen.y < -120 || p.screen.x > v.sw + 120 || p.screen.y > v.sh + 120)
+        continue
       const u = p.entity,
         city = regions[u.region]
       if (u.owner !== props.country || !city.city || !isLand(u) || u.path.length || u.tx !== undefined)
@@ -523,6 +427,25 @@ export function paintHUD(
       const text = nation[id][props.lang].toLocaleUpperCase(fontTR(props) ? 'tr' : 'en')
       const size = selected ? 16 : Math.max(10, Math.min(16, Math.sqrt(count) * p.scale * 0.13))
       title(c, p.x, p.y, text, selected ? '#ffed99' : '#fffceb', size)
+      const total =
+        !camera && g && props.mode === 'play' && z >= 4 && z < 17
+          ? battleSnapshot(g, props.country).strength.get(id)
+          : undefined
+      if (total) {
+        c.save()
+        c.font = 'italic 800 ' + Math.round(size * 1.12) + 'px Barlow, sans-serif'
+        const label =
+          total +
+          ' ' +
+          (selected ? (fontTR(props) ? 'birlik' : 'units') : fontTR(props) ? 'görünür' : 'visible')
+        c.strokeStyle = '#201925e3'
+        c.lineWidth = 3.6
+        c.strokeText(label, p.x, p.y + size + 2)
+        c.fillStyle = '#fff9e7'
+        c.fillText(label, p.x, p.y + size + 2)
+        c.restore()
+        taken.add(k + 1000)
+      }
       if (selected || (props.mode === 'select' && z > 7)) drawFlag(c, id, p.x - 11, p.y - 27, 22)
     }
   }
@@ -531,11 +454,16 @@ export function paintHUD(
       if (!r.capital && z < 22) continue
       const p = proj(r.x, r.y)
       if (!p.visible || !onMap(p)) continue
-      if (camera && p.scale < 12) continue
+      // Reserve the compass strip and thin out foreshortened towns.
+      if (camera && (p.scale < (r.capital ? 15 : 25) || p.y < (v.sh < 520 ? 65 : 98))) continue
       const localZ = camera ? p.scale : z
       const province = g?.provinces[r.id],
         country = province?.owner ?? props.previewOwners?.[r.id] ?? r.home
       const occupied = occupiedCities.get(r.id)
+      if (
+        !occupied && !province?.capture && props.selected !== r.id &&
+        overlapsAvatar(p.x, p.y + 12, (r.city?.length || 5) * 3.5 + (r.capital ? 19 : 3))
+      ) continue
       if (drawProvinces) {
         shown.add(cityKeys.get(r.id)!)
         const size = Math.max(32, localZ * 0.56)
@@ -578,10 +506,15 @@ export function paintHUD(
       const city = (r.capital ? '★ ' : '') + (r.city || nation[r.home]?.[props.lang] || '')
       // A coastal city pair can straddle two grid cells while sharing the
       // same text span. Compare visible captions, capitals first.
-      const plaqueMode = (camera ? localZ >= 30 : localZ >= 54) && props.mode === 'play'
+      const plaqueMode =
+        props.mode === 'play' &&
+        ((camera ? localZ >= 76 : localZ >= 85) ||
+          r.capital ||
+          props.selected === r.id ||
+          !!province?.capture)
       const half = city.length * 3.5 + (plaqueMode ? 19 : 3)
       let overlaps = false
-      for (let i = 0; !r.capital && i < cityCaptions.length; i += 3) {
+      for (let i = 0; (camera || !r.capital) && i < cityCaptions.length; i += 3) {
         if (
           Math.abs(cityCaptions[i] - p.x) < cityCaptions[i + 2] + half &&
           Math.abs(cityCaptions[i + 1] - p.y - 12) < (plaqueMode ? 22 : 16)
@@ -595,14 +528,20 @@ export function paintHUD(
       if (plaqueMode) {
         plaque(c, p.x, p.y + 12, country, city, Boolean(r.capital))
       } else {
-        c.strokeStyle = '#2b3748'
-        c.lineWidth = 1.8
-        c.beginPath()
-        c.moveTo(p.x, y - 19)
-        c.lineTo(p.x, y)
-        c.stroke()
-        drawFlag(c, country, p.x + 1, y - 20, r.capital ? 17 : 13)
-        title(c, p.x, p.y + 12, city, r.capital ? '#fff4b6' : '#ffffff', r.capital ? 13 : 11)
+        if (props.mode === 'play' && (camera || localZ >= 38)) {
+          // Keep the country emblem on important posts. Ordinary towns use
+          // a lighter caption so stacks and the capital stay prominent.
+          title(c, p.x, p.y + 12, city, '#fff8e8', localZ >= 55 ? 12 : 11)
+        } else {
+          c.strokeStyle = '#2b3748'
+          c.lineWidth = 1.8
+          c.beginPath()
+          c.moveTo(p.x, y - 19)
+          c.lineTo(p.x, y)
+          c.stroke()
+          drawFlag(c, country, p.x + 1, y - 20, r.capital ? 17 : 13)
+          title(c, p.x, p.y + 12, city, r.capital ? '#fff4b6' : '#ffffff', r.capital ? 13 : 11)
+        }
       }
       if (drawProvinces) blocked.push(p.x, p.y + 12, c.measureText(r.city || '').width / 2 + 13, 12)
       if (localZ > 35 && g && province?.visible !== false) {
@@ -646,15 +585,15 @@ export function paintHUD(
       title(c, x, y + 10, town.name, '#fff1d4', 11)
     }
   }
-  // Build fast lookup from commander ID to order for crisp green shield / crossed-sword badges.
+  // Tactical orders belong to the local player. A hostile mark requires a shot.
   const orderByCommander = new Map<number, Order>()
-  for (const cmd of g.commanders) orderByCommander.set(cmd.id, cmd.order)
+  for (const cmd of g.commanders) if (cmd.owner === props.country) orderByCommander.set(cmd.id, cmd.order)
 
   if (z >= 10 && z <= 64 && props.mode === 'play') {
     const seaWord = props.lang === 'tr' ? 'Deniz' : 'Sea'
     for (const s of seaLabels) {
       const sp = proj(s.x, s.y, GROUND)
-      if (!sp.visible || !onMap(sp, -20)) continue
+      if (!sp.visible || !onMap(sp, -20) || (camera && sp.y < 97) || overlapsAvatar(sp.x, sp.y, 48)) continue
       drawSeaCard(c, sp.x, sp.y, props.lang === 'tr' ? s.tr : s.en, seaWord)
     }
   }
@@ -666,17 +605,21 @@ export function paintHUD(
     if (p.screen.x < -5000 || !onMap(p.screen, 100)) continue
     const chosen = own && p.members.some((m) => ids.has(m.id))
     const { x, y } = p.screen,
-      r = Math.max(ground ? 7.5 : 5, p.radius),
+      r = Math.max(ground && camera ? 7.5 : 5, p.radius),
       size = 2 * r
-    const actual = models.has(key)
-    const cmdOrder = u.commander !== undefined ? orderByCommander.get(u.commander) : undefined
-    const fierce = cmdOrder === 'attack' || cmdOrder === 'advance' || g.elapsed - p.attack < 1.2
+    const actual = models.has(key) && !(ground && overlapsAvatar(x, y, r / 2))
+    const firing = g.elapsed - p.attack < 1.35
+    const mark = ground ? orderMark(p.members, own, orderByCommander, firing) : undefined
     if (chosen) selectionSight(c, x, y, r + 3)
     if (own) hits.push({ id: u.id, x, y, radius: Math.max(r + 4, 14), region: u.region })
     if (!actual) {
       if (ground) {
-        drawCountryBall(c, x, y, r, u.owner, fierce, chosen, own)
-      } else {
+        c.beginPath()
+        c.ellipse(x + r * 0.06, y + r * 0.78, r * 0.94, r * 0.42, 0, 0, Math.PI * 2)
+        c.fillStyle = '#0c121c55'
+        c.fill()
+      }
+      if (!ground || !fieldBall(c, u.owner, flagFor(u.owner), x, y, r, firing || mark === 'attack')) {
         c.save()
         c.beginPath()
         c.arc(x, y, r, 0, Math.PI * 2)
@@ -685,14 +628,14 @@ export function paintHUD(
         c.strokeStyle = '#172233'
         c.lineWidth = r < 4 ? 1 : 1.6
         c.stroke()
-        title(c, x, y + 0.25, glyph[u.kind], '#ffe66c', 10)
+        if (!ground) title(c, x, y + 0.25, glyph[u.kind], '#ffe66c', 10)
         c.restore()
       }
     }
-    if (ground && r >= 7 && u.kind !== 'infantry') {
-      const d = Math.min(8.5, Math.max(5, r * 0.4)),
-        a = x + r * 0.72,
-        b = y - r * 0.66
+    if (ground && (r >= 9 || chosen) && u.kind !== 'infantry') {
+      const d = Math.min(9, Math.max(5, r * 0.4)),
+        a = x - r * 0.75,
+        b = y - r * 0.7
       c.beginPath()
       c.arc(a, b, d, 0, Math.PI * 2)
       c.fillStyle = '#182230'
@@ -704,23 +647,26 @@ export function paintHUD(
       c.font = 'bold ' + Math.round(d * 1.45) + 'px sans-serif'
       c.fillText(u.kind === 'artillery' ? '✛' : glyph[u.kind], a, b)
     }
+    if (mark && (r >= 8 || chosen || mark === 'cut')) {
+      orderPin(c, x + r * 0.8, y - r * 0.73, r, mark, own)
+    }
     const hp =
       p.members.reduce((sum, m) => sum + m.hp, 0) / p.members.reduce((sum, m) => sum + stats[m.kind].hp, 0)
-    // Screenshot-style dark division counter pill + bright HP bar + green order badge.
-    if (p.members.length > 1 || (ground && (chosen || r >= 7.5))) {
+    // At map scale only stacks need a count. Keep single units legible by their faces.
+    if (p.members.length > 1 || (ground && (chosen || camera || r >= 11))) {
       const selected = chosen ? p.members.reduce((n, m) => n + Number(ids.has(m.id)), 0) : 0
       const partial = selected > 0 && selected < p.members.length
       const n = partial ? selected + '/' + p.members.length : String(p.members.length)
-      const compact = r < 8.5 && !chosen
+      const compact = r < 10 && !chosen
       const h = compact ? 13 : r > 15 ? 17 : 15
-      const w = Math.max(compact ? 18 : 30, (compact ? 8 : 16) + n.length * 7.5)
+      const w = Math.max(compact ? 15 : Math.min(30, 2 * r), (compact ? 6 : 13) + n.length * 7.5)
       const b = y + r + h / 2 - 1
       const left = x - w / 2
       c.beginPath()
       c.roundRect(left, b - h / 2, w, h, 4)
       c.fillStyle = chosen ? '#343c2e' : '#232730eb'
       c.fill()
-      c.strokeStyle = partial ? '#86ffce' : chosen ? '#ffe66a' : '#0f1218'
+      c.strokeStyle = partial ? '#86ffce' : chosen ? '#ffe66a' : own ? '#e1b868' : '#211820'
       c.lineWidth = chosen ? 2 : 1.3
       c.stroke()
       if (!compact) {
@@ -732,17 +678,15 @@ export function paintHUD(
       c.font = '800 ' + (h - 2) + 'px Barlow, sans-serif'
       c.fillStyle = '#ffffff'
       c.fillText(n, x + (compact ? 0 : 2), b + 0.5)
-      bars(
-        c,
-        x,
-        b + h / 2 + 3.5,
-        Math.min(1, hp),
-        w - 2,
-        hp < 0.35 ? '#f24b3d' : own ? '#52e373' : '#ef655a',
-      )
-      if (ground && cmdOrder && r >= 8.5 && (own || z >= 18)) {
-        drawOrderBadge(c, left + w + 10, b, cmdOrder, own)
-      }
+      if (!compact || hp < 0.995)
+        bars(
+          c,
+          x,
+          b + h / 2 + 3.5,
+          Math.min(1, hp),
+          w - 2,
+          hp < 0.35 ? '#f24b3d' : own ? '#52e373' : '#ef655a',
+        )
       if (own) hits.push({ id: u.id, x, y: b, radius: Math.max(h * 0.65, 12), region: u.region })
     } else if (hp < 0.995 || chosen)
       bars(
@@ -753,7 +697,7 @@ export function paintHUD(
         Math.max(14, Math.min(42, size)),
         hp < 0.35 ? '#f24b3d' : '#52e373',
       )
-    if (p.members.some((m) => m.supplied === false)) {
+    if (!ground && own && p.members.some((m) => m.supplied === false)) {
       c.save()
       c.beginPath()
       c.arc(x - r * 0.78, y - r * 0.78, 6.5, 0, Math.PI * 2)

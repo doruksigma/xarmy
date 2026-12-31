@@ -1,5 +1,6 @@
-import { air, buildings, kinds, sea, techs } from './contract'
+import { air, buildings, kinds, land, sea, techs, type RecruitPlan } from './contract'
 import type { Building, Command, Country, Game, Kind, Production, Unit } from './contract'
+import { affordableBatch, isSoldier, maxBatch } from './recruit'
 import { regions, sectorValue } from './atlas'
 import { config, stats } from './balance'
 import { seaSpawn } from './navy'
@@ -18,7 +19,8 @@ const basicCost: Record<Building, number> = {
 }
 const payPeriod = config.day
 export const maxQueue = 24
-export const maxBatch = 10
+export { maxBatch }
+export const autoRecruitPeriod = payPeriod
 export const buildingCost = (building: Building, currentLevel: number) =>
   currentLevel >= 5 ? 0 : Math.round(basicCost[building] * (1 + currentLevel * 0.55))
 export const researchCost = (currentLevel: number) => (currentLevel >= 5 ? 0 : 250 * currentLevel)
@@ -113,6 +115,54 @@ function owned(g: Game, id: string, region: number) {
   return Number.isSafeInteger(region) && g.provinces[region]?.owner === id && !g.provinces[region].attacker
 }
 
+function siteError(g: Game, id: string, kind: Kind, region: number) {
+  if (!owned(g, id, region)) return 'Güvenli bir bölgeni seç'
+  const { building } = stats[kind]
+  if (!g.provinces[region].build[building]) return 'Gerekli bina yok'
+  if (building === 'port' && seaSpawn(region) === undefined) return 'Denize kıyısı olan bir bölge seç'
+}
+
+export function autoRecruitError(g: Game, id: string, kind: Kind, region: number) {
+  if (!isSoldier(kind)) return 'Geçersiz emir'
+  return (
+    siteError(g, id, kind, region) ??
+    (affordableBatch(g.countries[id], kind) ? undefined : 'Kaynaklar yetersiz')
+  )
+}
+
+function charge(c: Country, kind: Kind, qty: number) {
+  const { cost, people, oil } = stats[kind]
+  c.money -= cost * qty
+  c.people -= people * qty
+  c.oil -= oil * qty
+}
+
+// A target is per type, not per building. Changing the base or setting a
+// target twice never replenishes the already filled part of this period.
+function fillPlan(g: Game, id: string, kind: Kind, plan: RecruitPlan) {
+  if (g.elapsed + 1e-7 >= plan.next) {
+    // Disconnected seats can spend many days under AI control. Never charge
+    // a backlog when a player returns or a siege lifts.
+    plan.next += (1 + Math.floor((g.elapsed + 1e-7 - plan.next) / autoRecruitPeriod)) * autoRecruitPeriod
+    plan.filled = 0
+  }
+  plan.remaining = Math.max(0, plan.qty - plan.filled)
+  if (!plan.remaining || siteError(g, id, kind, plan.region)) return
+  const c = g.countries[id]
+  const batch = Math.min(plan.remaining, affordableBatch(c, kind))
+  if (!batch) return
+  charge(c, kind, batch)
+  deliver(g, id, plan.region, kind, batch)
+  plan.remaining -= batch
+  plan.filled += batch
+}
+
+function assignNew(g: Game, first: number) {
+  if (first === g.units.length) return
+  assignSquads(g, first)
+  mergeArrivals(g)
+}
+
 export function economyAction(g: Game, id: string, cmd: Command): string | null {
   const c = g.countries[id]
   switch (cmd.type) {
@@ -130,20 +180,48 @@ export function economyAction(g: Game, id: string, cmd: Command): string | null 
       updateIncome(g)
       return null
     }
+    case 'autoRecruit': {
+      const { kind, qty, region } = cmd
+      if (
+        !g.players[id] ||
+        !isSoldier(kind) ||
+        !Number.isSafeInteger(qty) ||
+        qty < 0 ||
+        qty > maxBatch ||
+        !Number.isSafeInteger(region) ||
+        !g.provinces[region]
+      )
+        return 'Geçersiz emir'
+      if (!qty) {
+        if (c.autoRecruit) delete c.autoRecruit[kind]
+        return null
+      }
+      const existing = c.autoRecruit?.[kind]
+      const error = siteError(g, id, kind, region)
+      if (error && !(existing && existing.region === region && qty < existing.qty)) return error
+      const plans = (c.autoRecruit ??= {})
+      const plan = (plans[kind] = {
+        region,
+        qty,
+        filled: existing?.filled ?? 0,
+        remaining: 0,
+        next: existing?.next ?? g.elapsed + autoRecruitPeriod,
+      })
+      const first = g.units.length
+      fillPlan(g, id, kind, plan)
+      assignNew(g, first)
+      return null
+    }
     case 'produce': {
       const { kind, qty, region } = cmd
       if (!kinds.includes(kind) || !Number.isSafeInteger(qty) || qty < 1 || qty > maxBatch)
         return 'Geçersiz emir'
-      if (!owned(g, id, region)) return 'Güvenli bir bölgeni seç'
-      const { cost, people, oil, building } = stats[kind]
-      if (!g.provinces[region].build[building]) return 'Gerekli bina yok'
-      if (building === 'port' && seaSpawn(region) === undefined) return 'Denize kıyısı olan bir bölge seç'
+      const error = siteError(g, id, kind, region)
+      if (error) return error
       const duration = productionDuration(g, id, region, kind)
       if (duration && c.queue.length >= maxQueue) return 'Üretim kuyruğu dolu'
-      if (c.money < cost * qty || c.people < people * qty || c.oil < oil * qty) return 'Kaynaklar yetersiz'
-      c.money -= cost * qty
-      c.people -= people * qty
-      c.oil -= oil * qty
+      if (affordableBatch(c, kind) < qty) return 'Kaynaklar yetersiz'
+      charge(c, kind, qty)
       if (duration) {
         c.queue.push({ kind, qty, region, duration, remaining: duration })
       } else {
@@ -151,8 +229,7 @@ export function economyAction(g: Game, id: string, cmd: Command): string | null 
         // command response, even if a save follows without a simulation step.
         const first = g.units.length
         deliver(g, id, region, kind, qty)
-        assignSquads(g, first)
-        if (g.players[id]) mergeArrivals(g)
+        assignNew(g, first)
       }
       return null
     }
@@ -241,7 +318,13 @@ export function stepEconomy(g: Game, dt: number) {
     }
     if (c.waitingRecruits && Math.floor((g.elapsed + 1e-7) / 5) !== Math.floor((g.elapsed - dt + 1e-7) / 5))
       retryRecruits(g, id)
+    if (c.autoRecruit && g.players[id]) {
+      for (const kind of land) {
+        const plan = c.autoRecruit[kind]
+        if (plan && (plan.remaining || g.elapsed + 1e-7 >= plan.next)) fillPlan(g, id, kind, plan)
+      }
+    }
     if (c.queue.length) production(g, id, c, dt)
   }
-  if (g.units.length > firstRecruit) assignSquads(g, firstRecruit)
+  assignNew(g, firstRecruit)
 }

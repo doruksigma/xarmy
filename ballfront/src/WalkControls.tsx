@@ -26,7 +26,7 @@ import './walk.css'
 
 export function WalkButton({ lang, walking, toggle }: { lang: Lang; walking: boolean; toggle: () => void }) {
   const t = tr(lang)
-  const label = walking ? t('2D Harita', '2D Map') : t('Roblox 3D', 'Roblox 3D')
+  const label = walking ? t('2D Harita', '2D Map') : t('3D Karakter', '3D Character')
   return (
     <button
       className={walking ? 'walkExit' : 'walkEnter'}
@@ -39,8 +39,8 @@ export function WalkButton({ lang, walking, toggle }: { lang: Lang; walking: boo
       title={
         walking
           ? t(
-              '2D haritaya geç (M) · Sol tık sürükle: Gez · Sağ tık: 3D Döndür · Ok tuşları / WASD',
-              'Switch to 2D map (M) · Left-drag: Pan 3D · Right-drag: Orbit · Arrows / WASD',
+              '2D haritaya geç (M) · Sağ tıkla yürü · Sağ tuşla sürükleyerek döndür',
+              'Switch to 2D map (M) · Right-click to walk · Right-drag to orbit',
             )
           : t('3D perspektif görünümüne dön (M)', 'Return to 3D perspective view (M)')
       }
@@ -271,7 +271,7 @@ type Controls = {
 }
 export function WalkControls({ map, walk, lang, game, showAvatar, onToggleAvatar }: Controls) {
   const t = tr(lang)
-  const [padOpen, setPadOpen] = useState(true)
+  const [padOpen, setPadOpen] = useState(false)
   const id = map ? undefined : groundRegion(walk.pose)
   const water = id !== undefined && regions[id].terrain === 'sea'
   const owner = id !== undefined && nation[game.provinces[id].owner]
@@ -324,11 +324,11 @@ export function WalkControls({ map, walk, lang, game, showAvatar, onToggleAvatar
             </button>
           </div>
           <div className="walkHint" aria-hidden="true">
-            <span>{t('Sağ tık: Oraya Git', 'Right-click: Walk here')}</span>
+            <span>{t('Sağ tıkla yürü', 'Right-click to walk')}</span>
             <i>·</i>
-            <span>{t('Sağ sürükle: 3D Döndür', 'Right-drag: Orbit')}</span>
+            <span>{t('Sağ tuşla döndür', 'Right-drag to orbit')}</span>
             <i>·</i>
-            <span>{t('Sol sürükle: 3D Gez', 'Left-drag: Pan')}</span>
+            <span>{t('WASD · Shift ile koş', 'WASD · Shift to run')}</span>
           </div>
           {padOpen && (
             <div

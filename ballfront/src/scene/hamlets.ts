@@ -1,6 +1,16 @@
 // Small-scale scenery is built once in local space. Each colour, detail
 // and baked contact gradient is carried by the vertices of an instance.
-import { CircleGeometry, ConeGeometry, PlaneGeometry } from 'three'
+import {
+  BufferGeometry,
+  CircleGeometry,
+  Color,
+  ConeGeometry,
+  DataTexture,
+  Float32BufferAttribute,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  PlaneGeometry,
+} from 'three'
 import { Kit, pi } from '../models/geometry'
 
 const cream = '#eedcb7',
@@ -189,3 +199,105 @@ export function crossing() {
   }
   return shaded(k, 0.083)
 }
+
+// Tactical LOD. Four elevations and a hipped roof share one 14-triangle
+// instance. A tiny mipmapped strip gives the walls windows and cornices
+// even on devices that skip the full Blender library.
+export function cottage(slate: boolean) {
+  const positions: number[] = [],
+    colours: number[] = [],
+    uv: number[] = []
+  const brick = new Color('#fff0d6')
+  const tile = new Color(slate ? '#506c83' : '#b65133')
+  type Point = [number, number, number]
+  const vertex = (p: Point, u: number, v: number, roof = false) => {
+    const c = roof ? tile : brick
+    const k = roof ? (p[1] > 0.8 ? 1.65 : 0.62) : p[1] ? 1.05 : 0.59
+    positions.push(...p)
+    colours.push(c.r * k, c.g * k, c.b * k)
+    uv.push(u, v)
+  }
+  const eave = 0.68
+  const corners: Point[] = [
+    [-0.5, eave, 0.5],
+    [0.5, eave, 0.5],
+    [0.5, eave, -0.5],
+    [-0.5, eave, -0.5],
+  ]
+  const left: Point = [-0.23, 1, 0],
+    right: Point = [0.23, 1, 0]
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i],
+      b = corners[(i + 1) % 4]
+    const footA: Point = [a[0], 0, a[2]],
+      footB: Point = [b[0], 0, b[2]]
+    vertex(footA, 0, 0)
+    vertex(footB, 1, 0)
+    vertex(b, 1, 0.71)
+    vertex(footA, 0, 0)
+    vertex(b, 1, 0.71)
+    vertex(a, 0, 0.71)
+    const ridge = b[0] < 0 ? left : right
+    vertex(a, 0, 0.78, true)
+    vertex(b, 1, 0.78, true)
+    vertex(ridge, 0.75, 0.99, true)
+    if (i % 2 === 0) {
+      vertex(a, 0, 0.78, true)
+      vertex(ridge, 0.75, 0.99, true)
+      vertex(a[0] < 0 ? left : right, 0.25, 0.99, true)
+    }
+  }
+  const g = new BufferGeometry()
+  g.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  g.setAttribute('color', new Float32BufferAttribute(colours, 3))
+  g.setAttribute('uv', new Float32BufferAttribute(uv, 2))
+  g.computeVertexNormals()
+  return g
+}
+
+function elevations() {
+  const pixels = new Uint8Array(64 * 64 * 4)
+  for (let y = 0; y < 64; y++)
+    for (let x = 0; x < 64; x++) {
+      const pane = Math.abs(x - 15) < 6 || Math.abs(x - 48) < 6
+      const window = pane && ((y > 9 && y < 21) || (y > 27 && y < 38))
+      const doorway = x > 26 && x < 37 && y < 20
+      const trim = y === 23 || y === 24 || y === 40 || y === 41
+      const shade = y > 46 ? (y % 4 === 0 ? 167 : 238) : trim ? 255 : y < 5 || y > 41 ? 105 : 219
+      const col = window
+        ? y === 19 || y === 36
+          ? [143, 184, 219]
+          : [18, 38, 54]
+        : doorway
+          ? [47, 29, 25]
+          : [shade, shade, shade]
+      pixels.set([...col, 255], (x + y * 64) * 4)
+    }
+  const tex = new DataTexture(pixels, 64, 64)
+  tex.magFilter = LinearFilter
+  tex.minFilter = LinearMipmapLinearFilter
+  tex.generateMipmaps = tex.needsUpdate = true
+  return tex
+}
+export const walls = elevations()
+
+function penumbra() {
+  // On the rotated quad the miniature stands at u=0.34. Keep the tight
+  // contact under its feet and feather only the directional cast.
+  const n = 64,
+    data = new Uint8Array(n * n * 4)
+  const fade = (r: number) => (r > 1 ? 0 : 1 - r * r * (3 - 2 * r))
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const u = (x + 0.5) / n,
+        v = (y + 0.5) / n - 0.5
+      const foot = Math.hypot((u - 0.34) / 0.33, v / 0.46)
+      const cast = Math.hypot((u - 0.58) / 0.41, v / 0.36)
+      data.set([255, 255, 255, Math.round(255 * (0.63 * fade(foot) + 0.37 * fade(cast)))], (x + n * y) * 4)
+    }
+  const map = new DataTexture(data, n, n)
+  map.magFilter = map.minFilter = LinearFilter
+  map.needsUpdate = true
+  return map
+}
+export const contact = penumbra()

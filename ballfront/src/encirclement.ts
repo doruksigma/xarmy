@@ -24,25 +24,61 @@ export function unitHeadcount(u: Pick<Unit, 'kind'>) {
   return Math.round(stats[u.kind].people * HEADCOUNT_SCALE)
 }
 
+// An enemy's supply network is private. A player can still see when their
+// own border completely encloses an enemy enclave. Prove this using the
+// filtered map alone. An unseen interior, possible exit, port or capital
+// rules out a confirmed pocket. Memoize connected components per snapshot.
+function surrounded(g: Game, country: string, unit: Unit, closed: Map<number, boolean>) {
+  const { region, owner } = unit
+  const cell = g.provinces[region]
+  if (!cell?.visible) return false
+  if (cell.owner === country) {
+    // A raiding column can draw supply from one adjacent friendly region.
+    return regions[region].neighbors.every(
+      (n) => regions[n].terrain === 'sea' || g.provinces[n].owner === country,
+    )
+  }
+  if (cell.owner !== owner) return false
+  if (closed.has(region)) return closed.get(region)
+  const area = new Set([region])
+  let enclosed = true
+  let border = false
+  for (const id of area) {
+    const p = g.provinces[id]
+    if (!p.visible || p.build.port || nation[owner].capital === id) {
+      enclosed = false
+      break
+    }
+    for (const next of regions[id].neighbors) {
+      if (regions[next].terrain === 'sea') continue
+      const adjacent = g.provinces[next]
+      if (adjacent.owner === country) border = true
+      else if (adjacent.owner === owner && closed.get(next) !== false) area.add(next)
+      else {
+        enclosed = false
+        break
+      }
+    }
+    if (!enclosed) break
+  }
+  for (const id of area) closed.set(id, enclosed && border)
+  return enclosed && border
+}
+
 /**
  * Group visible, cut-off enemy ground units into geographic encirclement pockets.
  * Relies solely on authoritative visible units and province supply state so it works
  * identically in singleplayer, scenarios, World theatre and online multiplayer.
  */
 export function detectPockets(g: Game, country: string): Pocket[] {
+  if (!g.wars.some(([a, b]) => a === country || b === country)) return []
+  const closed = new Map<number, boolean>()
   const trappedByRegion = new Map<number, Unit[]>()
   const trappedOwners = new Set<string>()
   for (const u of g.units) {
-    if (
-      u.hp <= 0 ||
-      u.embarked ||
-      !landBall(u) ||
-      u.supplied !== false ||
-      !atWar(g, country, u.owner)
-    )
-      continue
-    const prov = g.provinces[u.region]
-    if (prov?.visible === false) continue
+    if (!landBall(u) || !atWar(g, country, u.owner)) continue
+    if (g.provinces[u.region]?.visible === false) continue
+    if (u.supplied ?? !surrounded(g, country, u, closed)) continue
     let list = trappedByRegion.get(u.region)
     if (!list) {
       list = []
@@ -65,7 +101,7 @@ export function detectPockets(g: Game, country: string): Pocket[] {
       if (visited.has(tag)) continue
       visited.add(tag)
 
-      // Expand across connected enemy-held or cut-off tiles up to 2 hops between trapped clusters.
+      // Join adjacent units and empty districts inside the same verified perimeter.
       const queue = [startRegion]
       const clusterRegions = new Set<number>([startRegion])
       const units: Unit[] = []
@@ -79,7 +115,8 @@ export function detectPockets(g: Game, country: string): Pocket[] {
           if (visited.has(nTag) || regions[n].terrain === 'sea') continue
           const prov = g.provinces[n]
           const hasEnemyTrapped = trappedByRegion.get(n)?.some((u) => u.owner === enemy)
-          const sameUnsupplied = prov?.owner === enemy && prov.supplied === false
+          const sameUnsupplied =
+            prov?.owner === enemy && prov.visible !== false && (prov.supplied === false || closed.get(n))
           if (hasEnemyTrapped || sameUnsupplied) {
             visited.add(nTag)
             clusterRegions.add(n)

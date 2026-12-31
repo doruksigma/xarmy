@@ -1,7 +1,8 @@
 import { stats } from './balance'
 import { land } from './contract'
-import type { Country, Kind } from './contract'
-import { maxBatch } from './economy'
+import type { Country, Kind, Province, Region } from './contract'
+
+export const maxBatch = 10
 
 export function affordableBatch(c: Pick<Country, 'money' | 'people' | 'oil'>, kind: Kind) {
   const { cost, people, oil } = stats[kind]
@@ -24,4 +25,16 @@ export function botSlots(c: Pick<Country, 'queue'>, area: number, deployed: numb
   const free = Math.max(0, limit - deployed)
   // Aircraft and ships may use up to a sixth of the total, never extra slots.
   return { free, support: Math.min(free, Math.max(0, Math.floor(limit / 6) - support)) }
+}
+
+// Respect the selected site, including its siege warning. When the unit
+// requires a different facility, prefer a safe one over a besieged capital.
+export function deploymentSite(provinces: Province[], sites: Region[], capital: number, selected?: number) {
+  const safe = (r: Region) => !provinces[r.id].attacker
+  return (
+    sites.find((r) => r.id === selected) ??
+    sites.find((r) => r.id === capital && safe(r)) ??
+    sites.find(safe) ??
+    sites[0]
+  )
 }

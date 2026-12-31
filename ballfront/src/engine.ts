@@ -137,6 +137,7 @@ function apply(g: Game, id: string, cmd: Command): string | null {
       return armyAction(g, id, cmd)
     case 'build':
     case 'research':
+    case 'autoRecruit':
     case 'produce':
       return economyAction(g, id, cmd)
     case 'diplomacy':

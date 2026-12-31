@@ -16,7 +16,7 @@ export default function BallfrontPage() {
     <section className={styles.stage} data-ballfront-stage="" aria-labelledby="ballfront-title">
       <h1 className="sr-only" id="ballfront-title">{title}</h1>
       <p className="sr-only" id="ballfront-controls">
-        3D haritada sağ tıkla istediğin yere yürü, sağ fare tuşunu sürükleyerek 3D açıyı
+        Her iki görünümde sağ tıkla istediğin yere yürü, sağ fare tuşunu sürükleyerek 3D açıyı
         döndür, sol fare tuşuyla sürükleyerek haritada gez ve fare tekerleğiyle yakınlaştır.
         Klavyede WASD veya ok tuşlarıyla ya da ekrandaki yön düğmeleriyle hareket et.
         Üst çubuktan beyaz karakteri açıp kapatabilir veya M ile 2D haritaya geçebilirsin.

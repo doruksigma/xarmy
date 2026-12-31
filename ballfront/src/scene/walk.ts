@@ -11,8 +11,8 @@ export const WALKER_SIZE = 3.2
 export const WALK_SPEED = 19.5
 export const RUN_SPEED = 36.0
 export const OVERVIEW_DEPTH = 25
-const DEFAULT_DISTANCE = 12.2
-const DEFAULT_TILT = 0.48
+const DEFAULT_DISTANCE = 14.4
+const DEFAULT_TILT = 0.685
 const EYE_DISTANCE = 2.15
 const MIN_DISTANCE = 0.75
 const MAX_DISTANCE = 190
@@ -98,7 +98,7 @@ export function newWalk(capital: number) {
     vertical: 0,
     camX: pose.x,
     camY: pose.y,
-    azimuth: pose.yaw,
+    azimuth: 0,
     tilt: DEFAULT_TILT,
     distance: DEFAULT_DISTANCE,
     orbit: undefined as { azimuth: number; tilt: number; distance: number } | undefined,
@@ -120,7 +120,7 @@ export function moveWalkerTo(w: Walk, x: number, y: number) {
 
 // Smoothly walk/glide the 3D character & camera to a right-clicked world coordinate.
 export function walkTo(w: Walk, x: number, y: number) {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return
+  if (!(x >= 0 && x <= width && y >= 0 && y <= height)) return
   const dest = walkStep(w.pose, seaDelta(w.pose.x, x), y - w.pose.y)
   w.goal = { x: dest.x, y: dest.y, started: performance.now() }
 }
@@ -298,7 +298,7 @@ export function followWalker(
   if (dt > 0) {
     const chase = 1 - Math.exp(-Math.min(0.1, dt) * 11)
     const dx = seaDelta(w.camX, p.x)
-    w.camX = Math.abs(dx) > 12 ? p.x : w.camX + dx * chase
+    w.camX = Math.abs(p.x - w.camX) > 12 ? p.x : w.camX + dx * chase
     w.camY = Math.abs(p.y - w.camY) > 12 ? p.y : w.camY + (p.y - w.camY) * chase
   } else {
     w.camX = p.x
@@ -356,7 +356,17 @@ export function walkPoint(camera: PerspectiveCamera, ndc: Vector2): Point | unde
   if (dy >= -1e-4) return
   const t = (GROUND - ray.ray.origin.y) / dy
   if (t <= 0) return
-  return { x: ray.ray.origin.x + ray.ray.direction.x * t, y: ray.ray.origin.z + ray.ray.direction.z * t }
+  const at = (d: number) => ({
+    x: ray.ray.origin.x + ray.ray.direction.x * d,
+    y: ray.ray.origin.z + ray.ray.direction.z * d,
+  })
+  const ground = at(t)
+  // Water is drawn at y=0. Projecting it onto the raised land plane makes
+  // distant right-clicks fall short, especially when looking at the horizon.
+  const distance = overWater(ground) ? -ray.ray.origin.y / dy : t
+  const depth = distance * ray.ray.direction.dot(camera.getWorldDirection(camForward))
+  if (depth > camera.far || depth < camera.near) return
+  return distance === t ? ground : at(distance)
 }
 
 export function bindWalk(
@@ -565,7 +575,15 @@ export function bindMovement(
   }
   const down = (e: KeyboardEvent) => {
     if (e === seenDown) return
-    if (isBlocked?.() || isTextInput(e.target) || document.hidden || e.isComposing || e.ctrlKey || e.altKey || e.metaKey)
+    if (
+      isBlocked?.() ||
+      isTextInput(e.target) ||
+      document.hidden ||
+      e.isComposing ||
+      e.ctrlKey ||
+      e.altKey ||
+      e.metaKey
+    )
       return
     const code = movementCode(e)
     const handled = applyDown(code, e.timeStamp || performance.now(), !!e.repeat, !!e.defaultPrevented)

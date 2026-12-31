@@ -7,9 +7,7 @@ import {
   Matrix4,
   PerspectiveCamera,
   Vector3,
-  CircleGeometry,
   Color,
-  ConeGeometry,
   DataTexture,
   LinearFilter,
   Group,
@@ -18,9 +16,20 @@ import {
   MeshStandardMaterial,
   Object3D,
   PlaneGeometry,
-  Float32BufferAttribute,
 } from 'three'
-import { facade, belfry, airstrip, foundry, harbour, encampment, pillbox, crossing } from './hamlets'
+import {
+  cottage,
+  contact,
+  walls,
+  facade,
+  belfry,
+  airstrip,
+  foundry,
+  harbour,
+  encampment,
+  pillbox,
+  crossing,
+} from './hamlets'
 import { summit, spruce, broadleaf, project, weathering } from './woodland'
 import { regions, rivers, regionWeight, world } from '../atlas'
 import { townStyle, treeStyle, useArchitecture, type Architecture, type Miniature } from './architecture'
@@ -34,15 +43,6 @@ import { contains } from '../ground-routes'
 // One object per tile would make even a zoomed-out view prohibitively
 // expensive. Shared meshes batch every seed, with an extra detail pass
 // reserved for close views. Instances don't participate in pointer picking.
-function penumbra() {
-  // Fast contact falloff near the base, broad blurred cast at the far edge.
-  const disc = new CircleGeometry(0.5, 16).rotateX(-Math.PI / 2)
-  const opacity = new Float32Array(disc.getAttribute('position').count * 4).fill(1)
-  for (let i = 7; i < opacity.length; i += 4) opacity[i] = 0
-  disc.setAttribute('color', new Float32BufferAttribute(opacity, 4))
-  return disc
-}
-
 const shape = {
   cube: () => new BoxGeometry(),
   facade,
@@ -56,8 +56,9 @@ const shape = {
   pine: spruce,
   peak: () => summit(false),
   snow: () => summit(true),
-  shade: penumbra,
-  roof: () => new ConeGeometry(0.707, 1, 4).rotateY(Math.PI / 4),
+  shade: () => new PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+  tile: () => cottage(false),
+  slate: () => cottage(true),
   foliage: broadleaf,
 }
 type Form = keyof typeof shape | Miniature
@@ -84,7 +85,7 @@ function kit(assets?: Architecture) {
     bucket.push({ x, y: y + GROUND, z, w, h, d, c, yaw })
   }
   function shade(x: number, z: number, size: number) {
-    part('shade', x + size * 0.275, 0.008, z - 0.18 * size, size * 2.09, 1, size * 1.36, '#0a1322', 0.584)
+    part('shade', x + size * 0.23, 0.008, z - 0.15 * size, size * 1.71, 1, size * 1.16, '#252237', 0.584)
   }
   function done() {
     const group = new Group()
@@ -97,12 +98,13 @@ function kit(assets?: Architecture) {
       // facilities must never dispose the shared source or another batch.
       const geometry =
         name in shape ? shape[name as keyof typeof shape]() : assets![name as Miniature].clone()
-      if (name !== 'shade') project(geometry)
+      const painted = name === 'slate' || name === 'tile'
+      if (!painted && name !== 'shade') project(geometry)
       const material =
         name === 'shade'
-          ? new MeshBasicMaterial({ transparent: true, opacity: 0.64, depthWrite: false, vertexColors: true })
+          ? new MeshBasicMaterial({ transparent: true, map: contact, opacity: 0.54, depthWrite: false })
           : new MeshStandardMaterial({
-              map: weathering,
+              map: painted ? walls : weathering,
               color: new Color(1.16, 1.15, 1.13),
               roughness: name === 'snow' || name === 'Glacier' ? 0.42 : 0.66,
               metalness: name === 'foundry' || name === 'harbour' || name === 'airstrip' ? 0.18 : 0.06,
@@ -149,6 +151,10 @@ function free({ group }: { group: Group }) {
     }
 }
 
+const leaves = ['#54815a', '#376958', '#7c923f']
+const canopy = ['#fff5db', '#d8eeef', '#ffffff']
+const village = ['#caac90', '#f0dfd6', '#a8b5bc']
+
 function decorate(quality: number, assets?: Architecture) {
   const main = kit(assets),
     towns = kit(),
@@ -192,22 +198,13 @@ function decorate(quality: number, assets?: Architecture) {
       } else {
         const h = 0.27 + rand() * 0.27,
           w = h * (0.56 + 0.14 * rand())
-        const tone = rand() > 0.6 ? '#42633e' : rand() > 0.5 ? '#284938' : '#698039'
-        k.shade(x, z, w * 1.47)
+        const tint = rand() > 0.6 ? 0 : rand() > 0.5 ? 1 : 2
+        const tone = leaves[tint]
+        k.shade(x, z, w * 1.13)
         const pine = forest || rand() > 0.45
         if (assets) {
           const width = w * (pine ? 1.12 : 1.39)
-          k.part(
-            treeStyle(r, world, pine),
-            x,
-            0,
-            z,
-            width,
-            h,
-            width,
-            tone === '#42633e' ? '#ffefd7' : tone === '#284938' ? '#c1cccf' : '#ffffff',
-            yaw,
-          )
+          k.part(treeStyle(r, world, pine), x, 0, z, width, h, width, canopy[tint], yaw)
           continue
         }
         k.part('cube', x, h * 0.17, z, w * 0.144, h * 0.34, w * 0.144, '#57422f')
@@ -223,18 +220,25 @@ function decorate(quality: number, assets?: Architecture) {
     const s = cityScale
     main.shade(x, z, (r.capital ? 1.01 : 0.65) * s)
     const plan = r.capital ? cityStreets.capital : cityStreets.town
-    const yaw = (rand() - 0.5) * 0.29
+    const yaw = (rand() - 0.5) * 0.88
     // At tactical scale only a compact town impression is printed. No
     // individual facilities or tall trees compete with the army counters.
     towns.shade(x, z, (r.capital ? 0.56 : 0.37) * s)
     const angle = r.id * 1.937
-    for (let i = 0; i < (r.capital ? 16 : 9); i++) {
+    for (let i = 0; i < (r.capital ? 13 : 7); i++) {
       const radius = Math.sqrt(i) * 0.099 * s
       const turn = angle + i * 2.4
       const block = (0.128 - i * 0.004) * s
       towns.part(
-        'cube', x + Math.cos(turn) * radius, block * 0.28, z + Math.sin(turn) * radius * 0.84,
-        block, block * 0.56, block * 0.8, ['#766757', '#948470', '#685d52'][i % 3], yaw + angle,
+        'slate',
+        x + Math.cos(turn) * radius,
+        0,
+        z + Math.sin(turn) * radius * 0.84,
+        block,
+        block * 0.85,
+        block * 0.8,
+        village[i % 3],
+        yaw + angle,
       )
     }
     for (const [i, [dx, dz]] of plan.entries()) {
@@ -242,21 +246,12 @@ function decorate(quality: number, assets?: Architecture) {
         pz = z + dz * s
       const h = (0.273 + rand() * 0.13) * (r.capital ? 1.19 : 0.92) * s
       const w = (0.207 + 0.033 * rand()) * s
-      const c = rand() < 0.5 ? '#d8af81' : '#fff0d7'
+      const c = rand() < 0.5 ? '#f8ddbc' : '#ffffff'
       const clay = (r.id + i) % 3 === 0
       const coarse = assets ? distant : main
-      coarse.part('cube', px, h * 0.35, pz, w, h * 0.7, w, c, yaw)
-      coarse.part(
-        'roof',
-        px,
-        h * 0.85,
-        pz,
-        w * 1.12,
-        h * 0.3,
-        w * 1.12,
-        !clay && house === 'Mansard' ? '#485968' : '#ac5535',
-        yaw,
-      )
+      const roof =
+        !clay && (house === 'Mansard' || house === 'Machiya' || (r.id + i) % 5 === 0) ? 'slate' : 'tile'
+      coarse.part(roof, px, 0, pz, w, h, w, c, yaw)
       if (hi) {
         if (assets)
           fine.part(
@@ -362,14 +357,25 @@ function facilities(key: string, assets?: Architecture) {
     }
     if (factory || armor) {
       const w = (0.33 + 0.027 * (factory + armor)) * s
-      const fx = x - 0.57 * s, fz = z + 0.15 * s
+      const fx = x - 0.57 * s,
+        fz = z + 0.15 * s
       shade(fx, fz, w * 1.33)
       part(assets ? 'Ironworks' : 'foundry', fx, 0, fz, assets ? w / 0.4 : w, s, s, '#ffffff')
       chimneys.push({ x: fx - 0.26 * w, y: z + 0.12 * s })
     }
     if (barracks) {
-      shade(x + 0.24 * s, z - 0.46 * s, 0.36 * s)
-      part(assets ? 'Barracks' : 'encampment', x + 0.24 * s, 0, z - 0.46 * s, s, s, s, '#ffffff')
+      shade(x + 0.24 * s, z - 0.46 * s, 0.29 * s)
+      part(
+        assets ? 'Barracks' : 'encampment',
+        x + 0.24 * s,
+        0,
+        z - 0.46 * s,
+        0.79 * s,
+        0.88 * s,
+        0.79 * s,
+        '#ffffff',
+        -0.31,
+      )
     }
     if (fort) {
       const h = (0.14 + 0.039 * fort) * s

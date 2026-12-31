@@ -129,8 +129,8 @@ export function SettingsView() {
       </p>
       <p className="note">
         {t(
-          'Haritayı sağ fare tuşuyla veya tek parmakla sürükle. Fare tekerleğiyle ya da iki parmakla yakınlaştır. WASD ile beyaz karakterini sınırlar ötesinde gezdir, M ile 3. şahıs moduna geç. F ile başkente dön, Esc ile menüyü aç.',
-          'Drag with the right mouse button or one finger to pan. Scroll or pinch to zoom. Move your white character freely across borders with WASD and press M for 3rd-person view. Press F to center the capital and Esc for the menu.',
+          'Sağ tıkla karakteri gönder. Sağ tuşla sürükleyerek 3D kamerayı döndür veya taktik haritayı kaydır. WASD veya hareket koluyla yürü. Shift ile koş, boşlukla zıpla. M ile görünümü değiştir, F ile başkente dön, Esc ile menüyü aç.',
+          'Right-click to walk. Right-drag to orbit in 3D or pan the tactical map. Steer with WASD or the stick. Shift runs and Space jumps. M switches views, F returns to the capital and Esc opens the menu.',
         )}
       </p>
       <p className="note">

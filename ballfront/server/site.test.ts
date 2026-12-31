@@ -90,7 +90,11 @@ test(
 test(
   'changing country atomically releases the previous seat to AI even in a password protected room',
   { skip: sharedStorage },
-  async () => {
+  async (t) => {
+    // Compare private balances at the same simulation instant. On slower
+    // hosts the French AI can otherwise spend its treasury before the switch.
+    const now = Date.now()
+    t.mock.method(Date, 'now', () => now)
     let code: string | undefined
     const token = nonce(32),
       lease = nonce()
@@ -416,5 +420,36 @@ test(
     assert.equal(after.outcomes.rhineland.result, 'accepted')
     assert.deepEqual(after.pending, [])
     assert.deepEqual((await diary(guest, 'sync')).outcomes, after.outcomes)
+  },
+)
+
+test(
+  'site repeat training validates the seat, survives resume and never charges twice for one request',
+  { skip: sharedStorage },
+  async () => {
+    const host = nonce(32),
+      guest = nonce(32)
+    let code: string | undefined
+    const send = (token: string, op: string, data?: unknown, rid = nonce()) =>
+      siteRequest({ atlas: regions.length, token, name: 'Test', op, data, rid, code })
+    const room = await send(host, 'join', {
+      country: 'turkey',
+      create: { name: 'Auto', difficulty: 'normal', private: true },
+    })
+    code = room.room!.code
+    await send(guest, 'join', { code, country: 'greece' })
+    const order = { type: 'autoRecruit', region: nation.turkey.capital, kind: 'infantry', qty: 1 }
+    assert.ok((await send(guest, 'cmd', order)).notice)
+    assert.ok((await send(host, 'cmd', { ...order, qty: 11 })).notice)
+    assert.ok((await send(host, 'cmd', { ...order, price: 0 })).notice)
+    const rid = nonce()
+    assert.equal((await send(host, 'cmd', order, rid)).ok, 'autoRecruit')
+    await send(host, 'cmd', order, rid)
+    const restored = (await send(host, 'resume')).game!.countries.turkey
+    assert.equal(restored.stats.produced, 1)
+    assert.equal(restored.autoRecruit?.infantry?.qty, 1)
+    assert.equal((await send(guest, 'sync')).game!.countries.turkey.autoRecruit, undefined)
+    await send(host, 'leave')
+    await send(guest, 'leave')
   },
 )

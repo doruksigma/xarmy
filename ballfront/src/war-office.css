@@ -763,3 +763,144 @@
     gap: 1px;
   }
 }
+
+/* The portrait-and-cost rectangle issues one manual order. Only the
+   separate lower stepper changes the country's standing recruitment. */
+.recruitHint {
+  font:
+    600 13px/1.25 Barlow,
+    sans-serif;
+  color: #59442f;
+  margin: 0 0 6px;
+}
+.battle .panel.recruitment .openRoll .rollHeading {
+  background: linear-gradient(120deg, #fffaed, #f4e2bb);
+}
+.battle .panel.recruitment .unitRoll .rollHeading:not(:disabled):active {
+  background: #dabe89;
+}
+.battle .panel.recruitment .unitRoll .rollHeading:disabled .regimentSeal {
+  opacity: 0.55;
+}
+.unitRoll .rollHeading .rollBlocked,
+.autoTrain .autoHold {
+  color: #93382a;
+  font:
+    700 12px/1.2 Barlow,
+    sans-serif;
+}
+.unitRoll .rollHeading small {
+  font:
+    600 12px/1.2 Barlow,
+    sans-serif;
+}
+.unitRoll .autoTrain {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 35px 24px 35px;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 6px;
+  background: #e8d9ba;
+  border-top: 1px solid #b3935f5c;
+  color: #55412f;
+}
+.unitRoll .autoTrain[data-enabled] {
+  background: #d8dec1;
+  color: #255439;
+}
+.autoTrain .rateCaption {
+  display: grid;
+  row-gap: 2px;
+  align-content: center;
+  padding-right: 2px;
+  min-width: 0;
+}
+.autoTrain .rateCaption b,
+.unitRoll .batchTotal {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 700 12px/1.1 var(--folio);
+}
+.autoTrain .rateCaption b {
+  text-transform: uppercase;
+  font: 700 11px/1.16 var(--folio);
+}
+.autoTrain .rateCaption small {
+  font:
+    600 12px/1.08 Barlow,
+    sans-serif;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.autoTrain .rateCaption svg.lucide,
+.unitRoll .batchTotal svg.lucide {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.autoTrain output {
+  font: 700 16px/1 var(--folio);
+  text-align: center;
+}
+.battle .panel.recruitment .autoTrain button {
+  background: linear-gradient(#47454b, #302e32);
+  box-shadow:
+    inset 0 1px #ffffff38,
+    0 1px #37271d96;
+  color: #fff9e8;
+  font: 700 20px/1 var(--folio);
+  border: 1px solid #231d1a;
+  padding: 0;
+  min-height: 32px;
+}
+.battle .panel.recruitment .autoTrain button:disabled {
+  opacity: 0.56;
+}
+.battle .panel.recruitment .autoTrain[data-enabled] .raiseRate {
+  background: linear-gradient(#426852, #264731);
+}
+.autoTrain .autoHold,
+.battle .panel.recruitment .autoTrain .retarget {
+  grid-column: 1 / -1;
+}
+.battle .panel.recruitment .autoTrain .retarget {
+  font:
+    600 13px Barlow,
+    sans-serif;
+  padding: 2px;
+}
+.unitRoll details summary {
+  padding: 5px 0;
+  cursor: pointer;
+  font:
+    600 12px Barlow,
+    sans-serif;
+}
+.unitRoll details p {
+  margin: 4px 0;
+}
+.unitRoll .batchTotal {
+  justify-content: center;
+  padding-top: 5px;
+}
+.battle .panel.recruitment .adjustBatch select {
+  font-weight: 700;
+}
+@media (max-height: 490px) and (orientation: landscape) {
+  .recruitPaper .recruitHint {
+    font-size: 12px;
+    margin-bottom: 3px;
+  }
+  .battle .panel.recruitment .unitRoll .rollHeading {
+    padding-block: 4px;
+  }
+  .recruitPaper .unitRoll .regimentSeal {
+    width: 30px;
+    height: 30px;
+  }
+  .unitRoll .autoTrain {
+    padding-block: 2px;
+  }
+}

@@ -10,8 +10,15 @@ export async function mapReady(game) {
   await game.locator(mapCanvas).waitFor()
   await game.locator('.battle .shade').first().waitFor({ state: 'hidden' })
   await game.locator('.mini canvas').waitFor({ state: 'attached' })
-  const characterToggle = game.getByLabel(/^(2D Harita|2D Map|Roblox 3D|Karakter|Character)$/)
+  const characterToggle = game.getByLabel(/^(2D Harita|2D Map|3D Karakter|3D Character|Karakter|Character)$/)
   assert.ok((await characterToggle.count()) >= 1)
+  // These scenarios exercise the orthographic board, whose fixed center,
+  // panels and pan gesture differ from the default third-person camera.
+  if (await game.locator('.battle .walkExit').count()) {
+    await game.locator(mapCanvas).press('m')
+    await game.locator('.battle .walkEnter').waitFor({ state: 'attached' })
+    await game.locator(mapCanvas).press('f')
+  }
 }
 
 export async function checkCenter(frame, { x, y }, pannedWest = false) {

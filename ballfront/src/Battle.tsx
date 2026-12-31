@@ -66,7 +66,8 @@ import { label, tr } from './labels'
 import { nation, countriesFor, regions, provinceLabel, world } from './atlas'
 import { air, type Layer, type Order, type Point, type SceneProps } from './contract'
 import { date, type Campaign } from './protocol'
-import { config, stats } from './balance'
+import { config } from './balance'
+import { autoRecruitPeriod } from './economy'
 
 const tabs = {
   army: Shield,
@@ -303,7 +304,8 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
       return true
     }
   })
-  const [autoRecruit, setAutoRecruit] = useState(false)
+  const infantryPlan = me.autoRecruit?.infantry
+  const autoRecruit = !!infantryPlan
   const [encircledAlert, setEncircledAlert] = useState<Pocket>()
   const seenPockets = useRef(new Map<string, number>())
   useEffect(() => {
@@ -318,9 +320,14 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     if (!newest) return
     setEncircledAlert(newest)
     frontChime()
-    const timer = window.setTimeout(() => setEncircledAlert((cur) => (cur === newest ? undefined : cur)), 4800)
-    return () => window.clearTimeout(timer)
   }, [pockets])
+  // Fresh server snapshots recreate the event arrays. Tie the timeout to
+  // the displayed alert instead, so ordinary game ticks cannot cancel it.
+  useEffect(() => {
+    if (!encircledAlert) return
+    const timer = window.setTimeout(() => setEncircledAlert(undefined), 4800)
+    return () => window.clearTimeout(timer)
+  }, [encircledAlert])
   const [newsBanner, setNewsBanner] = useState<{ id: number; text: string }>()
   const lastHeadline = useRef(0)
   useEffect(() => {
@@ -331,53 +338,52 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
     lastHeadline.current = top.id
     if (!major) return
     setNewsBanner({ id: top.id, text })
-    const timer = window.setTimeout(() => setNewsBanner((cur) => (cur?.id === top.id ? undefined : cur)), 6200)
-    return () => window.clearTimeout(timer)
   }, [g.events, lang])
-  const latestGame = useRef(g)
-  latestGame.current = g
-  function findSafeBarracks() {
-    const game = latestGame.current
-    const cap = game.provinces[capital]
-    if (cap?.owner === country && !cap.attacker && cap.build.barracks) return capital
-    for (const r of regions) {
-      const prov = game.provinces[r.id]
-      if (prov?.owner === country && !prov.attacker && prov.build.barracks) return r.id
-    }
-    return undefined
-  }
-  function recruitOneInfantry(): boolean {
-    const game = latestGame.current
-    const c = game.countries[country]
-    if (!c || c.fallen || game.winners) return false
-    if (c.money < stats.infantry.cost || c.people < stats.infantry.people) return false
-    const siteId = findSafeBarracks()
-    if (siteId === undefined) return false
-    send({ type: 'produce', kind: 'infantry', qty: 1, region: siteId })
-    return true
-  }
   useEffect(() => {
-    if (!autoRecruit || paused || finished || !connected || me.fallen) return
-    const timer = window.setInterval(() => {
-      recruitOneInfantry()
-    }, 1450)
-    return () => window.clearInterval(timer)
-  }, [autoRecruit, paused, finished, connected, me.fallen, country, capital])
-  function toggleAutoRecruit(e: MouseEvent<HTMLButtonElement>) {
+    if (!newsBanner) return
+    const timer = window.setTimeout(() => setNewsBanner(undefined), 6200)
+    return () => window.clearTimeout(timer)
+  }, [newsBanner])
+  // Both the quick toggle and the production panel use the seat's actual
+  // infantry plan. Only acknowledge changes received from the Worker/server.
+  const previousPlan = useRef({ country, code: room.code, enabled: autoRecruit })
+  useEffect(() => {
+    const old = previousPlan.current
+    if (old.country === country && old.code === room.code && old.enabled === autoRecruit) return
+    previousPlan.current = { country, code: room.code, enabled: autoRecruit }
+    if (old.country !== country || old.code !== room.code) return
+    const t = tr(lang)
+    toast(
+      !infantryPlan
+        ? t('Otomatik piyade üretimi kapatıldı', 'Infantry auto-training disabled')
+        : infantryPlan.remaining
+          ? t('Otomatik üretim açık · Piyade kaynak bekliyor', 'Auto-training active · Waiting for resources')
+          : t('Otomatik piyade üretimi açık', 'Infantry auto-training enabled'),
+    )
+  }, [country, room.code, autoRecruit, infantryPlan, lang])
+  function trainInfantry(e: MouseEvent<HTMLButtonElement>, repeat: boolean) {
     e.stopPropagation()
     e.currentTarget.blur()
-    if (autoRecruit) {
-      setAutoRecruit(false)
-      toast(t('Otomatik asker üretimi kapatıldı', 'Auto-recruit disabled'))
+    if (repeat && infantryPlan) {
+      send({ type: 'autoRecruit', kind: 'infantry', qty: 0, region: infantryPlan.region })
       return
     }
-    setAutoRecruit(true)
-    const spawned = recruitOneInfantry()
-    toast(
-      spawned
-        ? t('Otomatik asker üretimi açık · +1 Piyade', 'Auto-recruit active · +1 Infantry')
-        : t('Otomatik asker üretimi açık · Kaynak yetince asker gelir', 'Auto-recruit active · Trains when affordable'),
-    )
+    const safe = (id: number) => {
+      const p = g.provinces[id]
+      return p?.owner === country && !p.attacker && p.build.barracks
+    }
+    const homeBase = g.thrace?.istanbul ?? capital
+    const region =
+      infantryPlan && safe(infantryPlan.region)
+        ? infantryPlan.region
+        : safe(homeBase)
+          ? homeBase
+          : regions.find((r) => safe(r.id))?.id
+    if (region === undefined) {
+      toast(t('Güvenli bir kışla gerekli', 'A safe barracks is required'))
+      return
+    }
+    send({ type: repeat ? 'autoRecruit' : 'produce', kind: 'infantry', qty: 1, region })
   }
   function toggleWalk() {
     setWalking((v) => {
@@ -851,19 +857,18 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
         <div className="troopBox" data-auto={autoRecruit || undefined}>
           <button
             className="hudPill troopTotal"
+            aria-label={t('Hızlı üretim · 1 piyade', 'Quick training · 1 infantry')}
             title={t(
-              'Manuel asker eğitmek için kutuya dokun · Otomatik üretim için + düğmesine bas',
-              'Tap box for manual recruitment · Tap + to toggle auto-recruit',
+              'Dokunarak 1 piyade eğit · Diğer birlikler için Üretim',
+              'Tap for 1 infantry · More units in Production',
             )}
-            onClick={(e) => {
-              e.currentTarget.blur()
-              tab('produce')
-            }}
+            disabled={blocked || me.fallen}
+            onClick={(e) => trainInfantry(e, false)}
           >
             <Shield />
             <b>{soldiers}</b>
             <small className={'hudChip ' + (autoRecruit ? 'autoOn' : '')}>
-              {autoRecruit ? t('OTO', 'AUTO') : t('EĞİT', 'TRAIN')}
+              {infantryPlan ? t('OTO', 'AUTO') + ' ×' + infantryPlan.qty : t('EĞİT', 'TRAIN')}
             </small>
           </button>
           <button
@@ -873,10 +878,12 @@ export default function Battle({ game: g, country, room, coop }: Campaign) {
             aria-label={t('Otomatik asker üretimi', 'Auto-recruit soldiers')}
             title={
               autoRecruit
-                ? t('Otomatik asker üretimi açık (kapatmak için bas)', 'Auto-recruit active (tap to stop)')
-                : t('Otomatik asker üretimi başlat (+1 piyade)', 'Enable auto-recruit (+1 infantry)')
+                ? t('Otomatik piyade üretimini durdur', 'Stop infantry auto-training')
+                : t('Otomatik piyade üretimini başlat', 'Start infantry auto-training') +
+                  ' · 1 / ' + autoRecruitPeriod + t(' sn', 's')
             }
-            onClick={toggleAutoRecruit}
+            disabled={blocked || me.fallen}
+            onClick={(e) => trainInfantry(e, true)}
           >
             <Plus />
           </button>

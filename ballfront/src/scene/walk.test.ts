@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PerspectiveCamera } from 'three'
+import { PerspectiveCamera, Vector2 } from 'three'
 import { nation, regions, width, world } from '../atlas'
 import { GROUND, viewState } from './camera'
 import {
@@ -14,6 +14,7 @@ import {
   panWalker,
   projectWorld,
   stepWalker,
+  walkPoint,
   walkTo,
 } from './walk'
 import { walkStep } from './walkground'
@@ -45,7 +46,7 @@ test('WASD, Arrow keys and postMessage bridge drive 3D movement reliably across 
   })
   const doc = Object.assign(new EventTarget(), {
     hidden: false,
-    activeElement: null,
+    activeElement: null as Element | null,
     hasFocus: () => true,
   })
   const canvas = Object.assign(new EventTarget(), {
@@ -53,7 +54,11 @@ test('WASD, Arrow keys and postMessage bridge drive 3D movement reliably across 
       hostWin.dispatchEvent(new Event('blur'))
     },
   }) as unknown as HTMLCanvasElement
-  const old = { window: globalThis.window, document: globalThis.document, HTMLButtonElement: globalThis.HTMLButtonElement }
+  const old = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLButtonElement: globalThis.HTMLButtonElement,
+  }
   class FakeButton {
     blurred = false
     tagName = 'BUTTON'
@@ -69,7 +74,13 @@ test('WASD, Arrow keys and postMessage bridge drive 3D movement reliably across 
     const map = { ...viewState(), sw: 1280, sh: 720, zoom: 32 }
     const walk = newWalk(nation.turkey.capital)
     let blocked = false
-    const off = bindMovement(map, walk, () => false, canvas, () => blocked)
+    const off = bindMovement(
+      map,
+      walk,
+      () => false,
+      canvas,
+      () => blocked,
+    )
 
     // Holding W from a focused HUD button blurs the button and moves north.
     const btn = new FakeButton()
@@ -301,7 +312,7 @@ test('bindWalk triggers onRightTap for short right-click while keeping right-dra
     canvas.dispatchEvent(ptr('pointerup', { pointerId: 1, button: 2, clientX: 421, clientY: 261 }))
     assert.equal(rightTaps.length, 1)
     assert.equal(leftTaps.length, 0)
-    assert.equal(w.orbit, undefined)
+    assert.equal(Boolean(w.orbit), false)
     assert.ok(Math.abs(rightTaps[0].x - 421) < 1 && Math.abs(rightTaps[0].y - 261) < 1)
 
     // Right-click drag (>= 5px) orbits 3D camera and does NOT fire onRightTap.
@@ -324,4 +335,47 @@ test('bindWalk triggers onRightTap for short right-click while keeping right-dra
   }
 })
 
+test('click targets can be replaced, reached exactly, or interrupted with a manual step', () => {
+  const w = newWalk(nation.turkey.capital)
+  const berlin = regions[nation.germany.capital]
+  walkTo(w, berlin.x, berlin.y)
+  stepWalker(w, 1 / 60)
+  assert.ok(w.goal)
+  const newer = { x: w.pose.x + 2, y: w.pose.y + 3 }
+  walkTo(w, newer.x, newer.y)
+  walkTo(w, -1, 1)
+  walkTo(w, NaN, 1)
+  assert.deepEqual([w.goal?.x, w.goal?.y], [newer.x, newer.y])
+  for (let i = 0; i < 20; i++) stepWalker(w, 1 / 30)
+  assert.deepEqual([w.pose.x, w.pose.y], [newer.x, newer.y])
+  assert.equal(w.goal, undefined)
+  walkTo(w, berlin.x, berlin.y)
+  w.drive.press('KeyS', 500)
+  w.drive.release('KeyS', 510)
+  stepWalker(w, 1 / 60)
+  assert.equal(w.goal, undefined)
+  assert.ok(w.pose.y > newer.y)
+  walkTo(w, berlin.x, berlin.y)
+  panWalker(w, 1, 1, 600)
+  assert.equal(w.goal, undefined)
+})
 
+test('the ground stays pickable through maximum zoom out, including when the camera turns', () => {
+  const w = newWalk(nation.turkey.capital)
+  const camera = new PerspectiveCamera(50, 1, 0.08, 220)
+  const v = { ...viewState(), sw: 1000, sh: 550 }
+  for (const distance of [12, 55, 130, 190]) {
+    w.distance = distance
+    w.azimuth = 0.5
+    followWalker(w, camera, 1000 / 550, 0)
+    camera.updateMatrixWorld()
+    const target = regions[nation.turkey.capital]
+    const projected = projectWorld(target.x, target.y, GROUND, v, camera)
+    assert.ok(projected.visible)
+    const picked = walkPoint(camera, new Vector2(projected.x / 500 - 1, 1 - projected.y / 275))!
+    assert.ok(Math.hypot(picked.x - target.x, picked.y - target.y) < 1e-5)
+  }
+  camera.rotation.set(0.2, 0, 0)
+  camera.updateMatrixWorld()
+  assert.equal(walkPoint(camera, new Vector2(0, 0)), undefined)
+})

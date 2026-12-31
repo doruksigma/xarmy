@@ -50,3 +50,22 @@ test('visible cross-border fire counts each army once, with no percentage after 
   g.provinces[place.id].visible = false
   assert.equal(localBattles(g, player).size, 0)
 })
+
+test('strategic labels count live visible land units only for our own side and enemies at war', () => {
+  const g = fixture()
+  g.units.push(
+    { ...g.units[1], owner: 'italy' },
+    { ...g.units[1], kind: 'fighter' },
+    { ...g.units[0], hp: 0 },
+  )
+  assert.deepEqual(
+    [...battleSnapshot(g, player).strength],
+    [
+      [player, 1],
+      [rival, 1],
+    ],
+  )
+  assert.deepEqual([...battleSnapshot({ ...g, wars: [] }, player).strength], [[player, 1]])
+  g.provinces[ankara.id].visible = false
+  assert.equal(battleSnapshot({ ...g }, player).strength.size, 0)
+})

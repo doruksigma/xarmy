@@ -98,6 +98,9 @@ function vignetteCandidates(
   }
   if (view.zoom >= 14)
     for (const [key, p] of poses) {
+      // At steep viewing angles a raised helmet conceals the national
+      // colours. Use the same front-facing portrait as the distant army.
+      if (isLand(p.entity) && view.zoom < [68, 53, 44, 40][props.quality]) continue
       const point = locate(p.x, p.y, view, p.height)
       if (point.x < -64 || point.y < -64 || point.x > view.sw + 64 || point.y > view.sh + 64) continue
       const priority = p.members.some((m) => picked.has(m.id)) ? 0 : p.entity.owner === props.country ? 1 : 2
@@ -137,6 +140,9 @@ function Miniature({
   const face = ground && !machine
   const kind = e.embarked ? 'destroyer' : face ? 'infantry' : e.kind
   const active = moving(e) || flight
+  // Pitch the face toward the lens about the centre of the ball, not
+  // the ground. The projected pick radius stays aligned as zoom changes.
+  const pitch = face && !walking ? Math.min(0.9, Math.max(0, view.pitch - 0.12)) : 0
   const firing = g.elapsed - pose.attack < 0.36,
     damaged = g.elapsed - pose.hit < 0.26
   useFrame(({ camera }, dt) => {
@@ -156,8 +162,8 @@ function Miniature({
   return (
     <group ref={ref}>
       <Model
-        rotation={[face && !walking ? -0.5 : 0, 0, 0]}
-        position={face && !walking ? [0, 0.053, 0.206] : [0, 0, 0]}
+        rotation={[-pitch, 0, 0]}
+        position={[0, 0.43 * (1 - Math.cos(pitch)), 0.43 * Math.sin(pitch)]}
         country={e.owner}
         kind={kind}
         detail={high ? 'high' : 'low'}
@@ -325,7 +331,16 @@ export function Forces({ view, props, hits, overlay, walking = false, pockets }:
           props.unitIds?.join(),
           pockets?.map((p) => p.key + ':' + p.divisions).join(','),
         ].join('/')
-    const rate = props.mode === 'select' ? 5 : perspective ? (props.quality === 0 ? 15 : 24) : props.quality === 0 ? 22 : 33
+    const rate =
+      props.mode === 'select'
+        ? 5
+        : perspective
+          ? props.quality === 0
+            ? 15
+            : 24
+          : props.quality === 0
+            ? 22
+            : 33
     const minInterval = key === tick.camera ? 1 / Math.min(rate, 12) : 1 / rate
     if (t - tick.hud < minInterval) return
     tick.hud = t

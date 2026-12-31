@@ -75,7 +75,7 @@ function makeAtlas() {
   }
   const color = new BufferAttribute(new Float32Array(points.length), 3).setUsage(DynamicDrawUsage)
   // One byte per vertex keeps the geographic palette independent of
-  // ownership colours. Value zero reserves unmodified overlays and selection.
+  // ownership colours. Value zero reserves the political and data overlays.
   const biome = new BufferAttribute(new Uint8Array(points.length / 3), 1).setUsage(DynamicDrawUsage)
   base.setAttribute('biome', biome)
   base.setAttribute('position', new BufferAttribute(new Float32Array(points), 3))
@@ -309,8 +309,8 @@ function buffers() {
     edges = strokeBuffers(political, GROUND + 0.017),
     rim = strokeBuffers(shorelines, GROUND + 0.006)
   shore.forEach((_, i) => {
-    aqua.set(i, 7, 0x539ace)
-    foam.set(i, 1.6, 0xa9cdf1)
+    aqua.set(i, 8, 0x6ac6d8)
+    foam.set(i, 1.9, 0xd8f5f1)
     rim.set(i, 1.42, 0x131929)
   })
   rivers.forEach((_, i) => riversInk.set(i, 2.64, 0x419de3))
@@ -408,7 +408,8 @@ export function Board({
     const land = b.land
     const owners = land.owners
     let ownersChanged = false,
-      colorChanged = false
+      colorChanged = false,
+      biomeChanged = false
     const allies = new Set<string>()
     // Legal titles may differ from actual military control.
     const enemies = warNeighbors(layer === 'sovereignty' ? [] : (g?.wars ?? []), country)
@@ -482,17 +483,19 @@ export function Board({
       const first = land.starts[r.id],
         end = land.starts[r.id + 1]
       for (let i = first; i < end; i++) land.color.setXYZ(i, c.r, c.g, c.b)
-      // Keep occupation fog legible without turning the landscape grey.
-      const biome = flags & ~2 ? 0 : habitat[r.terrain]
+      // Selection and hover affect the wash, never the underlying material.
+      // Previously the ground detail disappeared on every pointer crossing.
+      const biome = flags & 16 ? 0 : habitat[r.terrain]
       if (land.biome.getX(first) !== biome) {
         land.biome.array.fill(biome, first, end)
         mark(land.biome, first, end)
-        land.biome.needsUpdate = true
+        biomeChanged = true
       }
       mark(land.color, first * 3, end * 3)
       colorChanged = true
     }
     if (colorChanged) land.color.needsUpdate = true
+    if (biomeChanged) land.biome.needsUpdate = true
 
     // Movement, economy, hover, and fog-only updates do not repaint borders.
     const targets = new Set<string | undefined>()

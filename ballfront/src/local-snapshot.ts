@@ -2,7 +2,9 @@ import { validChronicle } from './chronicle'
 import { timeline } from './calendar'
 import { nation, countriesFor, regions } from './atlas'
 import { archive, restore } from './campaign-storage'
-import { kinds } from './contract'
+import { kinds, type Country, type Kind } from './contract'
+import { isSoldier, maxBatch } from './recruit'
+import { autoRecruitPeriod } from './economy'
 import type { GarrisonHistory } from './garrison'
 import { slots, type Slot } from './local-saves'
 import { validOperation } from './operations'
@@ -92,6 +94,28 @@ function validMode(s: Snapshot) {
   )
 }
 
+function validPlans(plans: Country['autoRecruit'], elapsed: number) {
+  if (plans === undefined) return true
+  if (!plans || typeof plans !== 'object' || Array.isArray(plans)) return false
+  return Object.entries(plans).every(
+    ([kind, p]) =>
+      isSoldier(kind as Kind) &&
+      p &&
+      Number.isSafeInteger(p.region) &&
+      !!regions[p.region] &&
+      Number.isSafeInteger(p.qty) &&
+      p.qty >= 1 &&
+      p.qty <= maxBatch &&
+      Number.isSafeInteger(p.filled) &&
+      p.filled >= 0 &&
+      p.filled <= maxBatch &&
+      p.remaining === Math.max(0, p.qty - p.filled) &&
+      Number.isFinite(p.next) &&
+      p.next >= 0 &&
+      p.next <= elapsed + autoRecruitPeriod + 1e-6,
+  )
+}
+
 function validSave(s: Snapshot) {
   const g = s?.game
   return (
@@ -115,7 +139,12 @@ function validSave(s: Snapshot) {
     g.provinces.every((p) => p?.build && typeof p.owner === 'string') &&
     countriesFor(g).every((n) => {
       const c = g.countries?.[n.id]
-      return Array.isArray(c?.queue) && c.stats && Object.values(c.squadProgress ?? {}).every(validProgress)
+      return (
+        Array.isArray(c?.queue) &&
+        c.stats &&
+        validPlans(c.autoRecruit, g.elapsed) &&
+        Object.values(c.squadProgress ?? {}).every(validProgress)
+      )
     }) &&
     [
       g.units,

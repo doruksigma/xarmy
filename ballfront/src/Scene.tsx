@@ -53,7 +53,7 @@ type MapProps = SceneProps & {
   pockets?: Pocket[]
 }
 
-function WalkBeacon({ walker }: { walker: Walk }) {
+function WalkBeacon({ walker, map }: { walker: Walk; map?: ReturnType<typeof viewState> }) {
   const root = useRef<Group>(null)
   const ring = useRef<Mesh>(null)
   const pulse = useRef<Mesh>(null)
@@ -70,7 +70,7 @@ function WalkBeacon({ walker }: { walker: Walk }) {
     }
     group.visible = true
     const surfaceY = overWater(goal) ? 0.05 : GROUND + 0.045
-    const scale = Math.max(0.45, Math.min(2.5, walker.distance * 0.072))
+    const scale = map ? Math.min(5,26 / map.zoom) : Math.max(0.45, Math.min(2.5, walker.distance * 0.072))
     group.position.set(goal.x, surfaceY, goal.y)
     group.scale.setScalar(scale)
 
@@ -278,15 +278,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
           const ndc = new Vector2((p.x * 2) / canvas.clientWidth - 1, 1 - (p.y * 2) / canvas.clientHeight)
           const ground = walkPoint(follow, ndc)
           if (!ground) return
-          const dx = ground.x - follow.position.x
-          const dz = ground.y - follow.position.z
-          const dist = Math.hypot(dx, dz)
-          if (dist > 260) {
-            const k = 260 / dist
-            walkTo(walker, follow.position.x + dx * k, follow.position.z + dz * k)
-          } else {
-            walkTo(walker, ground.x, ground.y)
-          }
+          walkTo(walker, ground.x, ground.y)
         },
       )
     }
@@ -371,6 +363,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
         setHover(id)
         canvas.style.cursor = id !== undefined ? 'pointer' : 'grab'
       },
+      props.mode === 'play' && walker ? (p) => walkTo(walker,p.x,p.y) : undefined,
     )
   }, [props.mode, view, canvas, blocked, walking, walker, follow])
 
@@ -383,6 +376,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
       view.sw = size.width
       view.sh = size.height
       followWalker(walker, follow, size.width / Math.max(1, size.height), stepDt, props.showAvatar !== false)
+      follow.updateMatrixWorld()
       view.x = view.tx = walker.pose.x
       view.y = view.ty = walker.pose.y
       view.zoom = effectiveZoom(follow, size.height)
@@ -402,7 +396,7 @@ function BoardGame({ props, overlay }: { props: MapProps; overlay: RefObject<HTM
       ) : (
         <>
           <Atlas props={props} frontier={frontier} hover={hover} />
-          {props.mode === 'play' && walker && walking && <WalkBeacon walker={walker} />}
+          {props.mode === 'play' && walker && <WalkBeacon walker={walker} map={walking ? undefined : view} />}
           {props.mode === 'play' && walker && props.showAvatar !== false && (
             <WalkerModel pose={walker.pose} map={walking ? undefined : view} />
           )}

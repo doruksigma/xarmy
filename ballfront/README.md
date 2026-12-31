@@ -35,7 +35,7 @@ Haritada başlangıçtaki fiilî denetim gösterilir. Paris ve Fransa’nın Atl
 - Sol altta **Hepsini seç** kara birliklerini seçer. **Hat kur** ile bir sınıra dokun. **Taarruz** ile savaşta olduğun bir ülkenin sınırını seç. **İlerle** mevcut cepheler için ilerleme emri verir. Harita katmanlarının tamamını sağ alttaki katman düğmesinden açabilirsin.
 - Seçim varken **X** ek emirleri ve uygun topun bölme seçeneklerini açar, **H** durdurur, **C** seçimi temizler. Dar ekranlarda **Dur** emri ek emirler menüsündedir. Üstteki ülke kontrol oranına dokununca sıralama açılır.
 
-- **Üretim** panelinde piyade, motorize piyade, tank, ağır tank veya topçu seç. **Üretime al** düğmesi seçtiğin 1–10 birliği hemen sahaya çıkarır. Kaynak bedeli ve güvenli tesis şartı geçerlidir. Uçak ve gemi kuyrukları doluyken de kara birlikleri üretebilirsin. Eski kayıtlardaki bedeli ödenmiş kara birlikleri, tesis güvenliyse oyun devam eder etmez çıkar.
+- Üst çubuktaki **Eğit** kutusuna basınca bir piyade çıkar. Yanındaki **+** ilk piyadeyi hemen çıkarıp otomatik üretimi açar. Tekrar basınca durur. **Üretim** panelinde kara birliği kartına basınca o türden bir asker çıkar. Kartın altındaki **+** ve **−** her 10 oyun saniyesinde çıkacak birlik sayısını ayarlar. 0 otomatik üretimi kapatır. Kaynak yetmezse eksik miktar bekler, geçmiş turlardan borç birikmez. Şehir kaybedilirse bağlı üretim durur. Her ülke için tek bir plan var. Planı kaydettiğinde ve çevrim içi ortak oynadığında aynı sayılar korunur. **Özellikler ve toplu üretim** bölümünden tek seferde 1–10 birlik çıkarabilirsin. Kaynak bedeli ve güvenli tesis şartı geçerlidir. Uçak ve gemi kuyrukları doluyken de kara birlikleri üretebilirsin. Eski kayıtlardaki bedeli ödenmiş kara birlikleri, tesis güvenliyse oyun devam eder etmez çıkar.
 
 - Her komutanın alt çubukta ayrı kartı var. Üst sırada ordu numarası, hedef ülkenin bayrağı ve mevcut asker sayısı görünür. Belirli bir ülke seçilmemişse kendi bayrağın görünür. Sol alttaki kalkanla sınır seç veya atanmış sınırı savun. Sağ alttaki kılıçlarla aynı cephede saldır. Kartın üstüne dokunarak o orduyu seç.
 - Yeni kara birlikleri önce etkin emirli ordulardaki boşlukları doldurur. Takviyeler aynı emri izler. Mevcut orduların ortak emri varsa yeni kurulan orduya da geçer. Farklı cepheler varsa yeni ordunun hedefini karttan seç. **Dur** otomatik hareketi keser. Geçiş yolu kapalıysa yeni askerler yol açılana kadar bekler. Tek bir askere verilen ayrı emir diğer askerlerin görevini değiştirmez.
@@ -56,7 +56,9 @@ Karttaki madalya, orduya bağlı askerlerin seviyesini, moralini, ikmalini ve al
 
 1936 seferi seçtiğin ülkenin başkentinde açılır. Özel operasyonlar kendi hedef bölgelerinde başlar.
 
-- Haritayı sağ fare tuşuyla veya tek parmakla sürükle. Tekerlekle veya iki parmakla yakınlaştır. Kamerayı **Q/E** ile ya da iki parmağını döndürerek çevir.
+- **Sağ tık** beyaz karakteri işaretlediğin yere yürütür. İki görünümde de yeni sağ tık hedefi değiştirir. WASD, oklar veya hareket kolu yürüyüşü devralır. Karakter sınırları ve denizleri geçebilir. Hareketi görüş alanını veya birlik emirlerini değiştirmez.
+- **M** ile 3D ve taktik görünüm arasında geç. 3D görünümde sağ tuşla sürükleyerek kamerayı döndür, sol tuşla sürükleyerek haritada gezin. **Shift** ile koş, **boşluk** ile zıpla.
+- Taktik haritayı sağ fare tuşuyla veya tek parmakla sürükle. Tekerlekle veya iki parmakla yakınlaştır. Kamerayı **Q/E** ile ya da iki parmağını döndürerek çevir.
 - Birlik seçip hedefe dokunarak emir ver. Birlik seçili değilken başka bir ülkeye dokunarak diplomasiyi aç. Kesikli sarı oklar seçim kalktıktan sonra da yürüyüş bitene kadar rotayı gösterir.
 - Mini haritada gitmek istediğin yere dokun. **F** başkente veya operasyon bölgesine döner. **Esc** menüyü açar.
 - Sitede **Tam ekran** düğmesi ana menüde, oyun çubuğunda ve ayarlarda bulunur. Mobilde maça girerken tarayıcıdan tam ekran ve yatay yön istenir. Tarayıcı izin vermese bile oyun alanı sayfayı kaplar ve telefonu dik tutarken yatay gösterilir. Tarayıcı çubuğu görünür kalabilir. **Tam ekrandan çık** ile site gezinme çubuğuna dönebilirsin.
@@ -105,7 +107,7 @@ WebGL 2 ve donanım hızlandırma gerekir. Başlatma hatasında menüdeki **Yeni
 
 Kayıt 15 oyun saniyesinde bir, duraklatmada ve **Kaydet ve çık** sırasında yazılır. Sekmeyi kapatmadan önce menünün açılmasını bekle. Son geçerli kopya yedeklenir. Daha eski bir sekme yeni kaydı ezemez. Depolama kapalıysa geçici veriler sekmeyle birlikte kaybolur. Yazma hatasında maç açık kalır. Depolama izinlerini düzelttikten sonra yeniden dene. Ana menüden **Sefere devam et** kartını veya **Eğitim** düğmesini kullan.
 
-Türkiye eğitiminde sırasıyla asker seç, **Komutan → Tümü**, **Sınıra dağıt**, **Üretim → Piyade → Üretime al**, bir kara komşusuna **Gerekçe oluştur**, aynı ülkeye **Savaş ilan et** ve **Otomatik saldır** emirlerini uygula. İlerleme kabul edilen işlemlerle kaydedilir.
+Türkiye eğitiminde sırasıyla asker seç, **Komutan → Tümü**, **Sınıra dağıt**, **Üretim → Piyade**, bir kara komşusuna **Gerekçe oluştur**, aynı ülkeye **Savaş ilan et** ve **Otomatik saldır** emirlerini uygula. İlerleme kabul edilen işlemlerle kaydedilir.
 
 ### Trakya Hattı
 
@@ -164,6 +166,7 @@ export BF_SITE=http://127.0.0.1:3000
 BF_URL=http://127.0.0.1:4173 npm run test:browser
 BF_SOLO=1 BF_URL="$BF_SITE/ballfront/index.html" npm run test:browser
 node tools/field-browser.mjs
+node tools/waypoint-browser.mjs
 node tools/landscape.mjs
 node tools/graphics.mjs
 node tools/campaign-browser.mjs
