@@ -102,9 +102,17 @@ export default function HomePage() {
             <br className={styles.desktopBreak} /> Tarayıcından aç, kendi
             tarzında oyna.
           </p>
-          <a className={styles.heroAction} href="#oyunlar">
-            Oyunları keşfet <span aria-hidden="true">↓</span>
-          </a>
+          <div className={styles.actions}>
+            <a className={styles.heroAction} href="#oyunlar">
+              Oyunları keşfet <span aria-hidden="true">↓</span>
+            </a>
+            <Link href="/6.sinifdersleri" className={styles.lessonLink} prefetch={false}>
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+                <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6Zm0 0v14"/>
+              </svg>
+              6. Sınıf Dersleri
+            </Link>
+          </div>
         </div>
         <div className={styles.heroNote}>
           <span className={styles.heroMark} aria-hidden="true">

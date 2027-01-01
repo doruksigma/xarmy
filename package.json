@@ -13,6 +13,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test:dersler": "node scripts/test-dersler.cjs",
     "test:chess": "node scripts/test-chess.cjs",
     "test:battle": "node scripts/test-battle.cjs",
     "test:europa": "node scripts/test-europa.cjs",

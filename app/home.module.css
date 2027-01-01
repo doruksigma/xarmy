@@ -41,11 +41,31 @@
   font-size: 15px;
   line-height: 1.8;
 }
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 25px;
+}
+.lessonLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 17px;
+  border: 1px solid #67816c;
+  border-radius: 7px;
+  color: #d8efc9;
+  background: #16272b;
+  font-size: 13px;
+  font-weight: 700;
+}
+.lessonLink:hover {
+  background: #233b3a;
+}
 .heroAction {
   display: inline-flex;
   align-items: center;
   gap: 40px;
-  margin-top: 25px;
   padding: 12px 18px;
   background: #c0d6b4;
   color: #172524;
@@ -56,6 +76,7 @@
 .heroAction:hover {
   background: #d2e5c8;
 }
+.lessonLink:focus-visible,
 .heroAction:focus-visible,
 .card:focus-visible,
 .bottomNote a:focus-visible {
@@ -342,3 +363,8 @@
   background: #0a1020 url("/games/bogaz-ejderhasi-cover.jpg") 50% 48% / cover no-repeat;
 }
 
+
+@media (max-width: 425px) {
+  .actions { gap: 8px; }
+  .actions a { padding-inline: 11px; gap: 7px; }
+}
